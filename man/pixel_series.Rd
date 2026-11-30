@@ -32,6 +32,6 @@ A data frame with one row per scene. \code{qa_class} is 0 rejected, 1 clear, 2 u
 \description{
 Extracts the reflectances, indices, quality layers, observation classes and weights of one pixel,
 for inspection and plotting. If the cube has been screened (\code{\link[=screen_cube]{screen_cube()}}), the screening code
-and the baseline of every fitted variable (\verb{<variable>_base}, NA in the pixel's unobserved season)
-are added.
+and the baseline of every fitted variable (\verb{<variable>_base}, NA where the pixel has no kept
+observation within 15 days, over all years) are added.
 }

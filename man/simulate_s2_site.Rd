@@ -34,7 +34,7 @@ simulate_s2_site(
 The truth (invisibly): a list with \code{pixels} (one row per pixel: type and phenology
 parameters), \code{years} (timing shift and drought year), \code{scenes} (the scenes written, with their
 contamination), \code{contamination} (pixel x scene codes: 0 clean, 1 opaque cloud, 2 thin cloud,
-3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data) and the grid.
+3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 }
 \description{
 Writes a synthetic site with known phenology into \verb{<base_dir>/<site_name>}, in the format of

@@ -12,11 +12,20 @@
 # Tests (in units of the pixel's robust residual scale):
 #   bright: blue up (haze, thin cloud), with NDVI down or blue up strongly
 #   dark:   NIR and SWIR down together (shadow)
-#   other:  combined transient departure of blue, NIR, SWIR and NDVI
+#   other:  combined transient departure of blue, NIR, SWIR and NDVI (only where the observation has
+#           trusted neighbours in time; an isolated observation, e.g. the first one after
+#           snowmelt, is rejected only on a contamination signature)
+#   overcorrected: blue at or near zero (Sen2Cor clips negative surface reflectance to the minimum),
+#           or blue transiently far below the baseline: atmospheric over-correction, which also
+#           darkens red and inflates NDVI (seen at Kilpisjarvi: blue 0.0001, NDVI 0.8 in May)
 # Uncertain observations (SCL shadow / cirrus / dark area, cloud buffer) must
 # pass stricter thresholds (times uncertain_factor) to be kept.
-# Scene level: a scene where most observations fail, or blue is raised on
-# average, is flagged as a whole.
+# Bright observations next to snow are coded snow-mixed (sub-pixel snow), not
+# atmospheric contamination.
+# Local flags (applied when reading, read_screen()): an observation is also
+# rejected when most observations around it in the same scene show a
+# contamination signature. Thin cloud and its shadow are spatially coherent and
+# rarely cover a whole site, so the clean part of a partly cloudy scene is kept.
 # ==========================================================================
 
 # Variables whose residuals the tests use
@@ -24,7 +33,9 @@ screen_bands <- c("B02", "B08", "B11")
 
 # Codes of the screening layer
 screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11L, dark = 12L,
-                  other = 13L, scene = 14L)
+                  other = 13L, local = 14L, overcorrected = 15L, snow_mixed = 16L)
+# Codes counted as contamination signatures in the local and scene statistics
+signature_codes <- c(11L, 12L, 15L)
 
 #' Screen the observations of a cube
 #'
@@ -39,7 +50,9 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' \itemize{
 #'   \item `screen.tif`: one layer per scene with the code of every observation: 0 rejected by
 #'   [qa_classes()], 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
-#'   12 dark (shadow), 13 other departure. Scene-level flags are applied by [read_screen()] (code 14).
+#'   12 dark (shadow), 13 other departure, 15 atmospheric over-correction (blue at or near zero, or far
+#'   below the baseline), 16 snow-mixed (bright next to snow: sub-pixel snow). Local flags are applied
+#'   by [read_screen()] (code 14).
 #'   \item `baseline.tif`: per pixel, the baseline coefficients of every variable (`<var>_c01` ...),
 #'   their robust residual scales (`<var>_scale`), the numbers of clear and kept observations
 #'   (`n_clear`, `n_kept`) and the unobserved season (`gap_start`, `gap_end`, days of year).
@@ -55,10 +68,13 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' @param k_bright,k_dark,k_other Thresholds of the tests, in robust residual scales (defaults 3, 3, 4).
 #' @param uncertain_factor Factor (< 1) applied to the thresholds for uncertain observations
 #'   (default 0.6).
-#' @param scene_max_flag Scenes where a larger share of the observations is rejected by the tests are
-#'   flagged as a whole (default 0.5).
-#' @param scene_blue Scenes whose mean transient blue residual of the kept observations exceeds this
-#'   are flagged as a whole (default 1).
+#' @param min_blue Observations with blue (B02) reflectance below this are rejected as atmospheric
+#'   over-correction (default 0.005; land surfaces have blue reflectance of about 0.01 or more).
+#' @param snow_edge Bright observations within this distance (pixels) of snow are coded snow-mixed
+#'   (16) rather than bright (11), and do not count as atmospheric contamination (default 3).
+#' @param scene_max_flag,scene_blue Thresholds of the site-wide scene statistics in
+#'   `screen_scenes.csv` (share of contamination signatures, mean transient blue residual of the kept
+#'   observations). They are for information: the flags applied are local ([read_screen()]).
 #' @param qa_args List of arguments for [qa_classes()].
 #' @param max_cells Approximate number of pixels per block (default 10000; memory use per worker is
 #'   roughly `max_cells` x scenes x 200 bytes).
@@ -67,8 +83,8 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' @return The cube, invisibly.
 #' @export
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
-                        k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6,
-                        scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), max_cells = 10000,
+                        k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
+                        snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), max_cells = 10000,
                         workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
@@ -82,7 +98,8 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   if (length(miss)) stop("Bands missing from the cube: ", paste(miss, collapse = ", "), call. = FALSE)
   settings <- list(indices = indices, fit_vars = fit_vars, k = k, lambda = lambda, kappa = kappa, window = window,
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
-                   uncertain_factor = uncertain_factor, scene_max_flag = scene_max_flag,
+                   uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
+                   scene_max_flag = scene_max_flag,
                    scene_blue = scene_blue, qa_args = qa_args, period = 365.25)
 
   ns <- nrow(cube$scenes)
@@ -133,7 +150,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
                                (!is.na(sc$mean_tblue) & sc$mean_tblue > scene_blue))
   utils::write.csv(sc, file.path(cube$dir, "screen_scenes.csv"), row.names = FALSE)
   saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "screen.rds"))
-  message("Screening written: ", sum(sc$scene_flag), " of ", ns, " scenes flagged as a whole")
+  message("Screening written: ", ns, " scenes")
   invisible(cube)
 }
 
@@ -156,13 +173,16 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
 
   # only the scenes with observations in this block
   cls_c <- cls[, cols, drop = FALSE]
+  near_snow <- blk$qa$dist_snow[, cols, drop = FALSE] <= settings$snow_edge
   refl <- lapply(blk$refl, function(m) m[, cols, drop = FALSE])
   rm(blk)
   Y <- c(refl[screen_bands], calc_indices(refl, indices))
   rm(refl)
   doy <- cube$scenes$doy[cols]
   dates <- as.numeric(cube$scenes$date[cols])
-  w0 <- matrix(as.numeric(cls_c == 1L), npix, length(cols))
+  # blue at the floor: atmospheric over-correction, kept out of the baselines
+  low_blue <- !is.na(Y$B02) & Y$B02 < settings$min_blue
+  w0 <- matrix(as.numeric(cls_c == 1L & !low_blue), npix, length(cols))
   fit <- fit_baseline(Y, w0, doy, screen_vars = c(screen_bands, "ndvi"), k = k, lambda = settings$lambda,
                       kappa = settings$kappa)
 
@@ -185,23 +205,33 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   tb <- tres$B02
   bright <- tb > settings$k_bright * f & (tres$ndvi < 0 | tb > 2 * settings$k_bright * f)
   dark <- tres$B08 < -settings$k_dark * f & tres$B11 < -settings$k_dark * f
+  overcorr <- low_blue | tb < -settings$k_bright * f
+  # the combined departure only where there are trusted neighbours in time: the first observations after
+  # snowmelt have none and would be judged against the pooled baseline alone, which mixes early and
+  # late years
+  supported <- den >= 1.5
   dcomb <- sqrt((tres$B02^2 + tres$B08^2 + tres$B11^2 + tres$ndvi^2) / 4)
-  other <- dcomb > settings$k_other * f
+  other <- dcomb > settings$k_other * f & supported
   ev <- cls_c > 0L
   bright[is.na(bright)] <- FALSE
   dark[is.na(dark)] <- FALSE
   other[is.na(other)] <- FALSE
+  overcorr[is.na(overcorr)] <- FALSE
   cc <- matrix(0L, npix, length(cols))
   cc[ev] <- cls_c[ev]
   cc[ev & other] <- 13L
   cc[ev & dark] <- 12L
   cc[ev & bright] <- 11L
+  cc[ev & overcorr] <- 15L
+  cc[ev & bright & near_snow] <- 16L          # sub-pixel snow, not atmosphere
   codes[, cols] <- as.raw(cc)
 
   kept <- cc %in% c(1L, 2L)
   dim(kept) <- dim(cc)
   stats$n_eval[cols] <- colSums(ev)
-  stats$n_flag[cols] <- colSums(cc >= 11L)
+  sig <- cc %in% signature_codes                       # contamination signatures only
+  dim(sig) <- dim(cc)
+  stats$n_flag[cols] <- colSums(sig)
   stats$n_kept[cols] <- colSums(kept)
   tbc <- pmin(pmax(tb, -5), 5)
   tbc[!kept | is.na(tbc)] <- 0
@@ -212,32 +242,93 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
 
 #' Read the screening of a block
 #'
-#' Reads the codes written by [screen_cube()] for whole rows of the cube, with the scene-level flags
-#' applied (kept observations of flagged scenes get code 14).
+#' Reads the codes written by [screen_cube()] for whole rows of the cube and applies the local flags:
+#' a kept observation is rejected (code 14) when, in the same scene, most of the screened observations
+#' within `radius` show a contamination signature (bright, dark or over-corrected; snow-mixed and other
+#' departures are not counted). Thin cloud, haze and cloud shadow are spatially coherent, so this
+#' removes the observations between the flagged ones that pass the tests by chance, while the clean
+#' part of a partly cloudy scene is kept. Neighbourhoods with fewer than `min_eval` screened
+#' observations (e.g. surrounded by masked cloud or snow) are not flagged.
+#'
+#' Scenes contaminated nearly everywhere (e.g. haze over the whole site) are flagged as a whole: when
+#' the share of contamination signatures among all screened observations of the scene exceeds
+#' `scene_share`, or the mean transient blue residual of its kept observations exceeds `scene_blue`.
+#'
+#' The rows around the block (up to `radius`) are read too, so blocks give the same result as reading
+#' the whole cube.
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param row,nrows Rows to read (default: all).
+#' @param local Apply the local flags (default TRUE).
+#' @param radius Half-width of the square neighbourhood in metres (default 300).
+#' @param max_share Largest accepted share of contamination signatures in the neighbourhood
+#'   (default 0.5).
+#' @param min_eval Smallest number of screened observations in the neighbourhood for a flag
+#'   (default 30).
+#' @param scene_share,scene_blue Thresholds for flagging whole scenes (defaults 0.8 and 1); NA disables.
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 #'   2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-#'   scene flagged as a whole. Observations with codes 1 and 2 are the ones to use.
+#'   rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
+#'   1 and 2 are the ones to use.
 #' @export
-read_screen <- function(cube, row = 1, nrows = NULL) {
+read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300, max_share = 0.5,
+                        min_eval = 30, scene_share = 0.8, scene_blue = 1) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "screen.tif")
   if (!file.exists(f)) stop("No screening in ", cube$dir, ". Run screen_cube() first.", call. = FALSE)
-  if (is.null(nrows)) nrows <- cube$meta$nrow - row + 1
-  m <- terra::values(terra::rast(f), row = row, nrows = nrows, mat = TRUE)
+  nr_all <- cube$meta$nrow
+  nc <- cube$meta$ncol
+  if (is.null(nrows)) nrows <- nr_all - row + 1
+  r_px <- if (local) max(1, round(radius / cube$meta$res[1])) else 0
+  r0 <- max(1, row - r_px)
+  r1 <- min(nr_all, row + nrows - 1 + r_px)
+  m <- terra::values(terra::rast(f), row = r0, nrows = r1 - r0 + 1, mat = TRUE)
   dimnames(m) <- NULL
   m[is.na(m)] <- 0L
   storage.mode(m) <- "integer"
+  nh <- r1 - r0 + 1
+  keep_rows <- (row - r0) + seq_len(nrows)                 # rows of the block within the read rows
+  keep_cells <- as.vector(t(outer((keep_rows - 1) * nc, seq_len(nc), "+")))
+  if (local) {
+    ns <- ncol(m)
+    sig <- array(m %in% signature_codes, c(nc, nh, ns))    # cells are in row order: [col, row, scene]
+    ev <- array(m > 0L, c(nc, nh, ns))
+    s_sig <- box_sum3(sig, r_px)
+    s_ev <- box_sum3(ev, r_px)
+    flag <- s_ev >= min_eval & s_sig > max_share * s_ev
+    dim(flag) <- c(nc * nh, ns)
+    kept <- m == 1L | m == 2L
+    m[kept & flag] <- 14L
+  }
+  m <- m[keep_cells, , drop = FALSE]
+  # scenes contaminated nearly everywhere
   sc <- utils::read.csv(file.path(cube$dir, "screen_scenes.csv"))
-  fl <- which(sc$scene_flag)
-  if (length(fl)) {
-    sub <- m[, fl, drop = FALSE]
-    sub[sub %in% c(1L, 2L)] <- 14L
-    m[, fl] <- sub
+  whole <- (!is.na(scene_share) & !is.na(sc$flag_share) & sc$flag_share > scene_share) |
+    (!is.na(scene_blue) & !is.na(sc$mean_tblue) & sc$mean_tblue > scene_blue)
+  whole <- whole & sc$n_eval >= max(50, 0.02 * cube$meta$nrow * nc)
+  if (any(whole)) {
+    sub <- m[, whole, drop = FALSE]
+    sub[sub == 1L | sub == 2L] <- 14L
+    m[, whole] <- sub
   }
   m
+}
+
+# Internal: moving-window sums over a [col, row, scene] array: square windows of half-width r in the
+# first two dimensions, truncated at the edges (integral images, so the cost does not depend on r)
+box_sum3 <- function(a, r) {
+  d <- dim(a)
+  storage.mode(a) <- "double"
+  I <- a                                                 # cumulative sums over columns, then rows
+  if (d[1] > 1) I <- array(apply(I, c(2, 3), cumsum), d)
+  if (d[2] > 1) I <- aperm(array(apply(I, c(1, 3), cumsum), d[c(2, 1, 3)]), c(2, 1, 3))
+  P <- array(0, d + c(1, 1, 0))                          # zero-padded integral image
+  P[-1, -1, ] <- I
+  c1 <- pmax(1, seq_len(d[1]) - r)
+  c2 <- pmin(d[1], seq_len(d[1]) + r) + 1
+  r1 <- pmax(1, seq_len(d[2]) - r)
+  r2 <- pmin(d[2], seq_len(d[2]) + r) + 1
+  P[c2, r2, , drop = FALSE] - P[c1, r2, , drop = FALSE] - P[c2, r1, , drop = FALSE] + P[c1, r1, , drop = FALSE]
 }
 
 #' Cluster pixels by their seasonal course
