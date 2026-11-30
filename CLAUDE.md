@@ -47,11 +47,26 @@ ruska starts from snowman's output files.
   prior dominates in data-poor years.
 - Validation built in: held-out observations, synthetic contamination and drought injection.
 
+- Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
+  10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
+  vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening
+  decides. `dist_cloud` counts only SCL 8/9 and snowman cloud (cube format 2). Default `min_sun` 10.
+- Stage 1 baseline: cyclic cubic P-spline over day of year (k = 36, lambda = 0.02 relative to the
+  pixel's summed weights), pooled over years, shared robust (biweight) weights from the combined
+  standardised residual of B02, B08, B11 and NDVI. Batched: X'WX from sparse banded products (Matrix),
+  batched Cholesky vectorised over pixels.
+- Stage 2 screening: transient residual = standardised residual minus weighted mean residual of trusted
+  neighbours within +-20 days (persistent anomalies such as droughts are not removed). Tests: bright
+  (blue up), dark (NIR and SWIR down), other (combined); uncertain observations use thresholds x 0.6.
+  Scene flags applied at read time (`read_screen()`, code 14).
+- On the synthetic site: clean kept 98 % (masks alone 74 %), haze/thin cloud/shadow kept <= 2 %, false
+  SCL shadows recovered 99 %, drought-year retention equal to other years.
+
 ## Stages
 
-0. Data cube from snowman outputs, masks, indices, synthetic site (this package version).
-1. Robust harmonic baseline per pixel (Tmask-style), multiband.
-2. Screening: scene-level and transient multiband outliers; clusters from stage-1 coefficients.
+0. Data cube from snowman outputs, masks, indices, synthetic site.
+1. Robust seasonal baseline per pixel, multiband (`fit_baseline()`, inside `screen_cube()`).
+2. Screening (`screen_cube()`, `read_screen()`) and clusters from the baselines (`cluster_pixels()`).
 3. Cluster priors and smoothing-parameter calibration.
 4. Pixel models.
 5. Metrics, anomalies, support layers, validation.

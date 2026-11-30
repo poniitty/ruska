@@ -62,9 +62,10 @@ processing baseline 04.00 and later and returns reflectances on the 0-1 scale. T
 as the snowman probabilities, the SCL classes and the distances, so that masking thresholds are set
 later in \code{\link[=qa_weights]{qa_weights()}} without rebuilding the cube.
 
-A pixel counts as cloud for \code{dist_cloud} when its SCL class is cloud shadow, cloud (medium or high
-probability) or thin cirrus (3, 8, 9, 10), or when the snowman cloud probability is at least
-\code{cloud_prob}. It counts as snow for \code{dist_snow} when its SCL class is snow (11), the snowman snow
+A pixel counts as cloud for \code{dist_cloud} when its SCL class is cloud (medium or high probability,
+8 or 9) or when the snowman cloud probability is at least \code{cloud_prob}. Cloud shadow and thin
+cirrus (SCL 3, 10) are not counted, because Sen2Cor flags them often where there is neither; they are
+judged in the screening (\code{\link[=screen_cube]{screen_cube()}}). It counts as snow for \code{dist_snow} when its SCL class is snow (11), the snowman snow
 probability is at least \code{snow_prob}, or its NDSI exceeds \code{ndsi_snow} with NIR reflectance above
 0.11 (the classic spectral snow test, which separates snow from water).
 

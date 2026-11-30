@@ -22,12 +22,15 @@ pixel_series(
 
 \item{indices}{Indices to compute (default \code{\link[=default_indices]{default_indices()}}).}
 
-\item{...}{Arguments passed to \code{\link[=qa_weights]{qa_weights()}}.}
+\item{...}{Arguments passed to \code{\link[=qa_classes]{qa_classes()}}.}
 }
 \value{
-A data frame with one row per scene.
+A data frame with one row per scene. \code{qa_class} is 0 rejected, 1 clear, 2 uncertain;
+\code{weight} is 1 for clear observations (before screening) and, after screening, 1 for the kept ones
+(\code{screen} 1 or 2).
 }
 \description{
-Extracts the reflectances, indices, quality layers and weights of one pixel, for inspection and
-plotting.
+Extracts the reflectances, indices, quality layers, observation classes and weights of one pixel,
+for inspection and plotting. If the cube has been screened (\code{\link[=screen_cube]{screen_cube()}}), the screening code
+and the baseline of every fitted variable (\verb{<variable>_base}) are added.
 }

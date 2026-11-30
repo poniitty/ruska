@@ -280,6 +280,11 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     scl[thin & thin_t <= 0.5 & u < 0.3] <- 10L
     scl[opaque] <- ifelse(u[opaque] < 0.8, 9L, 8L)
     scl[!opaque & !thin & u > 0.99] <- 8L   # commission errors
+    # Sen2Cor false alarms: cloud shadow over dense dark vegetation, thin cirrus
+    u2 <- stats::runif(n)
+    clean_px <- !opaque & !thin & !shadow & !haze & s$fsnow <= 0.05 & !s$lake
+    scl[clean_px & ndvi_o > 0.6 & u2 < 0.05] <- 3L
+    scl[clean_px & u2 > 0.98] <- 10L
     scl[nodata] <- 0L
 
     # snowman probabilities, imperfectly (hazy pixels stay land by design)
