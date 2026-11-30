@@ -74,6 +74,13 @@ ruska starts from snowman's output files.
   orbit effect).
   At Kilpisjarvi the SCL 3 observations of a test pixel were real shadows (very dark), correctly
   rejected as dark.
+- Kilpisjarvi screening check (median index departure from the baseline by code, three row blocks):
+  kept clear (1) NDVI +0.01; local-blue flagged (18) NDVI -0.03..-0.04, mARI -0.2..-0.5, PSRI -0.04
+  (bright 11: NDVI -0.14..-0.17, PSRI -0.07), so the local blue flag (threshold 1) removes real
+  contamination. Kept uncertain observations (2) are mildly biased (NDVI -0.01..-0.03, mARI
+  -0.05..-0.18): give them lower weight in the pixel models (stage 4).
+- Totals at Kilpisjarvi (5 km, 928 scenes): 24 % of pixel-dates pass the masks; of these 63 % kept,
+  26 % rejected per pixel, 11 % by area flags; about 140 kept observations per pixel.
 - On the synthetic site: clean kept 98 % (masks alone 74 %), haze/thin cloud/shadow kept <= 2 %, false
   SCL shadows recovered 99 %, drought-year retention equal to other years.
 

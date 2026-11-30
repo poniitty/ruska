@@ -215,7 +215,9 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   tb <- tres$B02
   bright <- tb > settings$k_bright * f & (tres$ndvi < 0 | tb > 2 * settings$k_bright * f)
   dark <- tres$B08 < -settings$k_dark * f & tres$B11 < -settings$k_dark * f
-  overcorr <- low_blue | tb < -settings$k_bright * f
+  # blue far below the baseline is over-correction only if NIR and SWIR are not darkened too: a
+  # shadow lowers all bands and is coded dark
+  overcorr <- low_blue | (tb < -settings$k_bright * f & !(dark %in% TRUE))
   # the combined departure only where there are trusted neighbours in time: the first observations after
   # snowmelt have none and would be judged against the pooled baseline alone, which mixes early and
   # late years
