@@ -90,6 +90,11 @@ whole scenes that are contaminated nearly everywhere. Codes: 1 clear and kept, 2
 11 bright, 12 dark, 13 other, 14 local or whole-scene flag, 15 atmospheric over-correction,
 16 snow-mixed, 0 rejected by the quality layers.
 
+`screen_summary(cube)` counts, block by block, what each test and flag removes, overall and by month.
+Reading the whole cube at once with `read_screen(cube)` is possible but needs memory for a
+pixels x scenes integer matrix (about 1 GB for 250 000 pixels and 900 scenes); downstream stages read
+it in blocks.
+
 ### Indices
 
 | Index | Bands | Describes |
