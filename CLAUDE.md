@@ -1,0 +1,58 @@
+# ruska: notes for development
+
+R package for pixel-wise, multi-index land surface phenology from Sentinel-2 (Landsat later).
+Imagery is downloaded and classified with the sibling package snowman (github.com/poniitty/snowman);
+ruska starts from snowman's output files.
+
+## Working conventions
+
+- R only, base R + terra (+ future.apply for parallel work). Keep dependencies light; snowman is in
+  Suggests, not Imports (it pulls classifiers and STAC clients that ruska does not need).
+- The code is run interactively in RStudio Server sessions on CSC Roihu, not as Slurm batch jobs.
+  Parallelism: `future` multisession, one block or scene per task; respect job memory.
+- Development happens on branches with pull requests; the maintainer tests on real data on Roihu.
+- Every stage gets tests against the synthetic site (`simulate_s2_site()`), which has known truth.
+- Roxygen documentation; run `roxygen2::roxygenise()` after changing documented functions.
+
+## snowman file conventions (mirrored in R/sentinel2.R)
+
+- `<base>/<site>/imagery/<file>.tif`: reflectance bands + SCL, INT2U, NAflag 0, layers named
+  B01...B12, B8A, SCL (unnamed 13-layer images of old versions: default order).
+- `<base>/<site>/imagery/s2s_final.csv`: scene table, incl. PROCESSING_BASELINE, SUN_ELEVATION,
+  SUN_AZIMUTH, RELATIVE_ORBIT.
+- `<base>/<site>/classifications/<file>.tif`: class, land, water, snow, cloud, artif (%), INT1U.
+- Baseline >= 04.00 (or date >= 2022-01-25 if unknown): subtract 1000 from reflectance DN, minimum 1.
+  Tested against `snowman::read_sentinel2()` when snowman is installed.
+
+## Design decisions (agreed with the maintainer)
+
+- Natural landscapes; abrupt changes (clear-cuts, fires) are flagged and excluded, not modelled.
+- Works across biomes and hemispheres: no calendar-year assumptions; time is continuous and
+  season-years are defined afterwards per landscape (start at the landscape NDVI minimum).
+- No climate data in the phenology model (to avoid circularity in later analyses). Snow is used only
+  to exclude observations (snowman snow probability + SCL), never as a predictor.
+- SCL is used besides snowman, because the snowman classifier deliberately keeps hazy pixels as land.
+- Indices: NDVI, NIRv, NDMI (greenness, moisture), PSRI and mARI (autumn yellowing and reddening);
+  RCC/GCC for PhenoCam comparison; CIre optional. The cube stores reflectance bands, indices are
+  computed on the fly.
+- Pixel model (stage 4, to come): penalised splines fitted as batched penalised weighted least squares
+  (shared basis and weights for all indices, own smoothing parameter per index), with a cluster
+  (landscape) prior: pixel = a + b * cluster curve + own seasonal deviation + own anomaly. Smoothing
+  parameters calibrated with mgcv on sample pixels. Robust weights: one joint set per observation,
+  driven by contamination signals (blue, brightness, transience), not by single-index residuals.
+- Every pixel-year gets a data-support layer, because cloudiness correlates with weather and the
+  prior dominates in data-poor years.
+- Validation built in: held-out observations, synthetic contamination and drought injection.
+
+## Stages
+
+0. Data cube from snowman outputs, masks, indices, synthetic site (this package version).
+1. Robust harmonic baseline per pixel (Tmask-style), multiband.
+2. Screening: scene-level and transient multiband outliers; clusters from stage-1 coefficients.
+3. Cluster priors and smoothing-parameter calibration.
+4. Pixel models.
+5. Metrics, anomalies, support layers, validation.
+
+Later: Landsat 1984- with local sensor harmonisation (sensor offsets as functions of NDVI level,
+illumination and acquisition geometry, identified from overlap periods). A separate future package
+(working name greenman) for the climate-driven semi-mechanistic model.
