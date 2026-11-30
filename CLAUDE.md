@@ -51,8 +51,10 @@ ruska starts from snowman's output files.
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening
   decides. `dist_cloud` counts only SCL 8/9 and snowman cloud (cube format 2). Default `min_sun` 10.
-- Stage 1 baseline: cyclic cubic P-spline over day of year (k = 36, lambda = 0.02 relative to the
-  pixel's summed weights), pooled over years, shared robust (biweight) weights from the combined
+- Stage 1 baseline: cyclic cubic P-spline over day of year (k = 36, lambda = 0.03 relative to the
+  pixel's summed weights, plus a first-order penalty with weight kappa = 3 so that the snow gap is
+  bridged flat instead of overshooting: seen at Kilpisjarvi, baseline > 1 in winter), pooled over years;
+  the largest gap in a pixel's observations (`gap_start`, `gap_end`) marks where it is undefined; shared robust (biweight) weights from the combined
   standardised residual of B02, B08, B11 and NDVI. Batched: X'WX from sparse banded products (Matrix),
   batched Cholesky vectorised over pixels.
 - Stage 2 screening: transient residual = standardised residual minus weighted mean residual of trusted

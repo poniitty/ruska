@@ -10,7 +10,8 @@ fit_baseline(
   doy,
   screen_vars = names(Y),
   k = 36,
-  lambda = 0.02,
+  lambda = 0.03,
+  kappa = 3,
   niter = 4,
   c = 4
 )
@@ -28,6 +29,8 @@ fit_baseline(
 
 \item{lambda}{Smoothing parameter (relative, see Details).}
 
+\item{kappa}{Weight of the first-order penalty (see Details).}
+
 \item{niter}{Number of robust iterations.}
 
 \item{c}{Biweight tuning constant for the combined standardised residual.}
@@ -35,7 +38,8 @@ fit_baseline(
 \value{
 A list: \code{coef} (named list of pixel x k coefficient matrices), \code{scale} (pixel x variable
 matrix of robust residual scales), \code{w} (final robust weights, pixel x scene), \code{n} (number of
-observations with prior weight per pixel), \code{k}.
+observations with prior weight per pixel), \code{gap_start}, \code{gap_end} (day of year of the start and
+end of the largest gap in the clear observations; NA if no gap of at least 30 days), \code{k}.
 }
 \description{
 Fits every variable of every pixel with a smooth seasonal curve (cyclic P-spline over day of
@@ -45,5 +49,10 @@ for inspection.
 \details{
 The smoothing penalty is scaled by the amount of data of each pixel (\code{lambda} times the summed
 weights divided by the number of basis functions), so that pixels with many and few observations
-get curves of similar smoothness.
+get curves of similar smoothness. It combines second-order differences (smoothness) with
+first-order differences (weight \code{kappa}), which make the curve bridge long gaps without
+observations (e.g. snow-covered winters) nearly flat instead of overshooting.
+
+The baseline is only meaningful where the pixel has observations: the largest gap in its clear
+observations over the year (the unobserved season) is returned as \code{gap_start}, \code{gap_end}.
 }

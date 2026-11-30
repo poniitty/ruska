@@ -8,7 +8,8 @@ screen_cube(
   cube,
   indices = default_indices(),
   k = 36,
-  lambda = 0.02,
+  lambda = 0.03,
+  kappa = 3,
   window = 20,
   k_bright = 3,
   k_dark = 3,
@@ -28,7 +29,7 @@ screen_cube(
 \item{indices}{Indices fitted besides the screening bands B02, B08 and B11 (default
 \code{\link[=default_indices]{default_indices()}}; NDVI is always included, as the tests use it).}
 
-\item{k, lambda}{Baseline basis size and smoothing (see \code{\link[=fit_baseline]{fit_baseline()}}).}
+\item{k, lambda, kappa}{Baseline basis size and penalties (see \code{\link[=fit_baseline]{fit_baseline()}}).}
 
 \item{window}{Half-width (days) of the window of neighbouring observations for the transient
 residual (default 20).}
@@ -71,8 +72,8 @@ Writes into the cube directory:
 \code{\link[=qa_classes]{qa_classes()}}, 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
 12 dark (shadow), 13 other departure. Scene-level flags are applied by \code{\link[=read_screen]{read_screen()}} (code 14).
 \item \code{baseline.tif}: per pixel, the baseline coefficients of every variable (\verb{<var>_c01} ...),
-their robust residual scales (\verb{<var>_scale}) and the numbers of clear and kept observations
-(\code{n_clear}, \code{n_kept}).
+their robust residual scales (\verb{<var>_scale}), the numbers of clear and kept observations
+(\code{n_clear}, \code{n_kept}) and the unobserved season (\code{gap_start}, \code{gap_end}, days of year).
 \item \code{screen_scenes.csv} (scene statistics and flags) and \code{screen.rds} (settings).
 }
 }

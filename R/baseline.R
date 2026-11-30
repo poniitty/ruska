@@ -40,6 +40,19 @@ cyclic_basis <- function(doy, k = 24, period = 365.25) {
   matrix(out, nrow = length(doy), ncol = k)
 }
 
+# Internal: cyclic first-order difference penalty matrix (k x k). Added (weight kappa) to the
+# second-order penalty, so that the curve bridges long gaps without data (e.g. snow-covered winters)
+# nearly flat between the values at their ends, instead of extrapolating the steep slopes of green-up
+# and senescence into the gap.
+cyclic_penalty1 <- function(k) {
+  D <- matrix(0, k, k)
+  for (i in seq_len(k)) {
+    D[i, i] <- -1
+    D[i, (i %% k) + 1] <- 1
+  }
+  crossprod(D)
+}
+
 # Internal: cyclic second-order difference penalty matrix (k x k)
 cyclic_penalty <- function(k) {
   D <- matrix(0, k, k)
@@ -110,7 +123,12 @@ min_scale <- function(vars) {
 #'
 #' The smoothing penalty is scaled by the amount of data of each pixel (`lambda` times the summed
 #' weights divided by the number of basis functions), so that pixels with many and few observations
-#' get curves of similar smoothness.
+#' get curves of similar smoothness. It combines second-order differences (smoothness) with
+#' first-order differences (weight `kappa`), which make the curve bridge long gaps without
+#' observations (e.g. snow-covered winters) nearly flat instead of overshooting.
+#'
+#' The baseline is only meaningful where the pixel has observations: the largest gap in its clear
+#' observations over the year (the unobserved season) is returned as `gap_start`, `gap_end`.
 #'
 #' @param Y Named list of pixel x scene matrices (variables to fit; NA = missing).
 #' @param w0 Pixel x scene matrix of prior weights (0 = not used).
@@ -118,19 +136,22 @@ min_scale <- function(vars) {
 #' @param screen_vars Variables whose standardised residuals are combined for the robust weights.
 #' @param k Number of basis functions.
 #' @param lambda Smoothing parameter (relative, see Details).
+#' @param kappa Weight of the first-order penalty (see Details).
 #' @param niter Number of robust iterations.
 #' @param c Biweight tuning constant for the combined standardised residual.
 #' @return A list: `coef` (named list of pixel x k coefficient matrices), `scale` (pixel x variable
 #'   matrix of robust residual scales), `w` (final robust weights, pixel x scene), `n` (number of
-#'   observations with prior weight per pixel), `k`.
+#'   observations with prior weight per pixel), `gap_start`, `gap_end` (day of year of the start and
+#'   end of the largest gap in the clear observations; NA if no gap of at least 30 days), `k`.
 #' @export
-fit_baseline <- function(Y, w0, doy, screen_vars = names(Y), k = 36, lambda = 0.02, niter = 4, c = 4) {
+fit_baseline <- function(Y, w0, doy, screen_vars = names(Y), k = 36, lambda = 0.03, kappa = 3, niter = 4,
+                         c = 4) {
   vars <- names(Y)
   npix <- nrow(w0)
   w0[is.na(w0)] <- 0
   for (v in vars) w0[is.na(Y[[v]])] <- 0
   X <- cyclic_basis(doy, k)
-  S <- cyclic_penalty(k)
+  S <- cyclic_penalty(k) + kappa * cyclic_penalty1(k)
   # cubic B-splines overlap only with their 3 neighbours on each side: X'WX is (cyclically) banded,
   # so only the products of overlapping basis functions are needed; X and these products are sparse
   pr <- expand.grid(i = seq_len(k), d = 0:3)
@@ -169,7 +190,8 @@ fit_baseline <- function(Y, w0, doy, screen_vars = names(Y), k = 36, lambda = 0.
     d <- sqrt(d2 / length(screen_vars))
     if (it < niter) w <- w0 * biweight(d, c)
   }
-  list(coef = coef[vars], scale = scale, w = w, n = n_obs, k = k)
+  gap <- season_gap(w0 > 0, doy)
+  list(coef = coef[vars], scale = scale, w = w, n = n_obs, gap_start = gap$start, gap_end = gap$end, k = k)
 }
 
 #' Evaluate fitted baselines
@@ -180,4 +202,33 @@ fit_baseline <- function(Y, w0, doy, screen_vars = names(Y), k = 36, lambda = 0.
 #' @export
 predict_baseline <- function(coef, doy) {
   coef %*% t(cyclic_basis(doy, ncol(coef)))
+}
+
+# Internal: the largest gap in the observations of every pixel over the year (circular, in 5-day bins).
+# obs: pixel x scene logical matrix. Returns the day of year of the gap's start and end (NA if the gap is
+# shorter than min_gap days).
+season_gap <- function(obs, doy, bin = 5, min_gap = 30) {
+  nb <- ceiling(366 / bin)
+  b <- pmin(nb, floor((doy - 1) / bin) + 1)
+  B <- matrix(0, length(doy), nb)
+  B[cbind(seq_along(doy), b)] <- 1
+  has <- (obs * 1) %*% B > 0                      # pixel x bin: any observation in the bin
+  npix <- nrow(has)
+  run <- best <- best_end <- numeric(npix)
+  # two passes over the bins, so that a gap over the turn of the year is counted whole
+  for (i in c(seq_len(nb), seq_len(nb))) {
+    run <- ifelse(has[, i], 0, pmin(run + 1, nb))
+    better <- run > best
+    best[better] <- run[better]
+    best_end[better] <- i
+  }
+  ok <- best * bin >= min_gap & best < nb
+  start <- ((best_end - best) %% nb) * bin + 1
+  end <- best_end * bin
+  list(start = ifelse(ok, start, NA_real_), end = ifelse(ok, end, NA_real_))
+}
+
+# Internal: is a day of year inside the gap [start, end] (circular)?
+in_gap <- function(doy, start, end) {
+  ifelse(is.na(start), FALSE, ifelse(start <= end, doy >= start & doy <= end, doy >= start | doy <= end))
 }
