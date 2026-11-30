@@ -538,7 +538,8 @@ qa_weights <- function(block, uncertain = FALSE, ...) {
 #'
 #' Extracts the reflectances, indices, quality layers, observation classes and weights of one pixel,
 #' for inspection and plotting. If the cube has been screened ([screen_cube()]), the screening code
-#' and the baseline of every fitted variable (`<variable>_base`) are added.
+#' and the baseline of every fitted variable (`<variable>_base`, NA in the pixel's unobserved season)
+#' are added.
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param x,y Coordinates of the pixel in the cube's coordinate system, or `cell` instead.
@@ -577,9 +578,13 @@ pixel_series <- function(cube, x = NULL, y = NULL, cell = NULL, indices = defaul
     ss <- readRDS(file.path(cube$dir, "screen.rds"))
     bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")), row = rc[1], nrows = 1,
                         mat = TRUE)[j, , drop = FALSE]
+    # the baseline only where the pixel has observations (NA in its unobserved season)
+    gap <- if ("gap_start" %in% colnames(bv)) in_gap(out$doy, bv[, "gap_start"], bv[, "gap_end"]) else FALSE
     for (v in ss$fit_vars) {
       cf <- bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
-      out[[paste0(v, "_base")]] <- as.vector(predict_baseline(cf, out$doy))
+      b <- as.vector(predict_baseline(cf, out$doy))
+      b[gap] <- NA
+      out[[paste0(v, "_base")]] <- b
     }
   }
   out$cell <- cell

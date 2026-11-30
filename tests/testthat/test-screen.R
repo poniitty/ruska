@@ -36,6 +36,8 @@ test_that("screening outputs, scene flags and pixel series are consistent", {
   if (any(sc$scene_flag)) expect_false(any(codes[, sc$scene_flag] %in% c(1L, 2L)))
   ps <- pixel_series(test_cube, cell = 50)
   expect_true(all(c("screen", "qa_class", "ndvi_base", "B02_base") %in% names(ps)))
+  expect_true(all(c("gap_start", "gap_end") %in% names(bas)))
+  expect_true(all(is.na(ps$ndvi_base[ps$doy < 60])))      # no baseline in the snow season
   expect_equal(ps$weight, as.numeric(ps$screen %in% c(1L, 2L)))
 })
 

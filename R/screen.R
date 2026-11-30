@@ -41,15 +41,15 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #'   [qa_classes()], 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
 #'   12 dark (shadow), 13 other departure. Scene-level flags are applied by [read_screen()] (code 14).
 #'   \item `baseline.tif`: per pixel, the baseline coefficients of every variable (`<var>_c01` ...),
-#'   their robust residual scales (`<var>_scale`) and the numbers of clear and kept observations
-#'   (`n_clear`, `n_kept`).
+#'   their robust residual scales (`<var>_scale`), the numbers of clear and kept observations
+#'   (`n_clear`, `n_kept`) and the unobserved season (`gap_start`, `gap_end`, days of year).
 #'   \item `screen_scenes.csv` (scene statistics and flags) and `screen.rds` (settings).
 #' }
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param indices Indices fitted besides the screening bands B02, B08 and B11 (default
 #'   [default_indices()]; NDVI is always included, as the tests use it).
-#' @param k,lambda Baseline basis size and smoothing (see [fit_baseline()]).
+#' @param k,lambda,kappa Baseline basis size and penalties (see [fit_baseline()]).
 #' @param window Half-width (days) of the window of neighbouring observations for the transient
 #'   residual (default 20).
 #' @param k_bright,k_dark,k_other Thresholds of the tests, in robust residual scales (defaults 3, 3, 4).
@@ -66,7 +66,7 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' @param force Screen again even if the screening exists.
 #' @return The cube, invisibly.
 #' @export
-screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.02, window = 20,
+screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6,
                         scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), max_cells = 10000,
                         workers = 1, force = FALSE) {
@@ -80,7 +80,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.02
   bands <- unique(c(screen_bands, "B03", index_bands(indices)))
   miss <- setdiff(bands, cube$meta$settings$bands)
   if (length(miss)) stop("Bands missing from the cube: ", paste(miss, collapse = ", "), call. = FALSE)
-  settings <- list(indices = indices, fit_vars = fit_vars, k = k, lambda = lambda, window = window,
+  settings <- list(indices = indices, fit_vars = fit_vars, k = k, lambda = lambda, kappa = kappa, window = window,
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
                    uncertain_factor = uncertain_factor, scene_max_flag = scene_max_flag,
                    scene_blue = scene_blue, qa_args = qa_args, period = 365.25)
@@ -93,7 +93,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.02
   terra::writeStart(scr, file.path(cube$dir, "screen.tif"), overwrite = TRUE, datatype = "INT1U",
                     NAflag = 255, gdal = wopt)
   bnames <- c(as.vector(t(outer(fit_vars, sprintf("_c%02d", seq_len(k)), paste0))),
-              paste0(fit_vars, "_scale"), "n_clear", "n_kept")
+              paste0(fit_vars, "_scale"), "n_clear", "n_kept", "gap_start", "gap_end")
   bas <- terra::rast(tmpl, nlyrs = length(bnames))
   names(bas) <- bnames
   terra::writeStart(bas, file.path(cube$dir, "baseline.tif"), overwrite = TRUE, datatype = "FLT4S",
@@ -115,7 +115,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.02
       b <- bt[i]
       r <- res[[i]]
       terra::writeValues(scr, matrix(as.integer(r$codes), nrow(r$codes)), blocks$row[b], blocks$nrows[b])
-      bv <- cbind(do.call(cbind, r$coef), r$scale, r$n_clear, r$n_kept)
+      bv <- cbind(do.call(cbind, r$coef), r$scale, r$n_clear, r$n_kept, r$gap_start, r$gap_end)
       terra::writeValues(bas, bv, blocks$row[b], blocks$nrows[b])
       stats <- stats + r$stats
     }
@@ -149,7 +149,8 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   stats <- data.frame(n_eval = numeric(ns), n_flag = numeric(ns), n_kept = numeric(ns), sum_tblue = numeric(ns))
   empty <- list(codes = codes, coef = lapply(fit_vars, function(v) matrix(NA_real_, npix, k)),
                 scale = matrix(NA_real_, npix, length(fit_vars)), n_clear = rowSums(cls == 1L),
-                n_kept = numeric(npix), stats = stats)
+                n_kept = numeric(npix), gap_start = rep(NA_real_, npix), gap_end = rep(NA_real_, npix),
+                stats = stats)
   cols <- which(colSums(cls > 0L) > 0)
   if (length(cols) < 5) return(empty)
 
@@ -162,7 +163,8 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   doy <- cube$scenes$doy[cols]
   dates <- as.numeric(cube$scenes$date[cols])
   w0 <- matrix(as.numeric(cls_c == 1L), npix, length(cols))
-  fit <- fit_baseline(Y, w0, doy, screen_vars = c(screen_bands, "ndvi"), k = k, lambda = settings$lambda)
+  fit <- fit_baseline(Y, w0, doy, screen_vars = c(screen_bands, "ndvi"), k = k, lambda = settings$lambda,
+                      kappa = settings$kappa)
 
   # transient standardised residuals
   X <- cyclic_basis(doy, k)
@@ -205,7 +207,7 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   tbc[!kept | is.na(tbc)] <- 0
   stats$sum_tblue[cols] <- colSums(tbc)
   list(codes = codes, coef = fit$coef, scale = fit$scale, n_clear = rowSums(cls == 1L),
-       n_kept = rowSums(kept), stats = stats)
+       n_kept = rowSums(kept), gap_start = fit$gap_start, gap_end = fit$gap_end, stats = stats)
 }
 
 #' Read the screening of a block
