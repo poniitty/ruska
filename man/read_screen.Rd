@@ -12,8 +12,9 @@ read_screen(
   radius = 300,
   max_share = 0.5,
   min_eval = 30,
+  local_blue = 1,
   scene_share = 0.8,
-  scene_blue = 1
+  scene_blue = 2
 )
 }
 \arguments{
@@ -31,7 +32,11 @@ read_screen(
 \item{min_eval}{Smallest number of screened observations in the neighbourhood for a flag
 (default 30).}
 
-\item{scene_share, scene_blue}{Thresholds for flagging whole scenes (defaults 0.8 and 1); NA disables.}
+\item{local_blue}{Largest accepted mean transient blue residual of the kept observations in the
+neighbourhood (default 1); NA disables. Needs the file \code{tblue.tif} written by \code{\link[=screen_cube]{screen_cube()}}
+(screenings made before it was added are not blue-flagged; re-run \code{screen_cube()}).}
+
+\item{scene_share, scene_blue}{Thresholds for flagging whole scenes (defaults 0.8 and 2); NA disables.}
 }
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
@@ -49,9 +54,15 @@ part of a partly cloudy scene is kept. Neighbourhoods with fewer than \code{min_
 observations (e.g. surrounded by masked cloud or snow) are not flagged.
 }
 \details{
-Scenes contaminated nearly everywhere (e.g. haze over the whole site) are flagged as a whole: when
-the share of contamination signatures among all screened observations of the scene exceeds
-\code{scene_share}, or the mean transient blue residual of its kept observations exceeds \code{scene_blue}.
+A kept observation is also rejected when the kept observations around it are brighter in blue than
+their baselines on average (mean transient blue residual above \code{local_blue}, in robust residual
+scales). Single pixels with a blue residual of 1 are noise, but a shift of 1 over hundreds of
+pixels is faint haze or light scattered from nearby clouds, which raises blue and distorts the
+indices; at Kilpisjarvi it grew with the cloud cover of the scene.
+
+Scenes contaminated nearly everywhere are flagged as a whole: when the share of contamination
+signatures among all screened observations of the scene exceeds \code{scene_share}, or the mean transient
+blue residual of its kept observations exceeds \code{scene_blue}.
 
 The rows around the block (up to \code{radius}) are read too, so blocks give the same result as reading
 the whole cube.

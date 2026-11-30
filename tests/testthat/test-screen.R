@@ -91,3 +91,13 @@ test_that("moving-window sums are correct, also for single rows and columns", {
     expect_equal(ruska:::box_sum3(a, 2), brute(a, 2))
   }
 })
+
+test_that("the local blue flag uses the stored transient blue residuals", {
+  expect_true(file.exists(file.path(test_cube$dir, "tblue.tif")))
+  t <- c(-7, -1.23, 0, 0.5, 6.4, NA)
+  expect_equal(ruska:::decode_tblue(as.integer(ruska:::encode_tblue(t))), c(-6.35, -1.25, 0, 0.5, 6.35, NA))
+  with_blue <- read_screen(test_cube, scene_blue = NA)
+  without <- read_screen(test_cube, local_blue = NA, scene_blue = NA)
+  expect_true(all(without[with_blue %in% c(1L, 2L)] %in% c(1L, 2L)))   # only removes, never adds
+  expect_gt(mean((with_blue %in% c(1L, 2L))[test_truth$contamination == 0]), 0.85)
+})

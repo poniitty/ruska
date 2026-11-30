@@ -65,8 +65,11 @@ ruska starts from snowman's output files.
   Kilpisjarvi blue 0.0001 with NDVI 0.8 in May, on consecutive dates); uncertain observations use
   thresholds x 0.6. Bright observations within 3 px of snow are snow-mixed (code 16), not counted as
   contamination. Area flags at read time (`read_screen()`, code 14): local (share of signatures within
-  +-300 m > 0.5, at least 30 screened neighbours), plus whole scenes only when nearly all contaminated
-  (share > 0.8 or mean transient blue > 1). A site-wide 50 % rule flagged many partly cloudy
+  +-300 m > 0.5, at least 30 screened neighbours; or mean transient blue of the kept neighbours > 1,
+  stored per observation in tblue.tif), plus whole scenes only when nearly all contaminated (share >
+  0.8 or mean transient blue > 2). At Kilpisjarvi a scene-wide blue rule (> 1) flagged 108 partly
+  cloudy scenes and removed 10 % of the kept observations: mean blue rose with cloud cover (haze and
+  adjacency near clouds), so it is applied locally. A site-wide 50 % rule flagged many partly cloudy
   Kilpisjarvi scenes and threw away their clean halves (flag share rose with cloud fraction; no
   orbit effect).
   At Kilpisjarvi the SCL 3 observations of a test pixel were real shadows (very dark), correctly

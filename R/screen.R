@@ -109,6 +109,11 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   names(scr) <- cube$scenes$key
   terra::writeStart(scr, file.path(cube$dir, "screen.tif"), overwrite = TRUE, datatype = "INT1U",
                     NAflag = 255, gdal = wopt)
+  # transient blue residual of every screened observation (for the local blue flag of read_screen())
+  tbl <- terra::rast(tmpl, nlyrs = ns)
+  names(tbl) <- cube$scenes$key
+  terra::writeStart(tbl, file.path(cube$dir, "tblue.tif"), overwrite = TRUE, datatype = "INT1U",
+                    NAflag = 0, gdal = wopt)
   bnames <- c(as.vector(t(outer(fit_vars, sprintf("_c%02d", seq_len(k)), paste0))),
               paste0(fit_vars, "_scale"), "n_clear", "n_kept", "gap_start", "gap_end")
   bas <- terra::rast(tmpl, nlyrs = length(bnames))
@@ -132,6 +137,9 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
       b <- bt[i]
       r <- res[[i]]
       terra::writeValues(scr, matrix(as.integer(r$codes), nrow(r$codes)), blocks$row[b], blocks$nrows[b])
+      tv <- matrix(as.integer(r$tblue), nrow(r$tblue))
+      tv[tv == 0L] <- NA
+      terra::writeValues(tbl, tv, blocks$row[b], blocks$nrows[b])
       bv <- cbind(do.call(cbind, r$coef), r$scale, r$n_clear, r$n_kept, r$gap_start, r$gap_end)
       terra::writeValues(bas, bv, blocks$row[b], blocks$nrows[b])
       stats <- stats + r$stats
@@ -139,6 +147,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
     rm(res)
   }
   terra::writeStop(scr)
+  terra::writeStop(tbl)
   terra::writeStop(bas)
 
   sc <- data.frame(layer = seq_len(ns), key = cube$scenes$key, date = cube$scenes$date, doy = cube$scenes$doy,
@@ -163,8 +172,9 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   fit_vars <- settings$fit_vars
   k <- settings$k
   codes <- matrix(as.raw(0), npix, ns)
+  tblue <- matrix(as.raw(0), npix, ns)
   stats <- data.frame(n_eval = numeric(ns), n_flag = numeric(ns), n_kept = numeric(ns), sum_tblue = numeric(ns))
-  empty <- list(codes = codes, coef = lapply(fit_vars, function(v) matrix(NA_real_, npix, k)),
+  empty <- list(codes = codes, tblue = tblue, coef = lapply(fit_vars, function(v) matrix(NA_real_, npix, k)),
                 scale = matrix(NA_real_, npix, length(fit_vars)), n_clear = rowSums(cls == 1L),
                 n_kept = numeric(npix), gap_start = rep(NA_real_, npix), gap_end = rep(NA_real_, npix),
                 stats = stats)
@@ -225,6 +235,7 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   cc[ev & overcorr] <- 15L
   cc[ev & bright & near_snow] <- 16L          # sub-pixel snow, not atmosphere
   codes[, cols] <- as.raw(cc)
+  tblue[, cols] <- encode_tblue(ifelse(ev, tb, NA))
 
   kept <- cc %in% c(1L, 2L)
   dim(kept) <- dim(cc)
@@ -236,9 +247,17 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   tbc <- pmin(pmax(tb, -5), 5)
   tbc[!kept | is.na(tbc)] <- 0
   stats$sum_tblue[cols] <- colSums(tbc)
-  list(codes = codes, coef = fit$coef, scale = fit$scale, n_clear = rowSums(cls == 1L),
+  list(codes = codes, tblue = tblue, coef = fit$coef, scale = fit$scale, n_clear = rowSums(cls == 1L),
        n_kept = rowSums(kept), gap_start = fit$gap_start, gap_end = fit$gap_end, stats = stats)
 }
+
+# Internal: transient blue residuals stored as bytes (steps of 0.05, range -6.35 to 6.35; 0 = none)
+encode_tblue <- function(t) {
+  v <- round(pmin(pmax(t, -6.35), 6.35) * 20) + 128
+  v[is.na(v)] <- 0
+  as.raw(v)
+}
+decode_tblue <- function(v) ifelse(v == 0 | is.na(v), NA_real_, (v - 128) / 20)
 
 #' Read the screening of a block
 #'
@@ -250,9 +269,15 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
 #' part of a partly cloudy scene is kept. Neighbourhoods with fewer than `min_eval` screened
 #' observations (e.g. surrounded by masked cloud or snow) are not flagged.
 #'
-#' Scenes contaminated nearly everywhere (e.g. haze over the whole site) are flagged as a whole: when
-#' the share of contamination signatures among all screened observations of the scene exceeds
-#' `scene_share`, or the mean transient blue residual of its kept observations exceeds `scene_blue`.
+#' A kept observation is also rejected when the kept observations around it are brighter in blue than
+#' their baselines on average (mean transient blue residual above `local_blue`, in robust residual
+#' scales). Single pixels with a blue residual of 1 are noise, but a shift of 1 over hundreds of
+#' pixels is faint haze or light scattered from nearby clouds, which raises blue and distorts the
+#' indices; at Kilpisjarvi it grew with the cloud cover of the scene.
+#'
+#' Scenes contaminated nearly everywhere are flagged as a whole: when the share of contamination
+#' signatures among all screened observations of the scene exceeds `scene_share`, or the mean transient
+#' blue residual of its kept observations exceeds `scene_blue`.
 #'
 #' The rows around the block (up to `radius`) are read too, so blocks give the same result as reading
 #' the whole cube.
@@ -265,14 +290,17 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
 #'   (default 0.5).
 #' @param min_eval Smallest number of screened observations in the neighbourhood for a flag
 #'   (default 30).
-#' @param scene_share,scene_blue Thresholds for flagging whole scenes (defaults 0.8 and 1); NA disables.
+#' @param local_blue Largest accepted mean transient blue residual of the kept observations in the
+#'   neighbourhood (default 1); NA disables. Needs the file `tblue.tif` written by [screen_cube()]
+#'   (screenings made before it was added are not blue-flagged; re-run `screen_cube()`).
+#' @param scene_share,scene_blue Thresholds for flagging whole scenes (defaults 0.8 and 2); NA disables.
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 #'   2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
 #'   rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
 #'   1 and 2 are the ones to use.
 #' @export
 read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300, max_share = 0.5,
-                        min_eval = 30, scene_share = 0.8, scene_blue = 1) {
+                        min_eval = 30, local_blue = 1, scene_share = 0.8, scene_blue = 2) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "screen.tif")
   if (!file.exists(f)) stop("No screening in ", cube$dir, ". Run screen_cube() first.", call. = FALSE)
@@ -298,6 +326,16 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
     flag <- s_ev >= min_eval & s_sig > max_share * s_ev
     dim(flag) <- c(nc * nh, ns)
     kept <- m == 1L | m == 2L
+    ftb <- file.path(cube$dir, "tblue.tif")
+    if (!is.na(local_blue) && file.exists(ftb)) {
+      tb <- decode_tblue(terra::values(terra::rast(ftb), row = r0, nrows = nh, mat = TRUE))
+      tb[!kept | is.na(tb)] <- 0
+      s_k <- box_sum3(array(kept, c(nc, nh, ns)), r_px)
+      s_tb <- box_sum3(array(tb, c(nc, nh, ns)), r_px)
+      fb <- s_k >= min_eval & s_tb > local_blue * s_k
+      dim(fb) <- c(nc * nh, ns)
+      flag <- flag | fb
+    }
     m[kept & flag] <- 14L
   }
   m <- m[keep_cells, , drop = FALSE]
