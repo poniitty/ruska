@@ -5,12 +5,12 @@ if (!file.exists(file.path(test_cube$dir, "screen.rds"))) {
 test_that("screening keeps clean observations and rejects missed contamination", {
   codes <- read_screen(test_cube)
   expect_equal(dim(codes), c(16 * 18, nrow(test_cube$scenes)))
-  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L)))
+  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L, 15L)))
   con <- test_truth$contamination
   kept <- tapply(as.vector(codes %in% c(1L, 2L)), as.vector(con), mean)
   expect_gt(unname(kept["0"]), 0.85)               # clean
   expect_equal(unname(kept["1"]), 0)               # opaque cloud
-  for (code in c("2", "3", "4")) {                 # thin cloud, shadow, haze
+  for (code in c("2", "3", "4", "8")) {            # thin cloud, shadow, haze, over-correction
     if (!is.na(kept[code])) expect_lt(unname(kept[code]), 0.1)
   }
   # more clean observations than the quality layers alone
@@ -47,4 +47,20 @@ test_that("clusters are assigned to pixels with enough observations", {
   expect_true(all(v[!is.na(v)] %in% 1:3))
   expect_gt(mean(!is.na(v)), 0.5)
   expect_true(all(is.na(v[test_truth$pixels$type == "lake"])))
+})
+
+test_that("atmospheric over-correction is rejected even when it repeats on consecutive dates", {
+  b <- read_cube(test_cube)
+  codes <- read_screen(test_cube)
+  floor <- b$refl$B02 < 0.005 & qa_classes(b) > 0
+  skip_if(sum(floor) < 5, "no over-corrected observations in the small test site")
+  expect_true(all(codes[floor] %in% c(14L, 15L)))
+})
+
+test_that("baselines in pixel series are blank away from kept observations", {
+  ps <- pixel_series(test_cube, cell = 50)
+  kd <- ps$doy[ps$weight > 0]
+  far <- vapply(ps$doy, function(d) min(pmin(abs(kd - d), 365 - abs(kd - d))) > 15, logical(1))
+  expect_true(all(is.na(ps$ndvi_base[far])))
+  expect_false(anyNA(ps$ndvi_base[ps$weight > 0]))
 })

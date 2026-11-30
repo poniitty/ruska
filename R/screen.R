@@ -12,7 +12,12 @@
 # Tests (in units of the pixel's robust residual scale):
 #   bright: blue up (haze, thin cloud), with NDVI down or blue up strongly
 #   dark:   NIR and SWIR down together (shadow)
-#   other:  combined transient departure of blue, NIR, SWIR and NDVI
+#   other:  combined transient departure of blue, NIR, SWIR and NDVI (only where the observation has
+#           trusted neighbours in time; an isolated observation, e.g. the first one after
+#           snowmelt, is rejected only on a contamination signature)
+#   overcorrected: blue at or near zero (Sen2Cor clips negative surface reflectance to the minimum),
+#           or blue transiently far below the baseline: atmospheric over-correction, which also
+#           darkens red and inflates NDVI (seen at Kilpisjarvi: blue 0.0001, NDVI 0.8 in May)
 # Uncertain observations (SCL shadow / cirrus / dark area, cloud buffer) must
 # pass stricter thresholds (times uncertain_factor) to be kept.
 # Scene level: a scene where most observations fail, or blue is raised on
@@ -24,7 +29,7 @@ screen_bands <- c("B02", "B08", "B11")
 
 # Codes of the screening layer
 screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11L, dark = 12L,
-                  other = 13L, scene = 14L)
+                  other = 13L, scene = 14L, overcorrected = 15L)
 
 #' Screen the observations of a cube
 #'
@@ -39,7 +44,8 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' \itemize{
 #'   \item `screen.tif`: one layer per scene with the code of every observation: 0 rejected by
 #'   [qa_classes()], 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
-#'   12 dark (shadow), 13 other departure. Scene-level flags are applied by [read_screen()] (code 14).
+#'   12 dark (shadow), 13 other departure, 15 atmospheric over-correction (blue at or near zero, or far
+#'   below the baseline). Scene-level flags are applied by [read_screen()] (code 14).
 #'   \item `baseline.tif`: per pixel, the baseline coefficients of every variable (`<var>_c01` ...),
 #'   their robust residual scales (`<var>_scale`), the numbers of clear and kept observations
 #'   (`n_clear`, `n_kept`) and the unobserved season (`gap_start`, `gap_end`, days of year).
@@ -55,8 +61,10 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' @param k_bright,k_dark,k_other Thresholds of the tests, in robust residual scales (defaults 3, 3, 4).
 #' @param uncertain_factor Factor (< 1) applied to the thresholds for uncertain observations
 #'   (default 0.6).
-#' @param scene_max_flag Scenes where a larger share of the observations is rejected by the tests are
-#'   flagged as a whole (default 0.5).
+#' @param min_blue Observations with blue (B02) reflectance below this are rejected as atmospheric
+#'   over-correction (default 0.005; land surfaces have blue reflectance of about 0.01 or more).
+#' @param scene_max_flag Scenes where a larger share of the observations shows a contamination
+#'   signature (bright, dark, over-corrected) are flagged as a whole (default 0.5).
 #' @param scene_blue Scenes whose mean transient blue residual of the kept observations exceeds this
 #'   are flagged as a whole (default 1).
 #' @param qa_args List of arguments for [qa_classes()].
@@ -67,7 +75,7 @@ screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11
 #' @return The cube, invisibly.
 #' @export
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
-                        k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6,
+                        k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), max_cells = 10000,
                         workers = 1, force = FALSE) {
   cube <- open_cube(cube)
@@ -82,7 +90,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   if (length(miss)) stop("Bands missing from the cube: ", paste(miss, collapse = ", "), call. = FALSE)
   settings <- list(indices = indices, fit_vars = fit_vars, k = k, lambda = lambda, kappa = kappa, window = window,
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
-                   uncertain_factor = uncertain_factor, scene_max_flag = scene_max_flag,
+                   uncertain_factor = uncertain_factor, min_blue = min_blue, scene_max_flag = scene_max_flag,
                    scene_blue = scene_blue, qa_args = qa_args, period = 365.25)
 
   ns <- nrow(cube$scenes)
@@ -162,7 +170,9 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   rm(refl)
   doy <- cube$scenes$doy[cols]
   dates <- as.numeric(cube$scenes$date[cols])
-  w0 <- matrix(as.numeric(cls_c == 1L), npix, length(cols))
+  # blue at the floor: atmospheric over-correction, kept out of the baselines
+  low_blue <- !is.na(Y$B02) & Y$B02 < settings$min_blue
+  w0 <- matrix(as.numeric(cls_c == 1L & !low_blue), npix, length(cols))
   fit <- fit_baseline(Y, w0, doy, screen_vars = c(screen_bands, "ndvi"), k = k, lambda = settings$lambda,
                       kappa = settings$kappa)
 
@@ -185,23 +195,32 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   tb <- tres$B02
   bright <- tb > settings$k_bright * f & (tres$ndvi < 0 | tb > 2 * settings$k_bright * f)
   dark <- tres$B08 < -settings$k_dark * f & tres$B11 < -settings$k_dark * f
+  overcorr <- low_blue | tb < -settings$k_bright * f
+  # the combined departure only where there are trusted neighbours in time: the first observations after
+  # snowmelt have none and would be judged against the pooled baseline alone, which mixes early and
+  # late years
+  supported <- den >= 1.5
   dcomb <- sqrt((tres$B02^2 + tres$B08^2 + tres$B11^2 + tres$ndvi^2) / 4)
-  other <- dcomb > settings$k_other * f
+  other <- dcomb > settings$k_other * f & supported
   ev <- cls_c > 0L
   bright[is.na(bright)] <- FALSE
   dark[is.na(dark)] <- FALSE
   other[is.na(other)] <- FALSE
+  overcorr[is.na(overcorr)] <- FALSE
   cc <- matrix(0L, npix, length(cols))
   cc[ev] <- cls_c[ev]
   cc[ev & other] <- 13L
   cc[ev & dark] <- 12L
   cc[ev & bright] <- 11L
+  cc[ev & overcorr] <- 15L
   codes[, cols] <- as.raw(cc)
 
   kept <- cc %in% c(1L, 2L)
   dim(kept) <- dim(cc)
   stats$n_eval[cols] <- colSums(ev)
-  stats$n_flag[cols] <- colSums(cc >= 11L)
+  sig <- cc %in% c(11L, 12L, 15L)                       # contamination signatures only
+  dim(sig) <- dim(cc)
+  stats$n_flag[cols] <- colSums(sig)
   stats$n_kept[cols] <- colSums(kept)
   tbc <- pmin(pmax(tb, -5), 5)
   tbc[!kept | is.na(tbc)] <- 0
@@ -219,7 +238,8 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
 #' @param row,nrows Rows to read (default: all).
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 #'   2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-#'   scene flagged as a whole. Observations with codes 1 and 2 are the ones to use.
+#'   scene flagged as a whole, 15 atmospheric over-correction. Observations with codes 1 and 2 are the
+#'   ones to use.
 #' @export
 read_screen <- function(cube, row = 1, nrows = NULL) {
   cube <- open_cube(cube)

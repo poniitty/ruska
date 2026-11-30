@@ -14,7 +14,8 @@ read_screen(cube, row = 1, nrows = NULL)
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-scene flagged as a whole. Observations with codes 1 and 2 are the ones to use.
+scene flagged as a whole, 15 atmospheric over-correction. Observations with codes 1 and 2 are the
+ones to use.
 }
 \description{
 Reads the codes written by \code{\link[=screen_cube]{screen_cube()}} for whole rows of the cube, with the scene-level flags

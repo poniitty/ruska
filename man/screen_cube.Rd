@@ -15,6 +15,7 @@ screen_cube(
   k_dark = 3,
   k_other = 4,
   uncertain_factor = 0.6,
+  min_blue = 0.005,
   scene_max_flag = 0.5,
   scene_blue = 1,
   qa_args = list(),
@@ -39,8 +40,11 @@ residual (default 20).}
 \item{uncertain_factor}{Factor (< 1) applied to the thresholds for uncertain observations
 (default 0.6).}
 
-\item{scene_max_flag}{Scenes where a larger share of the observations is rejected by the tests are
-flagged as a whole (default 0.5).}
+\item{min_blue}{Observations with blue (B02) reflectance below this are rejected as atmospheric
+over-correction (default 0.005; land surfaces have blue reflectance of about 0.01 or more).}
+
+\item{scene_max_flag}{Scenes where a larger share of the observations shows a contamination
+signature (bright, dark, over-corrected) are flagged as a whole (default 0.5).}
 
 \item{scene_blue}{Scenes whose mean transient blue residual of the kept observations exceeds this
 are flagged as a whole (default 1).}
@@ -70,7 +74,8 @@ Writes into the cube directory:
 \itemize{
 \item \code{screen.tif}: one layer per scene with the code of every observation: 0 rejected by
 \code{\link[=qa_classes]{qa_classes()}}, 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
-12 dark (shadow), 13 other departure. Scene-level flags are applied by \code{\link[=read_screen]{read_screen()}} (code 14).
+12 dark (shadow), 13 other departure, 15 atmospheric over-correction (blue at or near zero, or far
+below the baseline). Scene-level flags are applied by \code{\link[=read_screen]{read_screen()}} (code 14).
 \item \code{baseline.tif}: per pixel, the baseline coefficients of every variable (\verb{<var>_c01} ...),
 their robust residual scales (\verb{<var>_scale}), the numbers of clear and kept observations
 (\code{n_clear}, \code{n_kept}) and the unobserved season (\code{gap_start}, \code{gap_end}, days of year).

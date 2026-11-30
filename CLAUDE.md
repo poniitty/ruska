@@ -59,8 +59,13 @@ ruska starts from snowman's output files.
   batched Cholesky vectorised over pixels.
 - Stage 2 screening: transient residual = standardised residual minus weighted mean residual of trusted
   neighbours within +-20 days (persistent anomalies such as droughts are not removed). Tests: bright
-  (blue up), dark (NIR and SWIR down), other (combined); uncertain observations use thresholds x 0.6.
-  Scene flags applied at read time (`read_screen()`, code 14).
+  (blue up), dark (NIR and SWIR down), other (combined, only with trusted same-year neighbours, so
+  the first observations after snowmelt are judged on contamination signatures only), over-corrected
+  (blue < 0.005 or transiently far below the baseline, code 15: Sen2Cor clips negative reflectance; at
+  Kilpisjarvi blue 0.0001 with NDVI 0.8 in May, on consecutive dates); uncertain observations use
+  thresholds x 0.6. Scene flags (from signature shares only) applied at read time (code 14).
+  At Kilpisjarvi the SCL 3 observations of a test pixel were real shadows (very dark), correctly
+  rejected as dark.
 - On the synthetic site: clean kept 98 % (masks alone 74 %), haze/thin cloud/shadow kept <= 2 %, false
   SCL shadows recovered 99 %, drought-year retention equal to other years.
 

@@ -151,7 +151,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE) {
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
 #'   parameters), `years` (timing shift and drought year), `scenes` (the scenes written, with their
 #'   contamination), `contamination` (pixel x scene codes: 0 clean, 1 opaque cloud, 2 thin cloud,
-#'   3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data) and the grid.
+#'   3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
                              revisit = 2, drought_year = NULL, seed = 1) {
@@ -251,11 +251,16 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
 
     refl[shadow, ] <- refl[shadow, ] * 0.3 + outer(rep(0.01, sum(shadow)), E["haze", ] / 0.07 * 0.3)
     refl <- refl + outer(pmax(haze_h, 0), E["haze", ])
+    # atmospheric over-correction in some clear scenes: too much path radiance removed, blue clipped
+    # to the minimum, red darkened, NDVI inflated
+    overcorr_h <- if (!hazy_scene && stats::runif(1) < 0.05) stats::runif(1, 1, 1.6) else 0
+    refl <- refl - overcorr_h * outer(rep(1, n), E["haze", ])
     tt <- ifelse(opaque, stats::runif(n, 0.92, 1), thin_t * 0.6)
     refl <- refl * (1 - tt) + outer(tt, E["cloud", ])
     refl <- refl + matrix(stats::rnorm(n * 12, 0, 0.003), n, 12) * (1 + 3 * refl)
     refl <- pmin(pmax(refl, 0.0001), 1.2)
 
+    if (overcorr_h > 0) code[code == 0L] <- 8L
     code[haze] <- 4L
     code[shadow] <- 3L
     code[thin] <- 2L
