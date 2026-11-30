@@ -101,3 +101,15 @@ test_that("the local blue flag uses the stored transient blue residuals", {
   expect_true(all(without[with_blue %in% c(1L, 2L)] %in% c(1L, 2L)))   # only removes, never adds
   expect_gt(mean((with_blue %in% c(1L, 2L))[test_truth$contamination == 0]), 0.85)
 })
+
+test_that("detailed area-flag codes and the screening summary add up", {
+  plain <- read_screen(test_cube)
+  det <- read_screen(test_cube, detail = TRUE)
+  expect_true(all(det[plain == 14L] %in% c(17L, 18L, 19L)))
+  expect_identical(det[plain != 14L], plain[plain != 14L])
+  ss <- screen_summary(test_cube, max_cells = 100)
+  expect_equal(sum(ss$overall), length(plain))
+  expect_equal(unname(ss$overall["kept"]), sum(plain %in% c(1L, 2L)))
+  expect_equal(unname(sum(ss$overall[c("local_share", "local_blue", "whole_scene")])), sum(plain == 14L))
+  expect_equal(dim(ss$by_month), c(12L, length(ss$overall)))
+})

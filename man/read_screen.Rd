@@ -14,7 +14,8 @@ read_screen(
   min_eval = 30,
   local_blue = 1,
   scene_share = 0.8,
-  scene_blue = 2
+  scene_blue = 2,
+  detail = FALSE
 )
 }
 \arguments{
@@ -37,6 +38,9 @@ neighbourhood (default 1); NA disables. Needs the file \code{tblue.tif} written 
 (screenings made before it was added are not blue-flagged; re-run \code{screen_cube()}).}
 
 \item{scene_share, scene_blue}{Thresholds for flagging whole scenes (defaults 0.8 and 2); NA disables.}
+
+\item{detail}{Give the area flags separate codes instead of 14: 17 local share of contamination
+signatures, 18 local blue, 19 whole scene (for diagnostics, see \code{\link[=screen_summary]{screen_summary()}}).}
 }
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,

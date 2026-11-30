@@ -294,13 +294,15 @@ decode_tblue <- function(v) ifelse(v == 0 | is.na(v), NA_real_, (v - 128) / 20)
 #'   neighbourhood (default 1); NA disables. Needs the file `tblue.tif` written by [screen_cube()]
 #'   (screenings made before it was added are not blue-flagged; re-run `screen_cube()`).
 #' @param scene_share,scene_blue Thresholds for flagging whole scenes (defaults 0.8 and 2); NA disables.
+#' @param detail Give the area flags separate codes instead of 14: 17 local share of contamination
+#'   signatures, 18 local blue, 19 whole scene (for diagnostics, see [screen_summary()]).
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 #'   2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
 #'   rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
 #'   1 and 2 are the ones to use.
 #' @export
 read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300, max_share = 0.5,
-                        min_eval = 30, local_blue = 1, scene_share = 0.8, scene_blue = 2) {
+                        min_eval = 30, local_blue = 1, scene_share = 0.8, scene_blue = 2, detail = FALSE) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "screen.tif")
   if (!file.exists(f)) stop("No screening in ", cube$dir, ". Run screen_cube() first.", call. = FALSE)
@@ -317,26 +319,40 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
   nh <- r1 - r0 + 1
   keep_rows <- (row - r0) + seq_len(nrows)                 # rows of the block within the read rows
   keep_cells <- as.vector(t(outer((keep_rows - 1) * nc, seq_len(nc), "+")))
+  code_share <- if (detail) 17L else 14L
+  code_blue <- if (detail) 18L else 14L
+  code_scene <- if (detail) 19L else 14L
   if (local) {
+    # in chunks of scenes, so that the moving-window arrays stay small (about 25 MB each) however many
+    # rows are read
     ns <- ncol(m)
-    sig <- array(m %in% signature_codes, c(nc, nh, ns))    # cells are in row order: [col, row, scene]
-    ev <- array(m > 0L, c(nc, nh, ns))
-    s_sig <- box_sum3(sig, r_px)
-    s_ev <- box_sum3(ev, r_px)
-    flag <- s_ev >= min_eval & s_sig > max_share * s_ev
-    dim(flag) <- c(nc * nh, ns)
-    kept <- m == 1L | m == 2L
     ftb <- file.path(cube$dir, "tblue.tif")
-    if (!is.na(local_blue) && file.exists(ftb)) {
-      tb <- decode_tblue(terra::values(terra::rast(ftb), row = r0, nrows = nh, mat = TRUE))
-      tb[!kept | is.na(tb)] <- 0
-      s_k <- box_sum3(array(kept, c(nc, nh, ns)), r_px)
-      s_tb <- box_sum3(array(tb, c(nc, nh, ns)), r_px)
-      fb <- s_k >= min_eval & s_tb > local_blue * s_k
-      dim(fb) <- c(nc * nh, ns)
-      flag <- flag | fb
+    use_blue <- !is.na(local_blue) && file.exists(ftb)
+    chunk <- max(1, floor(3e6 / (nc * nh)))
+    for (j0 in seq(1, ns, by = chunk)) {
+      js <- j0:min(ns, j0 + chunk - 1)
+      mj <- m[, js, drop = FALSE]
+      dd <- c(nc, nh, length(js))                         # cells are in row order: [col, row, scene]
+      kept <- mj == 1L | mj == 2L
+      s_ev <- box_sum3(array(mj > 0L, dd), r_px)
+      s_sig <- box_sum3(array(mj %in% signature_codes, dd), r_px)
+      f_share <- s_ev >= min_eval & s_sig > max_share * s_ev
+      rm(s_ev, s_sig)
+      dim(f_share) <- dim(mj)
+      f_blue <- FALSE
+      if (use_blue) {
+        tb <- decode_tblue(terra::values(terra::rast(ftb, lyrs = js), row = r0, nrows = nh, mat = TRUE))
+        tb[!kept | is.na(tb)] <- 0
+        s_k <- box_sum3(array(kept, dd), r_px)
+        s_tb <- box_sum3(array(tb, dd), r_px)
+        f_blue <- s_k >= min_eval & s_tb > local_blue * s_k
+        dim(f_blue) <- dim(mj)
+        rm(tb, s_k, s_tb)
+      }
+      mj[kept & f_blue] <- code_blue
+      mj[kept & f_share] <- code_share
+      m[, js] <- mj
     }
-    m[kept & flag] <- 14L
   }
   m <- m[keep_cells, , drop = FALSE]
   # scenes contaminated nearly everywhere
@@ -346,7 +362,7 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
   whole <- whole & sc$n_eval >= max(50, 0.02 * cube$meta$nrow * nc)
   if (any(whole)) {
     sub <- m[, whole, drop = FALSE]
-    sub[sub == 1L | sub == 2L] <- 14L
+    sub[sub == 1L | sub == 2L] <- code_scene
     m[, whole] <- sub
   }
   m
@@ -446,4 +462,35 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri
   saveRDS(list(centers = km$centers, grid = grid, vars = vars, mean = mu, sd = sdv, size = km$size),
           file.path(cube$dir, "clusters.rds"))
   invisible(terra::rast(file.path(cube$dir, "cluster.tif")))
+}
+
+#' Summarise the screening of a cube
+#'
+#' Counts, block by block, what happens to the observations: how many pass the quality layers, how
+#' many each screening test rejects and how many the area flags of [read_screen()] remove (local share
+#' of contamination signatures, local blue, whole scene), overall and by month. Memory use stays small,
+#' as the cube is read in blocks.
+#'
+#' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
+#' @param ... Arguments passed to [read_screen()] (thresholds of the area flags).
+#' @param max_cells Pixels per block (default 50000).
+#' @return A list: `overall`, a named vector of counts, and `by_month`, a matrix of counts by month
+#'   (rows) and outcome (columns). Outcomes: `qa_rejected`, `bright`, `dark`, `other`, `overcorrected`,
+#'   `snow_mixed`, `local_share`, `local_blue`, `whole_scene`, `kept`.
+#' @export
+screen_summary <- function(cube, ..., max_cells = 50000) {
+  cube <- open_cube(cube)
+  lab <- c(`0` = "qa_rejected", `11` = "bright", `12` = "dark", `13` = "other", `15` = "overcorrected",
+           `16` = "snow_mixed", `17` = "local_share", `18` = "local_blue", `19` = "whole_scene",
+           `1` = "kept", `2` = "kept")
+  outcomes <- unique(unname(lab))
+  month <- as.integer(format(cube$scenes$date, "%m"))
+  tab <- matrix(0, 12, length(outcomes), dimnames = list(month = month.abb, outcome = outcomes))
+  for (b in seq_len(nrow(bl <- cube_blocks(cube, max_cells)))) {
+    m <- read_screen(cube, row = bl$row[b], nrows = bl$nrows[b], detail = TRUE, ...)
+    o <- lab[as.character(m)]
+    t <- table(factor(rep(month, each = nrow(m)), levels = 1:12), factor(o, levels = outcomes))
+    tab <- tab + unclass(t)
+  }
+  list(overall = colSums(tab), by_month = tab)
 }
