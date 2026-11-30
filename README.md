@@ -84,9 +84,11 @@ The screening fits a robust seasonal baseline for every pixel and rejects observ
 from it *transiently*: brightened blue (haze, thin cloud), darkened NIR and SWIR (shadow) or a
 combined departure, while departures that persist over weeks (e.g. a drought summer) are kept.
 Observations that Sen2Cor flags as cloud shadow, cirrus or dark area, or that lie next to clouds, are
-uncertain: they are kept when they agree with the baseline. Codes in `screen.tif` (see
-`read_screen()`): 1 clear and kept, 2 uncertain and kept, 11 bright, 12 dark, 13 other, 14 scene
-flagged, 0 rejected by the quality layers.
+uncertain: they are kept when they agree with the baseline. When reading, `read_screen()` also
+rejects observations whose neighbourhood (within 300 m, in the same scene) is mostly contaminated, and
+whole scenes that are contaminated nearly everywhere. Codes: 1 clear and kept, 2 uncertain and kept,
+11 bright, 12 dark, 13 other, 14 local or whole-scene flag, 15 atmospheric over-correction,
+16 snow-mixed, 0 rejected by the quality layers.
 
 ### Indices
 

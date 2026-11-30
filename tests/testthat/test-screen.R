@@ -5,7 +5,7 @@ if (!file.exists(file.path(test_cube$dir, "screen.rds"))) {
 test_that("screening keeps clean observations and rejects missed contamination", {
   codes <- read_screen(test_cube)
   expect_equal(dim(codes), c(16 * 18, nrow(test_cube$scenes)))
-  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L, 15L)))
+  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L, 15L, 16L)))
   con <- test_truth$contamination
   kept <- tapply(as.vector(codes %in% c(1L, 2L)), as.vector(con), mean)
   expect_gt(unname(kept["0"]), 0.85)               # clean
@@ -33,7 +33,9 @@ test_that("screening outputs, scene flags and pixel series are consistent", {
   sc <- read.csv(file.path(test_cube$dir, "screen_scenes.csv"))
   expect_equal(nrow(sc), nrow(test_cube$scenes))
   codes <- read_screen(test_cube)
-  if (any(sc$scene_flag)) expect_false(any(codes[, sc$scene_flag] %in% c(1L, 2L)))
+  whole <- (sc$flag_share > 0.8 | sc$mean_tblue > 1) & sc$n_eval >= 50
+  whole[is.na(whole)] <- FALSE
+  if (any(whole)) expect_false(any(codes[, whole] %in% c(1L, 2L)))
   ps <- pixel_series(test_cube, cell = 50)
   expect_true(all(c("screen", "qa_class", "ndvi_base", "B02_base") %in% names(ps)))
   expect_true(all(c("gap_start", "gap_end") %in% names(bas)))
@@ -63,4 +65,29 @@ test_that("baselines in pixel series are blank away from kept observations", {
   far <- vapply(ps$doy, function(d) min(pmin(abs(kd - d), 365 - abs(kd - d))) > 15, logical(1))
   expect_true(all(is.na(ps$ndvi_base[far])))
   expect_false(anyNA(ps$ndvi_base[ps$weight > 0]))
+})
+
+test_that("local flags remove observations only in contaminated neighbourhoods", {
+  loc <- read_screen(test_cube, scene_share = NA, scene_blue = NA)
+  raw <- read_screen(test_cube, local = FALSE, scene_share = NA, scene_blue = NA)
+  expect_true(all(loc[raw %in% c(1L, 2L) & !(loc %in% c(1L, 2L))] == 14L))
+  expect_true(all(raw[loc %in% c(1L, 2L)] %in% c(1L, 2L)))
+  expect_gt(mean((loc %in% c(1L, 2L))[test_truth$contamination == 0]), 0.85)
+  # blocks give the same result as the whole cube (rows around a block are read too)
+  b <- rbind(read_screen(test_cube, row = 1, nrows = 7), read_screen(test_cube, row = 8, nrows = 9))
+  expect_identical(b, read_screen(test_cube))
+})
+
+test_that("moving-window sums are correct, also for single rows and columns", {
+  brute <- function(a, r) {
+    d <- dim(a); o <- array(0, d)
+    for (k in seq_len(d[3])) for (i in seq_len(d[1])) for (j in seq_len(d[2]))
+      o[i, j, k] <- sum(a[max(1, i - r):min(d[1], i + r), max(1, j - r):min(d[2], j + r), k])
+    o
+  }
+  set.seed(5)
+  for (d in list(c(7, 5, 2), c(4, 1, 3), c(1, 6, 2))) {
+    a <- array(rbinom(prod(d), 1, 0.5), d)
+    expect_equal(ruska:::box_sum3(a, 2), brute(a, 2))
+  }
 })

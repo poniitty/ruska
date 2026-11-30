@@ -4,20 +4,55 @@
 \alias{read_screen}
 \title{Read the screening of a block}
 \usage{
-read_screen(cube, row = 1, nrows = NULL)
+read_screen(
+  cube,
+  row = 1,
+  nrows = NULL,
+  local = TRUE,
+  radius = 300,
+  max_share = 0.5,
+  min_eval = 30,
+  scene_share = 0.8,
+  scene_blue = 1
+)
 }
 \arguments{
 \item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory.}
 
 \item{row, nrows}{Rows to read (default: all).}
+
+\item{local}{Apply the local flags (default TRUE).}
+
+\item{radius}{Half-width of the square neighbourhood in metres (default 300).}
+
+\item{max_share}{Largest accepted share of contamination signatures in the neighbourhood
+(default 0.5).}
+
+\item{min_eval}{Smallest number of screened observations in the neighbourhood for a flag
+(default 30).}
+
+\item{scene_share, scene_blue}{Thresholds for flagging whole scenes (defaults 0.8 and 1); NA disables.}
 }
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-scene flagged as a whole, 15 atmospheric over-correction. Observations with codes 1 and 2 are the
-ones to use.
+rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
+1 and 2 are the ones to use.
 }
 \description{
-Reads the codes written by \code{\link[=screen_cube]{screen_cube()}} for whole rows of the cube, with the scene-level flags
-applied (kept observations of flagged scenes get code 14).
+Reads the codes written by \code{\link[=screen_cube]{screen_cube()}} for whole rows of the cube and applies the local flags:
+a kept observation is rejected (code 14) when, in the same scene, most of the screened observations
+within \code{radius} show a contamination signature (bright, dark or over-corrected; snow-mixed and other
+departures are not counted). Thin cloud, haze and cloud shadow are spatially coherent, so this
+removes the observations between the flagged ones that pass the tests by chance, while the clean
+part of a partly cloudy scene is kept. Neighbourhoods with fewer than \code{min_eval} screened
+observations (e.g. surrounded by masked cloud or snow) are not flagged.
+}
+\details{
+Scenes contaminated nearly everywhere (e.g. haze over the whole site) are flagged as a whole: when
+the share of contamination signatures among all screened observations of the scene exceeds
+\code{scene_share}, or the mean transient blue residual of its kept observations exceeds \code{scene_blue}.
+
+The rows around the block (up to \code{radius}) are read too, so blocks give the same result as reading
+the whole cube.
 }
