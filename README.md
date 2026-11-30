@@ -6,8 +6,8 @@ Modelling multi-index land-surface phenology and trends with Sentinel-2 and Land
 by pixel, the typical annual cycle, the annual anomalies and the long-term change of greenness,
 moisture and autumn colour indices from satellite image time series.
 
-The package is in early development. Stage 0 (the data cube) is in place; the phenology models are
-next.
+The package is in early development. The data cube (stage 0) and the screening of contaminated
+observations (stages 1-2) are in place; the phenology models are next.
 
 ## Installation
 
@@ -69,6 +69,24 @@ ind <- calc_indices(blk$refl, default_indices())
 
 `qa_weights()` sets the masking thresholds (accepted SCL classes, snowman probabilities, buffers
 around clouds and snow, minimum sun elevation) without rebuilding the cube.
+
+### 4. Screen the observations and cluster the pixels
+
+```r
+screen_cube(cube, workers = 8)      # baselines, screening; writes screen.tif and baseline.tif
+cl <- cluster_pixels(cube, n_clusters = 12)
+
+ps <- pixel_series(cube, cell = 125000)   # now with the screening code and the baselines
+plot(ndvi ~ date, data = ps, col = c("grey80", "black")[ps$weight + 1], pch = 16, cex = 0.6)
+```
+
+The screening fits a robust seasonal baseline for every pixel and rejects observations that depart
+from it *transiently*: brightened blue (haze, thin cloud), darkened NIR and SWIR (shadow) or a
+combined departure, while departures that persist over weeks (e.g. a drought summer) are kept.
+Observations that Sen2Cor flags as cloud shadow, cirrus or dark area, or that lie next to clouds, are
+uncertain: they are kept when they agree with the baseline. Codes in `screen.tif` (see
+`read_screen()`): 1 clear and kept, 2 uncertain and kept, 11 bright, 12 dark, 13 other, 14 scene
+flagged, 0 rejected by the quality layers.
 
 ### Indices
 

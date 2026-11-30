@@ -4,50 +4,19 @@
 \alias{qa_weights}
 \title{Observation weights from the quality layers}
 \usage{
-qa_weights(
-  block,
-  scl_ok = c(4L, 5L, 7L),
-  max_p_cloud = 30,
-  max_p_snow = 5,
-  max_p_water = 50,
-  min_dist_cloud = 3,
-  min_dist_snow = 1,
-  max_ndsi = 0,
-  min_sun = 5
-)
+qa_weights(block, uncertain = FALSE, ...)
 }
 \arguments{
 \item{block}{A block read with \code{\link[=read_cube]{read_cube()}} (\code{qa = TRUE}).}
 
-\item{scl_ok}{Accepted SCL classes.}
+\item{uncertain}{Give uncertain observations weight 1 (default FALSE).}
 
-\item{max_p_cloud, max_p_snow, max_p_water}{Largest accepted snowman probabilities (\%).}
-
-\item{min_dist_cloud, min_dist_snow}{Smallest accepted distances (pixels) to cloud and snow pixels
-(as defined when the cube was built). 0 disables the buffer.}
-
-\item{max_ndsi}{Largest accepted NDSI (default 0). Green vegetation and bare ground have clearly
-negative NDSI; a pixel with even 15-20 \% snow cover, or bright cloud, comes near zero or above.
-NA disables the test.}
-
-\item{min_sun}{Smallest accepted sun elevation (degrees); scenes with lower sun get weight 0. NA
-sun elevations are accepted.}
+\item{...}{Arguments passed to \code{\link[=qa_classes]{qa_classes()}}.}
 }
 \value{
 A pixel x scene matrix of weights (0 or 1).
 }
 \description{
-Turns the quality layers of a cube block into weights in 0-1 (currently 0 or 1): an observation is
-kept when its SCL class is accepted, the snowman cloud, snow and water probabilities are low enough,
-it is far enough from cloud and snow pixels, the sun is high enough and all reflectances are present.
-}
-\details{
-Defaults: SCL classes 4 (vegetation), 5 (not vegetated) and 7 (unclassified) are accepted; 2 (dark
-area pixels, often topographic or cloud shadow) is not. SCL is needed besides the snowman
-probabilities because the snowman classifier deliberately classifies hazy pixels as land, while
-haze changes index values strongly. A pixel within \code{min_dist_snow} pixels of snow is dropped, so that
-sub-pixel snow at the edges of snow patches does not lower the indices.
-
-The probability thresholds apply only to scenes with a snowman classification (\code{has_class} in the
-scene table); scenes without one are masked with SCL, the distances and the NDSI test only.
+Weights 0 or 1 from \code{\link[=qa_classes]{qa_classes()}}: clear observations get 1; uncertain ones get 1 only with
+\code{uncertain = TRUE}. For the screened weights, use \code{\link[=read_screen]{read_screen()}}.
 }

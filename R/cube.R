@@ -11,19 +11,22 @@
 #   <cube dir>/p_cloud.tif, p_snow.tif, p_water.tif
 #                                    snowman classifier probabilities (%, INT1U)
 #   <cube dir>/dist_cloud.tif, dist_snow.tif
-#                                    distance (pixels, chessboard metric) to the nearest cloud or
-#                                    cloud-shadow pixel / snow pixel, capped at max_buffer; 255 =
-#                                    farther (INT1U)
+#                                    distance (pixels, chessboard metric) to the nearest cloud pixel
+#                                    / snow pixel, capped at max_buffer; 255 = farther (INT1U)
 #   <cube dir>/scenes.csv            one row per layer
 #   <cube dir>/cube.rds              settings and grid
 #
 # The reflectances are stored raw and the masks as probabilities and
-# distances, so that the masking thresholds can be changed in qa_weights()
+# distances, so that the masking thresholds can be changed in qa_classes()
 # without rebuilding the cube.
 # ==========================================================================
 
-# SCL classes counted as cloud or cloud shadow, and as snow, for the distance layers
-scl_cloud_classes <- c(3L, 8L, 9L, 10L)
+# SCL classes counted as cloud, and as snow, for the distance layers. Cloud shadow (3) and thin cirrus
+# (10) are not: Sen2Cor flags them often where there is neither (e.g. dark dense vegetation, steep
+# terrain), so they are left to the screening (qa_classes() marks them uncertain)
+scl_cloud_classes <- c(8L, 9L)
+# Version of the cube layout; cubes of other versions are rebuilt
+cube_format <- 2L
 scl_snow_classes <- 11L
 
 #' Build the data cube of a site from snowman's Sentinel-2 outputs
@@ -38,9 +41,10 @@ scl_snow_classes <- 11L
 #' as the snowman probabilities, the SCL classes and the distances, so that masking thresholds are set
 #' later in [qa_weights()] without rebuilding the cube.
 #'
-#' A pixel counts as cloud for `dist_cloud` when its SCL class is cloud shadow, cloud (medium or high
-#' probability) or thin cirrus (3, 8, 9, 10), or when the snowman cloud probability is at least
-#' `cloud_prob`. It counts as snow for `dist_snow` when its SCL class is snow (11), the snowman snow
+#' A pixel counts as cloud for `dist_cloud` when its SCL class is cloud (medium or high probability,
+#' 8 or 9) or when the snowman cloud probability is at least `cloud_prob`. Cloud shadow and thin
+#' cirrus (SCL 3, 10) are not counted, because Sen2Cor flags them often where there is neither; they are
+#' judged in the screening ([screen_cube()]). It counts as snow for `dist_snow` when its SCL class is snow (11), the snowman snow
 #' probability is at least `snow_prob`, or its NDSI exceeds `ndsi_snow` with NIR reflectance above
 #' 0.11 (the classic spectral snow test, which separates snow from water).
 #'
@@ -118,8 +122,8 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   if (anyDuplicated(st$key)) stop("Duplicated acquisitions in the scene table", call. = FALSE)
 
   # an existing cube with the same scenes and settings is reused
-  settings <- list(bands = bands, cloud_prob = cloud_prob, snow_prob = snow_prob, max_buffer = max_buffer,
-                   classification = classification, ndsi_snow = ndsi_snow)
+  settings <- list(format = cube_format, bands = bands, cloud_prob = cloud_prob, snow_prob = snow_prob,
+                   max_buffer = max_buffer, classification = classification, ndsi_snow = ndsi_snow)
   if (!force && file.exists(file.path(out_dir, "cube.rds"))) {
     old <- open_cube(out_dir)
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
@@ -352,6 +356,10 @@ open_cube <- function(dir) {
   f <- file.path(dir, "cube.rds")
   if (!file.exists(f)) stop("No cube in ", dir, " (cube.rds missing). Run build_cube() first.", call. = FALSE)
   meta <- readRDS(f)
+  if (!identical(meta$settings$format, cube_format)) {
+    warning("The cube in ", dir, " was built with an older version of ruska; rebuild it with build_cube()",
+            call. = FALSE)
+  }
   scenes <- utils::read.csv(file.path(dir, "scenes.csv"), stringsAsFactors = FALSE)
   scenes$date <- as.Date(scenes$date)
   structure(list(dir = normalizePath(dir), scenes = scenes, meta = meta), class = "ruska_cube")
@@ -439,79 +447,107 @@ read_cube <- function(cube, row = 1, nrows = NULL, bands = NULL, qa = TRUE) {
   out
 }
 
-#' Observation weights from the quality layers
+#' Classes of observations from the quality layers
 #'
-#' Turns the quality layers of a cube block into weights in 0-1 (currently 0 or 1): an observation is
-#' kept when its SCL class is accepted, the snowman cloud, snow and water probabilities are low enough,
-#' it is far enough from cloud and snow pixels, the sun is high enough and all reflectances are present.
+#' Sorts every observation of a cube block into `0` rejected, `1` clear or `2` uncertain. Uncertain
+#' observations are those that Sen2Cor flags as cloud shadow, thin cirrus or dark area (SCL 3, 10, 2),
+#' or that lie in the buffer around clouds, but that pass all other tests. Sen2Cor flags these classes
+#' often where there is no cloud or shadow (e.g. over dark dense vegetation), so the screening
+#' ([screen_cube()]) keeps an uncertain observation when its reflectances agree with the pixel's
+#' baseline and drops it when they are darkened or brightened.
 #'
-#' Defaults: SCL classes 4 (vegetation), 5 (not vegetated) and 7 (unclassified) are accepted; 2 (dark
-#' area pixels, often topographic or cloud shadow) is not. SCL is needed besides the snowman
-#' probabilities because the snowman classifier deliberately classifies hazy pixels as land, while
-#' haze changes index values strongly. A pixel within `min_dist_snow` pixels of snow is dropped, so that
-#' sub-pixel snow at the edges of snow patches does not lower the indices.
-#'
-#' The probability thresholds apply only to scenes with a snowman classification (`has_class` in the
-#' scene table); scenes without one are masked with SCL, the distances and the NDSI test only.
+#' An observation is rejected when its SCL class is neither accepted nor uncertain (no data, saturated,
+#' water, cloud, snow), when the snowman cloud, snow or water probability is too high (scenes with a
+#' classification only), when it is within `min_dist_snow` pixels of snow, when its NDSI is above
+#' `max_ndsi` (sub-pixel snow, bright cloud), when the sun is lower than `min_sun` or when a reflectance
+#' is missing. SCL is used besides the snowman probabilities because the snowman classifier
+#' deliberately classifies hazy pixels as land.
 #'
 #' @param block A block read with [read_cube()] (`qa = TRUE`).
-#' @param scl_ok Accepted SCL classes.
+#' @param scl_ok SCL classes accepted as clear: 4 (vegetation), 5 (not vegetated), 7 (unclassified).
+#' @param scl_uncertain SCL classes marked uncertain: 2 (dark area), 3 (cloud shadow), 10 (thin cirrus).
+#'   `integer(0)` rejects them instead.
 #' @param max_p_cloud,max_p_snow,max_p_water Largest accepted snowman probabilities (%).
-#' @param min_dist_cloud,min_dist_snow Smallest accepted distances (pixels) to cloud and snow pixels
-#'   (as defined when the cube was built). 0 disables the buffer.
+#' @param min_dist_cloud Distance (pixels) to cloud below which an observation is uncertain (it is
+#'   rejected if `buffer_uncertain = FALSE`). 0 disables the buffer.
+#' @param buffer_uncertain Mark observations in the cloud buffer uncertain (default) rather than
+#'   rejected.
+#' @param min_dist_snow Smallest accepted distance (pixels) to snow.
 #' @param max_ndsi Largest accepted NDSI (default 0). Green vegetation and bare ground have clearly
 #'   negative NDSI; a pixel with even 15-20 % snow cover, or bright cloud, comes near zero or above.
 #'   NA disables the test.
-#' @param min_sun Smallest accepted sun elevation (degrees); scenes with lower sun get weight 0. NA
-#'   sun elevations are accepted.
-#' @return A pixel x scene matrix of weights (0 or 1).
+#' @param min_sun Smallest accepted sun elevation (degrees, default 10). With low sun, shadows and
+#'   dark bands make indices unreliable (e.g. mARI explodes).
+#' @return A pixel x scene integer matrix: 0 rejected, 1 clear, 2 uncertain.
 #' @export
-qa_weights <- function(block, scl_ok = c(4L, 5L, 7L), max_p_cloud = 30, max_p_snow = 5, max_p_water = 50,
-                       min_dist_cloud = 3, min_dist_snow = 1, max_ndsi = 0, min_sun = 5) {
+qa_classes <- function(block, scl_ok = c(4L, 5L, 7L), scl_uncertain = c(2L, 3L, 10L), max_p_cloud = 30,
+                       max_p_snow = 5, max_p_water = 50, min_dist_cloud = 3, buffer_uncertain = TRUE,
+                       min_dist_snow = 1, max_ndsi = 0, min_sun = 10) {
   q <- block$qa
   if (is.null(q)) stop("The block has no quality layers: read it with qa = TRUE", call. = FALSE)
-  ok <- !is.na(q$SCL) & q$SCL %in% scl_ok &
-    q$dist_cloud >= min_dist_cloud & q$dist_snow >= min_dist_snow
+  scl <- q$SCL
+  ok <- !is.na(scl) & (scl %in% scl_ok | scl %in% scl_uncertain) & q$dist_snow >= min_dist_snow
   # snowman probabilities: only for the scenes that have a classification
   has_class <- block$scenes$has_class
   if (is.null(has_class)) has_class <- rep(TRUE, ncol(ok))
-  has_class <- as.logical(has_class)
-  if (any(has_class)) {
-    pc <- has_class
+  pc <- as.logical(has_class)
+  if (any(pc)) {
     ok[, pc] <- ok[, pc] &
       !is.na(q$p_cloud[, pc]) & q$p_cloud[, pc] <= max_p_cloud &
       !is.na(q$p_snow[, pc]) & q$p_snow[, pc] <= max_p_snow &
       !is.na(q$p_water[, pc]) & q$p_water[, pc] <= max_p_water
   }
-  # spectral guard against sub-pixel snow and bright cloud: vegetation and bare ground have negative NDSI
   if (!is.na(max_ndsi)) {
     if (!all(c("B03", "B11") %in% names(block$refl))) {
       stop("max_ndsi needs bands B03 and B11 in the block (read them, or set max_ndsi = NA)", call. = FALSE)
     }
-    g <- block$refl$B03
-    sw <- block$refl$B11
-    ndsi <- (g - sw) / (g + sw)
+    ndsi <- (block$refl$B03 - block$refl$B11) / (block$refl$B03 + block$refl$B11)
     ok <- ok & !is.na(ndsi) & ndsi <= max_ndsi
   }
   for (b in block$refl) ok <- ok & !is.na(b)
   sun <- block$scenes$sun_elevation
   low_sun <- !is.na(sun) & sun < min_sun
   if (any(low_sun)) ok[, low_sun] <- FALSE
-  w <- matrix(as.numeric(ok), nrow(ok), ncol(ok))
+
+  near_cloud <- q$dist_cloud < min_dist_cloud
+  if (!buffer_uncertain) ok <- ok & !near_cloud
+  uncertain <- scl %in% scl_uncertain | near_cloud
+  cls <- matrix(0L, nrow(ok), ncol(ok))
+  cls[ok] <- 1L
+  cls[ok & uncertain] <- 2L
+  cls
+}
+
+#' Observation weights from the quality layers
+#'
+#' Weights 0 or 1 from [qa_classes()]: clear observations get 1; uncertain ones get 1 only with
+#' `uncertain = TRUE`. For the screened weights, use [read_screen()].
+#'
+#' @param block A block read with [read_cube()] (`qa = TRUE`).
+#' @param uncertain Give uncertain observations weight 1 (default FALSE).
+#' @param ... Arguments passed to [qa_classes()].
+#' @return A pixel x scene matrix of weights (0 or 1).
+#' @export
+qa_weights <- function(block, uncertain = FALSE, ...) {
+  cls <- qa_classes(block, ...)
+  w <- matrix(as.numeric(cls == 1L | (uncertain & cls == 2L)), nrow(cls), ncol(cls))
   w
 }
 
 #' Time series of one pixel
 #'
-#' Extracts the reflectances, indices, quality layers and weights of one pixel, for inspection and
-#' plotting.
+#' Extracts the reflectances, indices, quality layers, observation classes and weights of one pixel,
+#' for inspection and plotting. If the cube has been screened ([screen_cube()]), the screening code
+#' and the baseline of every fitted variable (`<variable>_base`) are added.
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param x,y Coordinates of the pixel in the cube's coordinate system, or `cell` instead.
 #' @param cell Cell number of the pixel (alternative to `x`, `y`).
 #' @param indices Indices to compute (default [default_indices()]).
-#' @param ... Arguments passed to [qa_weights()].
-#' @return A data frame with one row per scene.
+#' @param ... Arguments passed to [qa_classes()].
+#' @return A data frame with one row per scene. `qa_class` is 0 rejected, 1 clear, 2 uncertain;
+#'   `weight` is 1 for clear observations (before screening) and, after screening, 1 for the kept ones
+#'   (`screen` 1 or 2).
 #' @export
 pixel_series <- function(cube, x = NULL, y = NULL, cell = NULL, indices = default_indices(), ...) {
   cube <- open_cube(cube)
@@ -527,14 +563,25 @@ pixel_series <- function(cube, x = NULL, y = NULL, cell = NULL, indices = defaul
   sub <- function(m) m[j, , drop = FALSE]
   blk$refl <- lapply(blk$refl, sub)
   blk$qa <- lapply(blk$qa, sub)
-  w <- qa_weights(blk, ...)
-  bands <- intersect(index_bands(indices), names(blk$refl))
+  cls <- qa_classes(blk, ...)
   ind <- calc_indices(blk$refl, indices)
   out <- cube$scenes[, c("date", "doy", "year", "satid", "relative_orbit", "sun_elevation")]
   for (b in names(blk$refl)) out[[b]] <- as.vector(blk$refl[[b]])
   for (i in names(ind)) out[[i]] <- as.vector(ind[[i]])
   for (v in names(blk$qa)) out[[v]] <- as.vector(blk$qa[[v]])
-  out$weight <- as.vector(w)
+  out$qa_class <- as.vector(cls)
+  out$weight <- as.numeric(out$qa_class == 1L)
+  if (file.exists(file.path(cube$dir, "screen.rds"))) {
+    out$screen <- read_screen(cube, row = rc[1], nrows = 1)[j, ]
+    out$weight <- as.numeric(out$screen %in% c(1L, 2L))
+    ss <- readRDS(file.path(cube$dir, "screen.rds"))
+    bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")), row = rc[1], nrows = 1,
+                        mat = TRUE)[j, , drop = FALSE]
+    for (v in ss$fit_vars) {
+      cf <- bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+      out[[paste0(v, "_base")]] <- as.vector(predict_baseline(cf, out$doy))
+    }
+  }
   out$cell <- cell
   out
 }
