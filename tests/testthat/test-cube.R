@@ -103,3 +103,28 @@ test_that("masking works with SCL and the spectral snow test only", {
              sum(qa_weights(b, max_ndsi = NA)[test_truth$contamination == 5]))
   expect_error(qa_weights(read_cube(cb, bands = c("B04", "B08"))), "B03 and B11")
 })
+
+test_that("sun geometry is filled from the acquisition time", {
+  p <- solar_position(as.POSIXct(c("2021-07-01 10:20", "2021-12-21 10:20"), tz = "UTC"), 20.82, 69.06)
+  expect_equal(round(p$elevation), c(44, -3))
+  expect_true(all(p$azimuth > 160 & p$azimuth < 190))
+  expect_false(anyNA(test_cube$scenes$sun_elevation))
+})
+
+test_that("scene statistics have no NAs, also with no-data areas", {
+  expect_false(anyNA(test_cube$scenes$snow_fraction))
+  expect_false(anyNA(test_cube$scenes$cloud_fraction))
+})
+
+test_that("cube layers equal the source images", {
+  k <- 7
+  s <- test_cube$scenes
+  src <- terra::rast(file.path(test_base, "synthetic", "imagery", s$file[k]))
+  cls <- terra::rast(file.path(test_base, "synthetic", "classifications", s$file[k]))
+  for (b in c("B03", "B11", "SCL")) {
+    expect_equal(as.vector(terra::values(terra::rast(file.path(test_cube$dir, paste0(b, ".tif")))[[k]])),
+                 as.vector(terra::values(src[[b]])))
+  }
+  expect_equal(as.vector(terra::values(terra::rast(file.path(test_cube$dir, "p_cloud.tif"))[[k]])),
+               as.vector(terra::values(cls[["cloud"]])))
+})
