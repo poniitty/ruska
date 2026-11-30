@@ -1,0 +1,158 @@
+# ==========================================================================
+# Spectral indices
+#
+# Every index is defined once in .ruska_indices: the bands it needs and a
+# function of the reflectances (0-1). The functions work elementwise, so the
+# same definition serves vectors (one pixel) and pixel x date matrices (blocks
+# of the data cube).
+# ==========================================================================
+
+# Internal: elementwise guard: NA where the denominator is too close to zero
+safe_div <- function(num, den, eps = 1e-4) {
+  out <- num / den
+  out[!is.finite(out) | abs(den) < eps] <- NA
+  out
+}
+
+clamp <- function(x, lo, hi) pmin(pmax(x, lo), hi)
+
+.ruska_indices <- list(
+  ndvi = list(
+    bands = c("B04", "B08"),
+    group = "greenness",
+    description = "Normalised difference vegetation index (B08 - B04) / (B08 + B04)",
+    fun = function(b) clamp(safe_div(b$B08 - b$B04, b$B08 + b$B04), -1, 1)
+  ),
+  nirv = list(
+    bands = c("B04", "B08"),
+    group = "greenness",
+    description = "Near-infrared reflectance of vegetation, NDVI x B08 (Badgley et al. 2017)",
+    fun = function(b) clamp(safe_div(b$B08 - b$B04, b$B08 + b$B04), -1, 1) * b$B08
+  ),
+  ndmi = list(
+    bands = c("B08", "B11"),
+    group = "moisture",
+    description = "Normalised difference moisture index (B08 - B11) / (B08 + B11)",
+    fun = function(b) clamp(safe_div(b$B08 - b$B11, b$B08 + b$B11), -1, 1)
+  ),
+  cire = list(
+    bands = c("B05", "B07"),
+    group = "greenness",
+    description = "Red-edge chlorophyll index B07 / B05 - 1 (Gitelson et al. 2003)",
+    fun = function(b) safe_div(b$B07, b$B05, eps = 0.01) - 1
+  ),
+  psri = list(
+    bands = c("B02", "B04", "B06"),
+    group = "autumn",
+    description = paste("Plant senescence reflectance index (B04 - B02) / B06 (Merzlyak et al. 1999);",
+                        "carotenoid / chlorophyll ratio, yellowing"),
+    fun = function(b) safe_div(b$B04 - b$B02, b$B06, eps = 0.01)
+  ),
+  mari = list(
+    bands = c("B03", "B05", "B07"),
+    group = "autumn",
+    description = paste("Modified anthocyanin reflectance index (1/B03 - 1/B05) x B07 (Gitelson et al. 2006);",
+                        "reddening. NA for dark pixels (B03 or B05 < 0.01), where the reciprocals explode"),
+    fun = function(b) {
+      out <- (1 / b$B03 - 1 / b$B05) * b$B07
+      out[!is.finite(out) | b$B03 < 0.01 | b$B05 < 0.01] <- NA
+      out
+    }
+  ),
+  rcc = list(
+    bands = c("B02", "B03", "B04"),
+    group = "autumn",
+    description = "Red chromatic coordinate B04 / (B02 + B03 + B04), as in PhenoCam",
+    fun = function(b) safe_div(b$B04, b$B02 + b$B03 + b$B04, eps = 0.003)
+  ),
+  gcc = list(
+    bands = c("B02", "B03", "B04"),
+    group = "autumn",
+    description = "Green chromatic coordinate B03 / (B02 + B03 + B04), as in PhenoCam",
+    fun = function(b) safe_div(b$B03, b$B02 + b$B03 + b$B04, eps = 0.003)
+  ),
+  ndsi = list(
+    bands = c("B03", "B11"),
+    group = "screening",
+    description = "Normalised difference snow index (B03 - B11) / (B03 + B11), used in screening",
+    fun = function(b) clamp(safe_div(b$B03 - b$B11, b$B03 + b$B11), -1, 1)
+  )
+)
+
+#' Spectral indices available in ruska
+#'
+#' Lists the indices that [calc_indices()] computes, with the Sentinel-2 bands each needs.
+#'
+#' The default set for phenology modelling is NDVI, NIRv and NDMI (greenness and moisture) plus
+#' PSRI and mARI (autumn yellowing and reddening). RCC and GCC are the chromatic coordinates used by
+#' PhenoCam networks, for comparison with ground cameras. CIre is a red-edge chlorophyll index that
+#' saturates less than NDVI in dense canopies. NDSI is used in screening, not modelled.
+#'
+#' Bands B05, B06 and B07 are 20 m bands resampled to 10 m, so the effective resolution of CIre, PSRI
+#' and mARI is 20 m.
+#'
+#' @return A data frame with columns `index`, `group`, `bands` and `description`.
+#' @export
+#' @examples
+#' ruska_indices()
+ruska_indices <- function() {
+  data.frame(
+    index = names(.ruska_indices),
+    group = vapply(.ruska_indices, `[[`, character(1), "group"),
+    bands = vapply(.ruska_indices, function(x) paste(x$bands, collapse = ", "), character(1)),
+    description = vapply(.ruska_indices, `[[`, character(1), "description"),
+    row.names = NULL, stringsAsFactors = FALSE
+  )
+}
+
+#' Default indices for phenology modelling
+#'
+#' @return Character vector of index names: NDVI, NIRv, NDMI, PSRI and mARI.
+#' @export
+default_indices <- function() c("ndvi", "nirv", "ndmi", "psri", "mari")
+
+#' Bands needed for a set of indices
+#'
+#' @param indices Index names (see [ruska_indices()]).
+#' @return Character vector of band names, sorted in Sentinel-2 band order.
+#' @export
+#' @examples
+#' index_bands(default_indices())
+index_bands <- function(indices) {
+  check_indices(indices)
+  b <- unique(unlist(lapply(.ruska_indices[indices], `[[`, "bands")))
+  b[order(match(b, s2_band_order))]
+}
+
+#' Calculate spectral indices
+#'
+#' Computes indices from surface reflectances on the 0-1 scale (as returned by [read_cube()]).
+#' Works elementwise, so the reflectances can be vectors (one pixel's time series) or pixel x date
+#' matrices.
+#'
+#' @param refl A named list (or data frame) of reflectances, one element per band (e.g. `B04`, `B08`).
+#' @param indices Index names (see [ruska_indices()]). Default: [default_indices()].
+#' @return A named list with one element per index, of the same shape as the reflectances.
+#' @export
+#' @examples
+#' refl <- list(B02 = 0.04, B03 = 0.08, B04 = 0.04, B05 = 0.12, B06 = 0.35, B07 = 0.45,
+#'              B08 = 0.48, B11 = 0.24)
+#' calc_indices(refl, c("ndvi", "psri", "mari"))
+calc_indices <- function(refl, indices = default_indices()) {
+  check_indices(indices)
+  need <- index_bands(indices)
+  miss <- setdiff(need, names(refl))
+  if (length(miss)) stop("Bands missing for the indices: ", paste(miss, collapse = ", "), call. = FALSE)
+  out <- lapply(.ruska_indices[indices], function(ix) ix$fun(refl))
+  names(out) <- indices
+  out
+}
+
+check_indices <- function(indices) {
+  bad <- setdiff(indices, names(.ruska_indices))
+  if (length(bad)) {
+    stop("Unknown index: ", paste(bad, collapse = ", "), ". Available: ",
+         paste(names(.ruska_indices), collapse = ", "), call. = FALSE)
+  }
+  invisible(TRUE)
+}
