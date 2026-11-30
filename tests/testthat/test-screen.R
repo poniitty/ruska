@@ -113,3 +113,10 @@ test_that("detailed area-flag codes and the screening summary add up", {
   expect_equal(unname(sum(ss$overall[c("local_share", "local_blue", "whole_scene")])), sum(plain == 14L))
   expect_equal(dim(ss$by_month), c(12L, length(ss$overall)))
 })
+
+test_that("shadows are coded dark, not over-corrected", {
+  codes <- read_screen(test_cube, local = FALSE, scene_share = NA, scene_blue = NA)
+  sh <- codes[test_truth$contamination == 3 & codes > 2L]
+  skip_if(length(sh) < 10, "too few screened shadow observations in the small test site")
+  expect_gt(mean(sh == 12L), 0.8)
+})
