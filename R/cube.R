@@ -63,13 +63,14 @@ scl_snow_classes <- 11L
 #'   (default 0.4); NA disables the spectral test.
 #' @param out_dir Directory of the cube. Default `<base_dir>/<site_name>/ruska/cube`.
 #' @param workers Number of parallel workers for the distance layers (default 1).
+#' @param memmax Approximate memory (GB) used for the blocks of rows written at a time (default 2).
 #' @param force Rebuild even if a cube with the same scenes exists.
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @export
 build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 50, snow_prob = 10,
                        max_buffer = 10, classification = c("auto", "require", "none"), ndsi_snow = 0.4,
                        out_dir = file.path(base_dir, site_name, "ruska", "cube"),
-                       workers = 1, force = FALSE) {
+                       workers = 1, memmax = 2, force = FALSE) {
   if (max_buffer < 1 || max_buffer > 254) stop("max_buffer must be between 1 and 254", call. = FALSE)
   classification <- match.arg(classification)
   img_dir <- file.path(base_dir, site_name, "imagery")
@@ -131,58 +132,43 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   img_files <- file.path(img_dir, st$file)
   cls_files <- file.path(cls_dir, st$file)
-  wopt <- c("COMPRESS=DEFLATE", "PREDICTOR=2", "TILED=YES", "BIGTIFF=IF_SAFER")
+  wopt <- cube_gdal_options()
 
-  # 1. reflectance bands and SCL: a restack of the image layers (no arithmetic, so terra streams it)
-  for (b in c(bands, "SCL")) {
-    lyrs <- lapply(seq_along(imgs), function(k) imgs[[k]][[match(b, lnames[[k]])]])
-    r <- terra::rast(lyrs)
-    names(r) <- st$key
-    if (b == "SCL") {
-      terra::writeRaster(r, file.path(out_dir, "SCL.tif"), datatype = "INT1U", NAflag = 255,
-                         overwrite = TRUE, gdal = wopt)
-    } else {
-      terra::writeRaster(r, file.path(out_dir, paste0(b, ".tif")), datatype = "INT2U", NAflag = 0,
-                         overwrite = TRUE, gdal = wopt)
-    }
-    rm(r, lyrs)
-  }
-  message("Reflectance bands and SCL stacked: ", nrow(st), " scenes")
-
-  # 2. snowman probabilities
-  has_cls <- st$has_class
-  clss <- lapply(seq_along(cls_files), function(k) if (has_cls[k]) terra::rast(cls_files[k]) else NULL)
-  empty <- terra::rast(tmpl, vals = NA)
-  for (p in c("cloud", "snow", "water")) {
-    lyrs <- lapply(seq_along(cls_files), function(k) if (has_cls[k]) clss[[k]][[p]] else empty)
-    r <- terra::rast(lyrs)
-    names(r) <- st$key
-    terra::writeRaster(r, file.path(out_dir, paste0("p_", p, ".tif")), datatype = "INT1U", NAflag = 255,
-                       overwrite = TRUE, gdal = wopt)
-    rm(r, lyrs)
-  }
-
-  # 3. distances to cloud and snow, scene by scene (in parallel), then stacked
+  # 1. distances to cloud and snow, scene by scene (in parallel), to temporary files
   tmp_dir <- file.path(out_dir, "tmp_dist")
   dir.create(tmp_dir, showWarnings = FALSE)
   on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+  has_cls <- st$has_class
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
+  dist_files <- cbind(cloud = file.path(tmp_dir, sprintf("cloud_%05d.tif", seq_len(nrow(st)))),
+                      snow = file.path(tmp_dir, sprintf("snow_%05d.tif", seq_len(nrow(st)))))
   stats <- future.apply::future_lapply(seq_len(nrow(st)), function(k) {
     scene_masks(img_file = img_files[k], lnames = lnames[[k]], offset = st$offset[k],
                 cls_file = if (has_cls[k]) cls_files[k] else NA_character_, ndsi_snow = ndsi_snow,
-                out_cloud = file.path(tmp_dir, sprintf("cloud_%05d.tif", k)),
-                out_snow = file.path(tmp_dir, sprintf("snow_%05d.tif", k)),
+                out_cloud = dist_files[k, "cloud"], out_snow = dist_files[k, "snow"],
                 cloud_prob = cloud_prob, snow_prob = snow_prob, max_buffer = max_buffer)
   }, future.seed = TRUE)
   stats <- do.call(rbind, stats)
-  for (v in c("cloud", "snow")) {
-    r <- terra::rast(file.path(tmp_dir, sprintf("%s_%05d.tif", v, seq_len(nrow(st)))))
-    names(r) <- st$key
-    terra::writeRaster(r, file.path(out_dir, paste0("dist_", v, ".tif")), datatype = "INT1U", NAflag = 255,
-                       overwrite = TRUE, gdal = wopt)
-    rm(r)
-  }
+  message("Cloud and snow distances computed: ", nrow(st), " scenes")
+
+  # 2. all variables in one pass over blocks of rows: every image is read once per block (all its
+  # layers at once) and the block is written to all the output files. Restacking variable by variable
+  # would read every image once per variable.
+  stack_cube(imgs = imgs, lnames = lnames, cls_files = cls_files, has_cls = has_cls,
+             dist_files = dist_files, keys = st$key, bands = bands, tmpl = tmpl, out_dir = out_dir,
+             memmax = memmax, wopt = wopt)
+  message("Cube variables written: ", nrow(st), " scenes")
+
+  # 3. sun geometry: computed from the acquisition time where the scene table has none (older
+  # catalogue items lack view:sun_elevation)
+  e <- as.vector(terra::ext(tmpl))
+  ll <- terra::project(cbind(mean(e[1:2]), mean(e[3:4])), from = terra::crs(tmpl), to = "EPSG:4326")
+  sp <- solar_position(s2_acquisition_time(st$date, st$time), lon = ll[1, 1], lat = ll[1, 2])
+  miss_el <- is.na(suppressWarnings(as.numeric(st$SUN_ELEVATION)))
+  st$SUN_ELEVATION <- ifelse(miss_el, round(sp$elevation, 2), as.numeric(st$SUN_ELEVATION))
+  miss_az <- is.na(suppressWarnings(as.numeric(st$SUN_AZIMUTH)))
+  st$SUN_AZIMUTH <- ifelse(miss_az, round(sp$azimuth, 2), as.numeric(st$SUN_AZIMUTH))
 
   # 4. scene table and settings
   n_cells <- terra::ncell(tmpl)
@@ -210,36 +196,103 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   invisible(open_cube(out_dir))
 }
 
+# Internal: GeoTIFF creation options of the cube files: ZSTD (fast) where GDAL supports it, otherwise
+# DEFLATE. Checked once per session by writing a tiny file.
+cube_gdal_options <- function() {
+  opt <- getOption("ruska.gdal_options")
+  if (!is.null(opt)) return(opt)
+  base <- c("PREDICTOR=2", "TILED=YES", "BIGTIFF=IF_SAFER")
+  zstd <- c("COMPRESS=ZSTD", "ZSTD_LEVEL=1", base)
+  f <- tempfile(fileext = ".tif")
+  ok <- tryCatch({
+    r <- terra::rast(nrows = 2, ncols = 2, vals = 1:4)
+    suppressWarnings(terra::writeRaster(r, f, datatype = "INT2U", gdal = zstd, overwrite = TRUE))
+    isTRUE(all(terra::values(terra::rast(f), mat = FALSE) == 1:4))
+  }, error = function(e) FALSE)
+  unlink(f)
+  opt <- if (ok) zstd else c("COMPRESS=DEFLATE", base)
+  options(ruska.gdal_options = opt)
+  opt
+}
+
+# Internal: writes all cube variables in one pass over blocks of rows
+stack_cube <- function(imgs, lnames, cls_files, has_cls, dist_files, keys, bands, tmpl, out_dir, memmax, wopt) {
+  ns <- length(imgs)
+  nc <- terra::ncol(tmpl)
+  nr <- terra::nrow(tmpl)
+  prob_vars <- c(p_cloud = "cloud", p_snow = "snow", p_water = "water")
+  vars <- c(bands, "SCL", names(prob_vars), "dist_cloud", "dist_snow")
+  outs <- lapply(vars, function(v) {
+    r <- terra::rast(tmpl, nlyrs = ns)
+    names(r) <- keys
+    int2 <- v %in% bands
+    terra::writeStart(r, file.path(out_dir, paste0(v, ".tif")), overwrite = TRUE,
+                      datatype = if (int2) "INT2U" else "INT1U", NAflag = if (int2) 0 else 255, gdal = wopt)
+    r
+  })
+  names(outs) <- vars
+  on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
+
+  # block size: integer matrices of all variables for all scenes (4 bytes per value)
+  rows_per <- max(1, min(nr, floor(memmax * 1e9 / (length(vars) * 4 * ns * nc))))
+  cls <- lapply(seq_len(ns), function(k) if (has_cls[k]) terra::rast(cls_files[k])[[unname(prob_vars)]] else NULL)
+  dst <- lapply(seq_len(ns), function(k) terra::rast(dist_files[k, ]))
+  for (r0 in seq(1, nr, by = rows_per)) {
+    nrw <- min(rows_per, nr - r0 + 1)
+    ncell <- nrw * nc
+    mats <- lapply(vars, function(v) matrix(NA_integer_, ncell, ns))
+    names(mats) <- vars
+    for (k in seq_len(ns)) {
+      v <- terra::values(imgs[[k]], row = r0, nrows = nrw, mat = TRUE)
+      for (b in c(bands, "SCL")) mats[[b]][, k] <- as.integer(v[, match(b, lnames[[k]])])
+      if (has_cls[k]) {
+        cv <- terra::values(cls[[k]], row = r0, nrows = nrw, mat = TRUE)
+        for (j in seq_along(prob_vars)) mats[[names(prob_vars)[j]]][, k] <- as.integer(cv[, j])
+      }
+      dv <- terra::values(dst[[k]], row = r0, nrows = nrw, mat = TRUE)
+      mats$dist_cloud[, k] <- as.integer(dv[, 1])
+      mats$dist_snow[, k] <- as.integer(dv[, 2])
+    }
+    for (v in vars) terra::writeValues(outs[[v]], mats[[v]], r0, nrw)
+    rm(mats)
+  }
+  for (v in vars) terra::writeStop(outs[[v]])
+  invisible(TRUE)
+}
+
 # Internal: cloud and snow distance layers of one scene, written to out_cloud / out_snow.
 # Returns the numbers of valid, cloud and snow pixels.
 scene_masks <- function(img_file, lnames, offset, cls_file, out_cloud, out_snow, cloud_prob, snow_prob,
                         max_buffer, ndsi_snow = NA) {
   img <- terra::rast(img_file)
-  scl_r <- img[[match("SCL", lnames)]]
-  scl <- terra::as.matrix(scl_r, wide = TRUE)
+  spectral <- !is.na(ndsi_snow)
+  lyr <- c("SCL", if (spectral) c("B03", "B08", "B11"))
+  v <- terra::values(img[[match(lyr, lnames)]], mat = TRUE)   # one read for all layers needed
+  scl <- v[, 1]
   valid <- !is.na(scl) & scl != 0
   cloud <- valid & scl %in% scl_cloud_classes
   snow <- valid & scl %in% scl_snow_classes
-  if (!is.na(ndsi_snow)) {
-    refl <- function(b) pmax(terra::as.matrix(img[[match(b, lnames)]], wide = TRUE) - offset, 1) / 10000
-    g <- refl("B03")
-    nir <- refl("B08")
-    swir <- refl("B11")
+  if (spectral) {
+    g <- v[, 2] - offset
+    nir <- (v[, 3] - offset) / 10000
+    swir <- v[, 4] - offset
     ndsi <- (g - swir) / (g + swir)
-    snow <- snow | (valid & !is.na(ndsi) & ndsi > ndsi_snow & nir > 0.11)
+    snow <- snow | (valid & !is.na(ndsi) & !is.na(nir) & ndsi > ndsi_snow & nir > 0.11)
   }
   if (!is.na(cls_file)) {
-    pc <- terra::as.matrix(terra::rast(cls_file, lyrs = "cloud"), wide = TRUE)
-    ps <- terra::as.matrix(terra::rast(cls_file, lyrs = "snow"), wide = TRUE)
-    cloud <- cloud | (valid & !is.na(pc) & pc >= cloud_prob)
-    snow <- snow | (valid & !is.na(ps) & ps >= snow_prob)
+    p <- terra::values(terra::rast(cls_file)[[c("cloud", "snow")]], mat = TRUE)
+    cloud <- cloud | (valid & !is.na(p[, 1]) & p[, 1] >= cloud_prob)
+    snow <- snow | (valid & !is.na(p[, 2]) & p[, 2] >= snow_prob)
   }
-  for (v in c("cloud", "snow")) {
-    d <- capped_distance(if (v == "cloud") cloud else snow, max_buffer)
-    out <- terra::rast(scl_r)
+  nr <- terra::nrow(img)
+  nc <- terra::ncol(img)
+  out <- terra::rast(img[[1]])
+  for (k in 1:2) {
+    m <- matrix(if (k == 1) cloud else snow, nr, nc, byrow = TRUE)   # cells are in row order
+    d <- capped_distance(m, max_buffer)
     terra::values(out) <- as.vector(t(d))
-    terra::writeRaster(out, if (v == "cloud") out_cloud else out_snow, datatype = "INT1U",
-                       NAflag = 255, overwrite = TRUE)
+    terra::writeRaster(out, if (k == 1) out_cloud else out_snow, datatype = "INT1U", NAflag = 255,
+                       overwrite = TRUE)
   }
   data.frame(n_valid = sum(valid), n_cloud = sum(cloud), n_snow = sum(snow))
 }

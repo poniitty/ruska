@@ -15,6 +15,7 @@ build_cube(
   ndsi_snow = 0.4,
   out_dir = file.path(base_dir, site_name, "ruska", "cube"),
   workers = 1,
+  memmax = 2,
   force = FALSE
 )
 }
@@ -41,6 +42,8 @@ with SCL and the spectral snow test only.}
 \item{out_dir}{Directory of the cube. Default \verb{<base_dir>/<site_name>/ruska/cube}.}
 
 \item{workers}{Number of parallel workers for the distance layers (default 1).}
+
+\item{memmax}{Approximate memory (GB) used for the blocks of rows written at a time (default 2).}
 
 \item{force}{Rebuild even if a cube with the same scenes exists.}
 }
