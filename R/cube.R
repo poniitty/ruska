@@ -40,8 +40,14 @@ scl_snow_classes <- 11L
 #'
 #' A pixel counts as cloud for `dist_cloud` when its SCL class is cloud shadow, cloud (medium or high
 #' probability) or thin cirrus (3, 8, 9, 10), or when the snowman cloud probability is at least
-#' `cloud_prob`. It counts as snow for `dist_snow` when its SCL class is snow (11) or the snowman snow
-#' probability is at least `snow_prob`.
+#' `cloud_prob`. It counts as snow for `dist_snow` when its SCL class is snow (11), the snowman snow
+#' probability is at least `snow_prob`, or its NDSI exceeds `ndsi_snow` with NIR reflectance above
+#' 0.11 (the classic spectral snow test, which separates snow from water).
+#'
+#' The snowman classification is optional. Without it (`classification = "none"`, or for scenes not
+#' classified with `"auto"`), the masks rest on SCL and the spectral snow test only. That is faster to
+#' set up, but SCL detects snow, cloud over snow and thin cloud less reliably in snowy landscapes, so
+#' more contaminated observations reach the later stages and the screening has more to do.
 #'
 #' @param site_name Name of the site (the subfolder of `base_dir`).
 #' @param base_dir The base Sentinel-2 directory given to snowman (`base_sentinel2_dir`).
@@ -50,28 +56,36 @@ scl_snow_classes <- 11L
 #'   in the distance layers (defaults 50 and 10).
 #' @param max_buffer Largest distance (pixels) recorded in the distance layers (default 10, i.e.
 #'   100 m); farther pixels get 255.
-#' @param require_class Use only scenes that have a snowman classification (default TRUE). Scenes
-#'   without one get no cloud or snow probabilities and fail [qa_weights()] anyway.
+#' @param classification Use of the snowman classifications: `"auto"` (default) uses them for the
+#'   scenes that have one, `"require"` leaves out scenes without one, `"none"` ignores them and masks
+#'   with SCL and the spectral snow test only.
+#' @param ndsi_snow NDSI above which a pixel (with NIR > 0.11) counts as snow in `dist_snow`
+#'   (default 0.4); NA disables the spectral test.
 #' @param out_dir Directory of the cube. Default `<base_dir>/<site_name>/ruska/cube`.
 #' @param workers Number of parallel workers for the distance layers (default 1).
 #' @param force Rebuild even if a cube with the same scenes exists.
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @export
 build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 50, snow_prob = 10,
-                       max_buffer = 10, require_class = TRUE,
+                       max_buffer = 10, classification = c("auto", "require", "none"), ndsi_snow = 0.4,
                        out_dir = file.path(base_dir, site_name, "ruska", "cube"),
                        workers = 1, force = FALSE) {
   if (max_buffer < 1 || max_buffer > 254) stop("max_buffer must be between 1 and 254", call. = FALSE)
+  classification <- match.arg(classification)
   img_dir <- file.path(base_dir, site_name, "imagery")
   cls_dir <- file.path(base_dir, site_name, "classifications")
 
   st <- read_scene_table(site_name, base_dir)
   st <- st[st$has_image, , drop = FALSE]
-  if (require_class) {
-    n_nocls <- sum(!st$has_class)
-    if (n_nocls > 0) message(n_nocls, " scene(s) without a classification left out (run snowman::classify_sentinel2())")
+  n_nocls <- sum(!st$has_class)
+  if (classification == "require" && n_nocls > 0) {
+    message(n_nocls, " scene(s) without a classification left out (run snowman::classify_sentinel2())")
     st <- st[st$has_class, , drop = FALSE]
+  } else if (classification == "auto" && n_nocls > 0) {
+    message(n_nocls, " of ", nrow(st), " scene(s) have no snowman classification: they are masked with ",
+            "SCL and the spectral snow test only")
   }
+  if (classification == "none") st$has_class <- FALSE
   if (nrow(st) == 0) stop("No scenes to stack in ", img_dir, call. = FALSE)
 
   # bands of each image; scenes lacking requested bands are left out
@@ -80,10 +94,11 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   # each image is opened once; its layers are then subset without reopening the file
   imgs <- lapply(file.path(img_dir, st$file), terra::rast)
   lnames <- lapply(seq_along(imgs), function(k) s2_layer_names(imgs[[k]], st$file[k]))
-  lacks <- vapply(lnames, function(nm) !all(c(bands, "SCL") %in% nm), logical(1))
+  need <- unique(c(bands, "SCL", if (!is.na(ndsi_snow)) c("B03", "B08", "B11")))
+  lacks <- vapply(lnames, function(nm) !all(need %in% nm), logical(1))
   if (any(lacks)) {
     message(sum(lacks), " scene(s) left out: their images lack some of the bands ",
-            paste(bands, collapse = ", "), " (download them with bands = \"all\")")
+            paste(need, collapse = ", "), " (download them with bands = \"all\")")
     st <- st[!lacks, , drop = FALSE]
     lnames <- lnames[!lacks]
     imgs <- imgs[!lacks]
@@ -103,10 +118,11 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
 
   # an existing cube with the same scenes and settings is reused
   settings <- list(bands = bands, cloud_prob = cloud_prob, snow_prob = snow_prob, max_buffer = max_buffer,
-                   require_class = require_class)
+                   classification = classification, ndsi_snow = ndsi_snow)
   if (!force && file.exists(file.path(out_dir, "cube.rds"))) {
     old <- open_cube(out_dir)
-    if (identical(old$scenes$key, st$key) && identical(old$meta$settings, settings)) {
+    if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
+        identical(old$meta$settings, settings)) {
       message("Cube is up to date: ", out_dir)
       return(invisible(old))
     }
@@ -134,7 +150,7 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   message("Reflectance bands and SCL stacked: ", nrow(st), " scenes")
 
   # 2. snowman probabilities
-  has_cls <- file.exists(cls_files)
+  has_cls <- st$has_class
   clss <- lapply(seq_along(cls_files), function(k) if (has_cls[k]) terra::rast(cls_files[k]) else NULL)
   empty <- terra::rast(tmpl, vals = NA)
   for (p in c("cloud", "snow", "water")) {
@@ -153,8 +169,8 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
   stats <- future.apply::future_lapply(seq_len(nrow(st)), function(k) {
-    scene_masks(img_file = img_files[k], scl_index = match("SCL", lnames[[k]]),
-                cls_file = if (has_cls[k]) cls_files[k] else NA_character_,
+    scene_masks(img_file = img_files[k], lnames = lnames[[k]], offset = st$offset[k],
+                cls_file = if (has_cls[k]) cls_files[k] else NA_character_, ndsi_snow = ndsi_snow,
                 out_cloud = file.path(tmp_dir, sprintf("cloud_%05d.tif", k)),
                 out_snow = file.path(tmp_dir, sprintf("snow_%05d.tif", k)),
                 cloud_prob = cloud_prob, snow_prob = snow_prob, max_buffer = max_buffer)
@@ -175,7 +191,7 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
     year = as.integer(format(st$date, "%Y")), doy = as.integer(format(st$date, "%j")),
     sensor = "S2", satid = st$satid, tile = st$tile, relative_orbit = st$RELATIVE_ORBIT,
     sun_elevation = st$SUN_ELEVATION, sun_azimuth = st$SUN_AZIMUTH,
-    baseline = st$PROCESSING_BASELINE, offset = st$offset,
+    baseline = st$PROCESSING_BASELINE, offset = st$offset, has_class = st$has_class,
     valid_fraction = stats$n_valid / n_cells,
     cloud_fraction = stats$n_cloud / pmax(stats$n_valid, 1),
     snow_fraction = stats$n_snow / pmax(stats$n_valid, 1),
@@ -196,12 +212,22 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
 
 # Internal: cloud and snow distance layers of one scene, written to out_cloud / out_snow.
 # Returns the numbers of valid, cloud and snow pixels.
-scene_masks <- function(img_file, scl_index, cls_file, out_cloud, out_snow, cloud_prob, snow_prob, max_buffer) {
-  scl_r <- terra::rast(img_file, lyrs = scl_index)
+scene_masks <- function(img_file, lnames, offset, cls_file, out_cloud, out_snow, cloud_prob, snow_prob,
+                        max_buffer, ndsi_snow = NA) {
+  img <- terra::rast(img_file)
+  scl_r <- img[[match("SCL", lnames)]]
   scl <- terra::as.matrix(scl_r, wide = TRUE)
   valid <- !is.na(scl) & scl != 0
   cloud <- valid & scl %in% scl_cloud_classes
   snow <- valid & scl %in% scl_snow_classes
+  if (!is.na(ndsi_snow)) {
+    refl <- function(b) pmax(terra::as.matrix(img[[match(b, lnames)]], wide = TRUE) - offset, 1) / 10000
+    g <- refl("B03")
+    nir <- refl("B08")
+    swir <- refl("B11")
+    ndsi <- (g - swir) / (g + swir)
+    snow <- snow | (valid & !is.na(ndsi) & ndsi > ndsi_snow & nir > 0.11)
+  }
   if (!is.na(cls_file)) {
     pc <- terra::as.matrix(terra::rast(cls_file, lyrs = "cloud"), wide = TRUE)
     ps <- terra::as.matrix(terra::rast(cls_file, lyrs = "snow"), wide = TRUE)
@@ -372,24 +398,48 @@ read_cube <- function(cube, row = 1, nrows = NULL, bands = NULL, qa = TRUE) {
 #' haze changes index values strongly. A pixel within `min_dist_snow` pixels of snow is dropped, so that
 #' sub-pixel snow at the edges of snow patches does not lower the indices.
 #'
+#' The probability thresholds apply only to scenes with a snowman classification (`has_class` in the
+#' scene table); scenes without one are masked with SCL, the distances and the NDSI test only.
+#'
 #' @param block A block read with [read_cube()] (`qa = TRUE`).
 #' @param scl_ok Accepted SCL classes.
 #' @param max_p_cloud,max_p_snow,max_p_water Largest accepted snowman probabilities (%).
 #' @param min_dist_cloud,min_dist_snow Smallest accepted distances (pixels) to cloud and snow pixels
 #'   (as defined when the cube was built). 0 disables the buffer.
+#' @param max_ndsi Largest accepted NDSI (default 0). Green vegetation and bare ground have clearly
+#'   negative NDSI; a pixel with even 15-20 % snow cover, or bright cloud, comes near zero or above.
+#'   NA disables the test.
 #' @param min_sun Smallest accepted sun elevation (degrees); scenes with lower sun get weight 0. NA
 #'   sun elevations are accepted.
 #' @return A pixel x scene matrix of weights (0 or 1).
 #' @export
 qa_weights <- function(block, scl_ok = c(4L, 5L, 7L), max_p_cloud = 30, max_p_snow = 5, max_p_water = 50,
-                       min_dist_cloud = 3, min_dist_snow = 1, min_sun = 5) {
+                       min_dist_cloud = 3, min_dist_snow = 1, max_ndsi = 0, min_sun = 5) {
   q <- block$qa
   if (is.null(q)) stop("The block has no quality layers: read it with qa = TRUE", call. = FALSE)
   ok <- !is.na(q$SCL) & q$SCL %in% scl_ok &
-    !is.na(q$p_cloud) & q$p_cloud <= max_p_cloud &
-    !is.na(q$p_snow) & q$p_snow <= max_p_snow &
-    !is.na(q$p_water) & q$p_water <= max_p_water &
     q$dist_cloud >= min_dist_cloud & q$dist_snow >= min_dist_snow
+  # snowman probabilities: only for the scenes that have a classification
+  has_class <- block$scenes$has_class
+  if (is.null(has_class)) has_class <- rep(TRUE, ncol(ok))
+  has_class <- as.logical(has_class)
+  if (any(has_class)) {
+    pc <- has_class
+    ok[, pc] <- ok[, pc] &
+      !is.na(q$p_cloud[, pc]) & q$p_cloud[, pc] <= max_p_cloud &
+      !is.na(q$p_snow[, pc]) & q$p_snow[, pc] <= max_p_snow &
+      !is.na(q$p_water[, pc]) & q$p_water[, pc] <= max_p_water
+  }
+  # spectral guard against sub-pixel snow and bright cloud: vegetation and bare ground have negative NDSI
+  if (!is.na(max_ndsi)) {
+    if (!all(c("B03", "B11") %in% names(block$refl))) {
+      stop("max_ndsi needs bands B03 and B11 in the block (read them, or set max_ndsi = NA)", call. = FALSE)
+    }
+    g <- block$refl$B03
+    sw <- block$refl$B11
+    ndsi <- (g - sw) / (g + sw)
+    ok <- ok & !is.na(ndsi) & ndsi <= max_ndsi
+  }
   for (b in block$refl) ok <- ok & !is.na(b)
   sun <- block$scenes$sun_elevation
   low_sun <- !is.na(sun) & sun < min_sun

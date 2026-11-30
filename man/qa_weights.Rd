@@ -12,6 +12,7 @@ qa_weights(
   max_p_water = 50,
   min_dist_cloud = 3,
   min_dist_snow = 1,
+  max_ndsi = 0,
   min_sun = 5
 )
 }
@@ -24,6 +25,10 @@ qa_weights(
 
 \item{min_dist_cloud, min_dist_snow}{Smallest accepted distances (pixels) to cloud and snow pixels
 (as defined when the cube was built). 0 disables the buffer.}
+
+\item{max_ndsi}{Largest accepted NDSI (default 0). Green vegetation and bare ground have clearly
+negative NDSI; a pixel with even 15-20 \% snow cover, or bright cloud, comes near zero or above.
+NA disables the test.}
 
 \item{min_sun}{Smallest accepted sun elevation (degrees); scenes with lower sun get weight 0. NA
 sun elevations are accepted.}
@@ -42,4 +47,7 @@ area pixels, often topographic or cloud shadow) is not. SCL is needed besides th
 probabilities because the snowman classifier deliberately classifies hazy pixels as land, while
 haze changes index values strongly. A pixel within \code{min_dist_snow} pixels of snow is dropped, so that
 sub-pixel snow at the edges of snow patches does not lower the indices.
+
+The probability thresholds apply only to scenes with a snowman classification (\code{has_class} in the
+scene table); scenes without one are masked with SCL, the distances and the NDSI test only.
 }

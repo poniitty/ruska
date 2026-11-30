@@ -11,7 +11,8 @@ build_cube(
   cloud_prob = 50,
   snow_prob = 10,
   max_buffer = 10,
-  require_class = TRUE,
+  classification = c("auto", "require", "none"),
+  ndsi_snow = 0.4,
   out_dir = file.path(base_dir, site_name, "ruska", "cube"),
   workers = 1,
   force = FALSE
@@ -30,8 +31,12 @@ in the distance layers (defaults 50 and 10).}
 \item{max_buffer}{Largest distance (pixels) recorded in the distance layers (default 10, i.e.
 100 m); farther pixels get 255.}
 
-\item{require_class}{Use only scenes that have a snowman classification (default TRUE). Scenes
-without one get no cloud or snow probabilities and fail \code{\link[=qa_weights]{qa_weights()}} anyway.}
+\item{classification}{Use of the snowman classifications: \code{"auto"} (default) uses them for the
+scenes that have one, \code{"require"} leaves out scenes without one, \code{"none"} ignores them and masks
+with SCL and the spectral snow test only.}
+
+\item{ndsi_snow}{NDSI above which a pixel (with NIR > 0.11) counts as snow in \code{dist_snow}
+(default 0.4); NA disables the spectral test.}
 
 \item{out_dir}{Directory of the cube. Default \verb{<base_dir>/<site_name>/ruska/cube}.}
 
@@ -56,6 +61,12 @@ later in \code{\link[=qa_weights]{qa_weights()}} without rebuilding the cube.
 
 A pixel counts as cloud for \code{dist_cloud} when its SCL class is cloud shadow, cloud (medium or high
 probability) or thin cirrus (3, 8, 9, 10), or when the snowman cloud probability is at least
-\code{cloud_prob}. It counts as snow for \code{dist_snow} when its SCL class is snow (11) or the snowman snow
-probability is at least \code{snow_prob}.
+\code{cloud_prob}. It counts as snow for \code{dist_snow} when its SCL class is snow (11), the snowman snow
+probability is at least \code{snow_prob}, or its NDSI exceeds \code{ndsi_snow} with NIR reflectance above
+0.11 (the classic spectral snow test, which separates snow from water).
+
+The snowman classification is optional. Without it (\code{classification = "none"}, or for scenes not
+classified with \code{"auto"}), the masks rest on SCL and the spectral snow test only. That is faster to
+set up, but SCL detects snow, cloud over snow and thin cloud less reliably in snowy landscapes, so
+more contaminated observations reach the later stages and the screening has more to do.
 }

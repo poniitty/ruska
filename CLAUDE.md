@@ -32,6 +32,9 @@ ruska starts from snowman's output files.
 - No climate data in the phenology model (to avoid circularity in later analyses). Snow is used only
   to exclude observations (snowman snow probability + SCL), never as a predictor.
 - SCL is used besides snowman, because the snowman classifier deliberately keeps hazy pixels as land.
+- The snowman classification is optional (`build_cube(classification = "auto"/"require"/"none")`).
+  Without it, masks rest on SCL, a spectral snow test (NDSI > 0.4 and NIR > 0.11) in `dist_snow` and
+  an NDSI guard in `qa_weights()` (default NDSI <= 0). With "auto", unclassified scenes use that route.
 - Indices: NDVI, NIRv, NDMI (greenness, moisture), PSRI and mARI (autumn yellowing and reddening);
   RCC/GCC for PhenoCam comparison; CIre optional. The cube stores reflectance bands, indices are
   computed on the fly.

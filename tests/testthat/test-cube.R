@@ -71,12 +71,35 @@ test_that("pixel_series returns one row per scene with indices and weights", {
   expect_equal(unique(ps2$cell), 1)
 })
 
-test_that("scenes without classification are left out with a message", {
+test_that("scenes without classification are kept (auto) or left out (require)", {
   base2 <- file.path(tempdir(), "ruska_test_nocls")
   unlink(base2, recursive = TRUE)
   suppressMessages(simulate_s2_site(base2, nrow = 6, ncol = 6, years = 2021, revisit = 10, seed = 3))
   cf <- list.files(file.path(base2, "synthetic", "classifications"), full.names = TRUE)
   file.remove(cf[1])
-  expect_message(cb <- build_cube("synthetic", base2), "without a classification")
-  expect_equal(nrow(cb$scenes), length(cf) - 1)
+  expect_message(cb <- build_cube("synthetic", base2), "have no snowman classification")
+  expect_equal(nrow(cb$scenes), length(cf))
+  expect_equal(sum(!cb$scenes$has_class), 1)
+  expect_message(cb2 <- build_cube("synthetic", base2, classification = "require"), "without a classification")
+  expect_equal(nrow(cb2$scenes), length(cf) - 1)
+})
+
+test_that("masking works with SCL and the spectral snow test only", {
+  base3 <- file.path(tempdir(), "ruska_test_scl")
+  unlink(base3, recursive = TRUE)
+  dir.create(base3)
+  file.copy(file.path(test_base, "synthetic"), base3, recursive = TRUE)
+  cb <- suppressMessages(build_cube("synthetic", base3, classification = "none", force = TRUE))
+  expect_false(any(cb$scenes$has_class))
+  b <- read_cube(cb)
+  w <- qa_weights(b)
+  kept <- tapply(as.vector(w), as.vector(test_truth$contamination), mean)
+  expect_equal(unname(kept["1"]), 0)
+  expect_equal(unname(kept["6"]), 0)
+  expect_lt(unname(kept["5"]), 0.03)
+  expect_gt(unname(kept["0"]), 0.5)
+  # the NDSI test removes snow that SCL misses
+  expect_lte(sum(w[test_truth$contamination == 5]),
+             sum(qa_weights(b, max_ndsi = NA)[test_truth$contamination == 5]))
+  expect_error(qa_weights(read_cube(cb, bands = c("B04", "B08"))), "B03 and B11")
 })

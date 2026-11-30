@@ -37,6 +37,10 @@ classify_sentinel2(image_df, site_name = site, base_sentinel2_dir = base_dir, wo
 
 Keep the images after classification: ruska reads the reflectances from them.
 
+The classification is optional but recommended: its cloud and snow probabilities detect snow and
+cloud over snow better than SCL in snowy landscapes. Without it, use
+`build_cube(..., classification = "none")`, and the masks rest on SCL and spectral snow tests.
+
 ### 2. Build the data cube
 
 ```r
