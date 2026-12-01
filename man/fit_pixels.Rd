@@ -14,7 +14,8 @@ fit_pixels(
   robust = TRUE,
   step = 2,
   screen_args = NULL,
-  max_cells = 10000,
+  memmax = 2,
+  max_cells = NULL,
   workers = 1
 )
 }
@@ -36,7 +37,13 @@ units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrat
 
 \item{screen_args}{List of arguments for \code{\link[=read_screen]{read_screen()}} (default: as in the priors).}
 
-\item{max_cells, workers}{Block size and number of parallel workers.}
+\item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
+The main R session needs a few GB more for the results of a batch of blocks, so with \code{w}
+workers plan for about \code{w * memmax + 4} GB in total.}
+
+\item{max_cells}{Pixels per block, overriding \code{memmax}.}
+
+\item{workers}{Number of parallel workers.}
 }
 \value{
 The cube, invisibly.

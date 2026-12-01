@@ -13,7 +13,8 @@ cluster_priors(
   min_n = 20,
   uncertain_weight = 0.5,
   screen_args = list(),
-  max_cells = 20000,
+  memmax = 2,
+  max_cells = NULL,
   workers = 1
 )
 }
@@ -33,7 +34,11 @@ be used.}
 
 \item{screen_args}{List of arguments for \code{\link[=read_screen]{read_screen()}} (area-flag thresholds).}
 
-\item{max_cells, workers}{Block size and number of parallel workers.}
+\item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).}
+
+\item{max_cells}{Pixels per block, overriding \code{memmax}.}
+
+\item{workers}{Number of parallel workers.}
 }
 \value{
 The priors (invisibly), also saved as \code{priors.rds} in the cube directory.

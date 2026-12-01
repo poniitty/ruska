@@ -173,14 +173,17 @@ chol_band_solve <- function(L, b) {
   x
 }
 
-# Internal: the data of a block for stages 3-4: observation weights from the screening, residuals
-# from the baselines, residual scales, baseline coefficients and clusters
+# Internal: the data of a block for stages 3-4: observation weights from the screening, standardised
+# residuals from the baselines (z, NA as 0 with weight 0), residual scales, baseline coefficients and
+# clusters. Built one variable at a time to keep memory low.
 pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_args = list()) {
   codes <- do.call(read_screen, c(list(cube, row = row, nrows = nrows), screen_args))
   npix <- nrow(codes)
-  w <- matrix(0, npix, ncol(codes))
+  ns <- ncol(codes)
+  w <- matrix(0, npix, ns)
   w[codes == 1L] <- 1
   w[codes == 2L] <- uncertain_weight
+  rm(codes)
   cols <- which(colSums(w) > 0)
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")), row = row, nrows = nrows, mat = TRUE)
   cl_file <- file.path(cube$dir, "cluster.tif")
@@ -190,26 +193,67 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
   cl[is.na(cl)] <- 0
   out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv)
   if (length(cols) == 0) return(out)
-  blk <- read_cube(cube, row = row, nrows = nrows, bands = index_bands(vars), qa = FALSE)
-  refl <- lapply(blk$refl, function(m) m[, cols, drop = FALSE])
-  rm(blk)
+  w <- w[, cols, drop = FALSE]
+  refl <- read_cube(cube, row = row, nrows = nrows, bands = index_bands(vars), qa = FALSE)$refl
+  if (length(cols) < ns) for (b in names(refl)) refl[[b]] <- refl[[b]][, cols, drop = FALSE]
   ind <- calc_indices(refl, vars)
   rm(refl)
-  w <- w[, cols, drop = FALSE]
   Xb <- cyclic_basis(cube$scenes$doy[cols], ss$k)
-  r <- list()
   scale <- matrix(NA_real_, npix, length(vars), dimnames = list(NULL, vars))
+  for (v in vars) scale[, v] <- bv[, paste0(v, "_scale")]
+  w[!apply(is.finite(scale), 1, all), ] <- 0
+  z <- list()
   for (v in vars) {
     cf <- bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
-    r[[v]] <- ind[[v]] - cf %*% t(Xb)
-    scale[, v] <- bv[, paste0(v, "_scale")]
+    z[[v]] <- (ind[[v]] - cf %*% t(Xb)) / scale[, v]
+    ind[[v]] <- NA
+    w[!is.finite(z[[v]])] <- 0
+    }
+  rm(ind)
+  for (v in vars) z[[v]][w == 0] <- 0
+  c(out, list(w = w, z = z, scale = scale))
+}
+
+# Internal: a function returning the standardised prior anomalies of a variable for the pixels of a
+# block (pixel x scene, NA as 0)
+pm_prior_fun <- function(d, priors, sy, s) {
+  function(v) {
+    P <- prior_at(priors, v, sy, s)[d$cl + 1, , drop = FALSE] / d$scale[, v]
+    P[!is.finite(P)] <- 0
+    P
   }
-  bad <- !is.finite(scale)
-  for (v in vars) {
-    w[is.na(r[[v]])] <- 0
+}
+
+# Internal: blocks of rows for stages 3-4, sized so that a worker process needs about memmax GB. Per
+# pixel, measured on a 501-pixel-wide synthetic site: about `per_scene` bytes per scene of the cube (the
+# block data, the residual matrices and their temporaries) plus `per_year` bytes per season-year (the
+# banded factors and the season-year coefficients); 12 bytes per pixel-scene for reading the screening
+# codes, which include a halo of rows for the local area flags; and about 0.5 GB fixed (R, packages, the
+# GDAL cache, the moving-window chunks of read_screen()). max_cells, if given, overrides.
+pm_blocks <- function(cube, memmax, per_scene, per_year = 0, n_years = 1, screen_args = list(),
+                      max_cells = NULL) {
+  if (!is.null(max_cells)) return(cube_blocks(cube, max_cells))
+  nc <- cube$meta$ncol
+  ns <- nrow(cube$scenes)
+  local <- if (is.null(screen_args$local)) TRUE else screen_args$local
+  radius <- if (is.null(screen_args$radius)) 300 else screen_args$radius
+  h <- if (local) max(1, round(radius / cube$meta$res[1])) else 0
+  avail <- memmax * 1e9 - 0.5e9 - 12 * 2 * h * nc * ns
+  rows <- floor(avail / (nc * (ns * (per_scene + 12) + per_year * n_years)))
+  if (rows < 1) {
+    warning("memmax = ", memmax, " GB is too small for one row of ", nc, " pixels and ", ns,
+            " scenes; using single rows", call. = FALSE)
+    rows <- 1
   }
-  w[apply(bad, 1, any), ] <- 0
-  c(out, list(w = w, r = r, scale = scale))
+  cube_blocks(cube, rows * nc)
+}
+
+# Internal: limit GDAL's block cache (by default 5 % of the RAM that GDAL sees, in every process: on a
+# large node much more than a job's share); returns the old size (MB)
+limit_gdal_cache <- function(mb = 256) {
+  old <- terra::gdalCache()
+  terra::gdalCache(mb)
+  invisible(old)
 }
 
 #' Cluster priors: the anomalies of every cluster in every season-year
@@ -231,11 +275,14 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
 #'   be used.
 #' @param uncertain_weight Weight of observations kept as uncertain by the screening (default 0.5).
 #' @param screen_args List of arguments for [read_screen()] (area-flag thresholds).
-#' @param max_cells,workers Block size and number of parallel workers.
+#' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
+#' @param max_cells Pixels per block, overriding `memmax`.
+#' @param workers Number of parallel workers.
 #' @return The priors (invisibly), also saved as `priors.rds` in the cube directory.
 #' @export
 cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 0.3, mu = 0.01, min_n = 20,
-                           uncertain_weight = 0.5, screen_args = list(), max_cells = 20000, workers = 1) {
+                           uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
+                           workers = 1) {
   cube <- open_cube(cube)
   ss <- readRDS(file.path(cube$dir, "screen.rds"))
   miss <- setdiff(vars, ss$fit_vars)
@@ -244,10 +291,15 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 0.3,
   ncl <- nrow(readRDS(file.path(cube$dir, "clusters.rds"))$centers)
   axis <- season_axis(cube)
   ns <- nrow(cube$scenes)
-  blocks <- cube_blocks(cube, max_cells)
+  blocks <- pm_blocks(cube, memmax, 130, screen_args = screen_args, max_cells = max_cells)
+  old_cache <- limit_gdal_cache()
+  on.exit(terra::gdalCache(old_cache), add = TRUE)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
+  par <- future::nbrOfWorkers() > 1
+  message("Cluster priors: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows")
   parts <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
+    if (par) limit_gdal_cache()
     d <- pm_block_data(cube, blocks$row[b], blocks$nrows[b], vars, ss, uncertain_weight, screen_args)
     S <- lapply(vars, function(v) matrix(0, ncl + 1, ns))
     N <- lapply(vars, function(v) matrix(0, ncl + 1, ns))
@@ -258,13 +310,10 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 0.3,
     inc <- d$cl > 0
     M[cbind(which(inc), d$cl[inc] + 1)] <- 1
     for (v in vars) {
-      lim <- 3 * d$scale[, v]
-      rc <- pmax(pmin(d$r[[v]], lim), -lim)
-      wv <- d$w
-      wv[is.na(rc)] <- 0
-      rc[is.na(rc)] <- 0
-      S[[v]][, d$cols] <- crossprod(M, wv * rc)
-      N[[v]][, d$cols] <- crossprod(M, wv)
+      rc <- pmax(pmin(d$z[[v]], 3), -3) * d$scale[, v]
+      rc[d$w == 0] <- 0
+      S[[v]][, d$cols] <- crossprod(M, d$w * rc)
+      N[[v]][, d$cols] <- crossprod(M, d$w)
     }
     list(S = S, N = N)
   }, future.seed = TRUE)
@@ -312,49 +361,67 @@ prior_at <- function(priors, v, season_year, s) {
   out
 }
 
-# Internal: the core fit of a block. z, P: lists (variable) of pixel x scene matrices of standardised
-# residuals and standardised prior anomalies; W: weights; Xy, jy: basis and scene columns of every
-# season-year. Returns b (pixel x variable), g (list variable -> list year -> pixel x k), the fitted
-# own-anomaly part F (list variable -> pixel x scene) and the final weights.
-pm_fit_core <- function(z, P, W, Xy, jy, pen, rho, niter = 3, robust = TRUE) {
+# Internal: the core fit of a block, one variable at a time and one season-year at a time, so that only
+# a few pixel x scene matrices are in memory at once. z: list (variable) of pixel x scene matrices of
+# standardised residuals (NA as 0); Pfun(v): the standardised prior anomalies of variable v (pixel x
+# scene, NA as 0); W: weights; Xy, jy: basis and scene columns of every season-year. Returns b (pixel x
+# variable), g (list variable -> list year -> pixel x k), the final weights and, with keep_pred, the
+# predictions b * P + own anomaly (list variable -> pixel x scene).
+pm_fit_core <- function(z, Pfun, W, Xy, jy, pen, rho, niter = 3, robust = TRUE, keep_pred = FALSE) {
   vars <- names(z)
   npix <- nrow(W)
   ny <- length(Xy)
-  for (v in vars) {
-    z[[v]][is.na(z[[v]])] <- 0
-    P[[v]][is.na(P[[v]])] <- 0
-  }
   W0 <- W
   passes <- if (robust) 2 else 1
   for (pass in seq_len(passes)) {
+    last <- pass == passes
     L <- lapply(seq_len(ny), function(y) {
       if (!length(jy[[y]])) return(NULL)
       chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pen))
     })
     b <- matrix(1, npix, length(vars), dimnames = list(NULL, vars))
     g <- lapply(vars, function(v) vector("list", ny))
-    Fp <- lapply(vars, function(v) matrix(0, npix, ncol(W)))
-    names(g) <- names(Fp) <- vars
-    for (it in seq_len(niter)) {
-      for (v in vars) {
+    names(g) <- vars
+    pred <- NULL
+    if (last && keep_pred) {
+      pred <- lapply(vars, function(v) matrix(0, npix, ncol(W)))
+      names(pred) <- vars
+    }
+    e2 <- if (!last) matrix(0, npix, ncol(W)) else NULL
+    for (v in vars) {
+      P <- Pfun(v)
+      for (it in seq_len(niter)) {
+        num <- den <- 0
         for (y in seq_len(ny)) {
           j <- jy[[y]]
           if (!length(j)) next
-          rhs <- (W[, j, drop = FALSE] * (z[[v]][, j, drop = FALSE] - b[, v] * P[[v]][, j, drop = FALSE])) %*% Xy[[y]]
-          g[[v]][[y]] <- chol_band_solve(L[[y]], rhs)
-          Fp[[v]][, j] <- g[[v]][[y]] %*% t(Xy[[y]])
+          Wj <- W[, j, drop = FALSE]
+          Pj <- P[, j, drop = FALSE]
+          zj <- z[[v]][, j, drop = FALSE]
+          g[[v]][[y]] <- chol_band_solve(L[[y]], (Wj * (zj - b[, v] * Pj)) %*% Xy[[y]])
+          WP <- Wj * Pj
+          num <- num + rowSums(WP * (zj - g[[v]][[y]] %*% t(Xy[[y]])))
+          den <- den + rowSums(WP * Pj)
         }
-        res <- z[[v]] - Fp[[v]]
-        b[, v] <- (rowSums(W * P[[v]] * res) + rho) / (rowSums(W * P[[v]]^2) + rho)
+        b[, v] <- (num + rho) / (den + rho)
       }
+      if (!last || keep_pred) {
+        for (y in seq_len(ny)) {
+          j <- jy[[y]]
+          if (!length(j)) next
+          pj <- b[, v] * P[, j, drop = FALSE] + g[[v]][[y]] %*% t(Xy[[y]])
+          if (!last) e2[, j] <- e2[, j] + (z[[v]][, j, drop = FALSE] - pj)^2
+          if (!is.null(pred)) pred[[v]][, j] <- pj
+        }
+      }
+      rm(P)
     }
-    if (pass < passes) {
-      e2 <- 0
-      for (v in vars) e2 <- e2 + (z[[v]] - b[, v] * P[[v]] - Fp[[v]])^2
+    if (!last) {
       W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
+      rm(e2)
     }
   }
-  list(b = b, g = g, F = Fp, w = W)
+  list(b = b, g = g, w = W, pred = pred)
 }
 
 # Internal: metrics of curves (pixel x day matrix on the days sg of the season-year): mean, peak,
@@ -419,11 +486,15 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param robust One robust reweighting (default TRUE).
 #' @param step Spacing (days) of the daily grid for the metrics.
 #' @param screen_args List of arguments for [read_screen()] (default: as in the priors).
-#' @param max_cells,workers Block size and number of parallel workers.
+#' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
+#'   The main R session needs a few GB more for the results of a batch of blocks, so with `w`
+#'   workers plan for about `w * memmax + 4` GB in total.
+#' @param max_cells Pixels per block, overriding `memmax`.
+#' @param workers Number of parallel workers.
 #' @return The cube, invisibly.
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 1, mu = 3, rho = 10, uncertain_weight = NULL,
-                       robust = TRUE, step = 2, screen_args = NULL, max_cells = 10000, workers = 1) {
+                       robust = TRUE, step = 2, screen_args = NULL, memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -442,7 +513,9 @@ fit_pixels <- function(cube, vars = NULL, lambda = 1, mu = 3, rho = 10, uncertai
   sg <- seq(axis$window[1], axis$window[2], by = step)
 
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
-  wopt <- cube_gdal_options()
+  # striped, not tiled: blocks of rows then complete whole strips instead of keeping partly written
+  # tiles of hundreds of layers in memory
+  wopt <- setdiff(cube_gdal_options(), "TILED=YES")
   mnames <- c(paste0("typical_", c("mean", "peak", "peak_doy", "up_doy", "down_doy")),
               as.vector(t(outer(years, c("mean", "peak", "peak_doy", "up_doy", "down_doy"), paste, sep = "_"))))
   fnames <- c("b", as.vector(t(outer(years, sprintf("g%02d", seq_len(k)), paste, sep = "_"))))
@@ -459,13 +532,18 @@ fit_pixels <- function(cube, vars = NULL, lambda = 1, mu = 3, rho = 10, uncertai
 
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, uncertain_weight = uncertain_weight,
                    robust = robust, step = step, screen_args = screen_args)
-  blocks <- cube_blocks(cube, max_cells)
+  blocks <- pm_blocks(cube, memmax, 170, 5000, ny, screen_args, max_cells)
+  old_cache <- limit_gdal_cache()
+  on.exit(terra::gdalCache(old_cache), add = TRUE)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
   nw <- max(1, future::nbrOfWorkers())
+  par <- nw > 1
+  message("Pixel models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows")
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   for (bt in batches) {
     res <- future.apply::future_lapply(bt, function(b) {
+      if (par) limit_gdal_cache()
       fit_block(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
     }, future.seed = TRUE)
     for (i in seq_along(bt)) {
@@ -507,13 +585,9 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     sy <- axis$season_year[cols]
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
-    z <- P <- list()
-    for (v in vars) {
-      z[[v]] <- d$r[[v]] / d$scale[, v]
-      A <- prior_at(priors, v, sy, axis$s[cols])
-      P[[v]] <- A[d$cl + 1, , drop = FALSE] / d$scale[, v]
-    }
-    fit <- pm_fit_core(z, P, d$w, Xy, jy, pen, settings$rho, robust = settings$robust)
+    fit <- pm_fit_core(d$z, pm_prior_fun(d, priors, sy, axis$s[cols]), d$w, Xy, jy, pen, settings$rho,
+                       robust = settings$robust)
+    d$z <- NULL
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
@@ -627,24 +701,20 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(1, 3, 10, 30),
     sy <- axis$season_year[cols]
     jy <- lapply(axis$years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
-    z <- P <- list()
-    for (v in vars) {
-      z[[v]] <- d$r[[v]] / d$scale[, v]
-      P[[v]] <- prior_at(priors, v, sy, axis$s[cols])[d$cl + 1, , drop = FALSE] / d$scale[, v]
-    }
+    Pfun <- pm_prior_fun(d, priors, sy, axis$s[cols])
     ho <- d$w > 0 & matrix(stats::runif(length(d$w)) < holdout, nrow(d$w))
     wt <- d$w
     wt[ho] <- 0
     scl <- rbind(scl, d$scale)
     for (gi in seq_len(nrow(grid))) {
-      fit <- pm_fit_core(z, P, wt, Xy, jy, year_penalty(k, grid$lambda[gi], grid$mu[gi]), rho, robust = FALSE)
+      fit <- pm_fit_core(d$z, Pfun, wt, Xy, jy, year_penalty(k, grid$lambda[gi], grid$mu[gi]), rho,
+                         robust = FALSE, keep_pred = TRUE)
       for (v in vars) {
-        pred <- fit$b[, v] * P[[v]] + fit$F[[v]]
-        e <- (z[[v]] - pred) * d$scale[, v]
+        e <- (d$z[[v]] - fit$pred[[v]]) * d$scale[, v]
         sse[gi, v] <- sse[gi, v] + sum(e[ho]^2, na.rm = TRUE)
       }
     }
-    for (v in seq_along(vars)) nobs[v] <- nobs[v] + sum(ho & !is.na(z[[vars[v]]]))
+    for (v in seq_along(vars)) nobs[v] <- nobs[v] + sum(ho)
   }
   rmse <- sqrt(sweep(sse, 2, pmax(nobs, 1), "/"))
   med <- apply(scl, 2, stats::median, na.rm = TRUE)

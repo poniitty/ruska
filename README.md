@@ -108,6 +108,10 @@ plot(m[["2022_mean"]] - m[["typical_mean"]])   # season-mean NDVI anomaly of 202
 pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and observations
 ```
 
+`memmax` (GB per worker, default 2) sets the block size of `cluster_priors()` and `fit_pixels()`; with
+`w` workers plan for about `w * memmax + 4` GB in the session (e.g. 8 workers and `memmax = 3` in a
+32 GB session).
+
 Time runs continuously; season-years start in the middle of the landscape's longest gap in
 observations (in the north, mid-winter), so no calendar year is assumed. Every pixel is modelled as its
 typical curve (stage 1) plus its sensitivity `b` to the anomaly of its cluster in that season-year plus

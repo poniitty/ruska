@@ -325,12 +325,12 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
   code_blue <- if (detail) 18L else 14L
   code_scene <- if (detail) 19L else 14L
   if (local) {
-    # in chunks of scenes, so that the moving-window arrays stay small (about 25 MB each) however many
+    # in chunks of scenes, so that the moving-window arrays stay small (about 8 MB each) however many
     # rows are read
     ns <- ncol(m)
     ftb <- file.path(cube$dir, "tblue.tif")
     use_blue <- !is.na(local_blue) && file.exists(ftb)
-    chunk <- max(1, floor(3e6 / (nc * nh)))
+    chunk <- max(1, floor(1e6 / (nc * nh)))
     for (j0 in seq(1, ns, by = chunk)) {
       js <- j0:min(ns, j0 + chunk - 1)
       mj <- m[, js, drop = FALSE]

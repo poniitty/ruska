@@ -64,6 +64,16 @@ ruska starts from snowman's output files.
   -0.046 (RMSE 0.006); without it -0.001 (RMSE 0.052), so the prior carries data-poor years and the
   support layer must travel with every anomaly. Speed: 1600 px x 5 indices x 5 years in 13 s, about
   2.3 h per million pixels per core.
+- Memory (stages 3-4): blocks are sized from `memmax` (GB per worker process) by `pm_blocks()`: per pixel
+  ~170 B per cube scene + 5000 B per season-year for the pixel models (130 B per scene for the priors),
+  12 B per pixel-scene for the screening codes incl. the read_screen() halo (30 rows at 300 m), 0.5 GB
+  fixed. The core fit works one variable and one season-year at a time (was ~300 B per pixel-scene, all
+  variables at once: the first Kilpisjarvi run with 8 workers / 32 GB crashed RStudio). GDAL's block
+  cache is capped at 256 MB (`terra::gdalCache`; default 5 % of the RAM GDAL sees, per process).
+  Multi-layer outputs of fit_pixels() are striped, not tiled (tiles of 433 layers half-written by
+  row blocks held ~0.6 GB). Explicit gc() calls cost 20 % time for no gain. Synthetic 501-px-wide site:
+  2 workers x memmax 2 peaked at 3.7 GB in total. Note: the cube itself is tiled (256 x 256), so row
+  blocks decompress whole tile rows (read amplification); striping the cube could speed reading.
 - Every pixel-year gets a data-support layer, because cloudiness correlates with weather and the
   prior dominates in data-poor years.
 - Validation built in: held-out observations, synthetic contamination and drought injection.
