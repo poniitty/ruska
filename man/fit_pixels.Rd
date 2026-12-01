@@ -7,8 +7,8 @@
 fit_pixels(
   cube,
   vars = NULL,
-  lambda = 1,
-  mu = 3,
+  lambda = 100,
+  mu = 1,
   rho = 10,
   timing = NULL,
   rho_tau = 10,

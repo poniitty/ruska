@@ -93,3 +93,39 @@ test_that("the additive model warns when given timing priors", {
   expect_warning(fit_pixels(test_cube, timing = FALSE, max_cells = 100), "timing")
   suppressMessages(fit_pixels(test_cube, max_cells = 100))
 })
+
+test_that("the shape-constrained robust typical curve has one peak and resists outliers", {
+  set.seed(5)
+  n <- 150
+  doy <- sort(runif(n, 150, 290))
+  truth <- function(d) 0.1 + 0.6 / (1 + exp(-(d - 175) / 6)) - 0.6 / (1 + exp(-(d - 255) / 8))
+  w <- matrix(rbinom(4 * n, 1, 0.5), 4) * 1
+  Y <- matrix(truth(rep(doy, each = 4)) + rnorm(4 * n, 0, 0.04), 4)
+  Y[sample(length(Y), 20)] <- 0.05
+  Y[w == 0] <- NA
+  A <- list(ndvi = matrix(doy, 4, n, byrow = TRUE))
+  sh <- list(unimodal = "ndvi", start_doy = 31, window = c(100, 280))
+  g <- 150:290
+  Xg <- ruska:::cyclic_basis(g, 36)
+  tp <- function(cf) apply(cf %*% t(Xg), 1, function(v) {
+    d <- diff(v)
+    sum(diff(sign(d[abs(d) > 1e-5])) != 0)
+  })
+  err <- function(cf) sqrt(mean((cf %*% t(Xg) - matrix(truth(g), 4, length(g), byrow = TRUE))^2))
+  plain <- ruska:::refit_typical(list(ndvi = Y), w, A)$ndvi
+  good <- ruska:::refit_typical(list(ndvi = Y), w, A, shape = sh, robust = 4)$ndvi
+  expect_true(all(tp(good) == 1))
+  expect_lt(err(good), err(plain))
+  expect_equal(ruska:::rowsum_px(c(1, 2, 3), c(3, 1, 3), 4), c(2, 0, 4, 0))
+})
+
+test_that("level anomalies scale the amplitude of greenness curves", {
+  pr <- readRDS(file.path(test_cube$dir, "priors.rds"))
+  expect_true("ndvi" %in% pr$amplitude)
+  expect_false("mari" %in% pr$amplitude)
+  expect_equal(dim(pr$coef$ndvi)[3], pr$k_level)
+  A <- ruska:::prior_at(pr, "ndvi", rep(pr$axis$years[1], 3), c(150, 200, 250))
+  expect_equal(dim(A), c(pr$n_clusters + 1, 3))
+  cf <- matrix(c(rep(0.1, 18), rep(0.5, 18)), 1)
+  expect_equal(ruska:::curve_floor(cf), min(cf %*% t(ruska:::cyclic_basis(seq(1, 365, 3), 36))))
+})

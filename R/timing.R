@@ -60,12 +60,41 @@ season_coef <- function(bv, ss) {
   bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
 }
 
+# Internal: sums of x by pixel (rows), for all npix pixels
+rowsum_px <- function(x, rows, npix) {
+  out <- numeric(npix)
+  r <- rowsum(x, rows, reorder = FALSE)
+  out[as.integer(rownames(r))] <- r[, 1]
+  out
+}
+
+# Internal: solve one small symmetric positive-definite system per pixel (rows of G: the k x k matrices;
+# rows of rhs: right-hand sides). For k around 36 a loop over the compiled chol() is faster than the
+# batched factorisation vectorised over pixels.
+solve_spd_rows <- function(G, rhs, k) {
+  out <- matrix(NA_real_, nrow(G), k)
+  for (i in seq_len(nrow(G))) {
+    R <- tryCatch(chol(matrix(G[i, ], k)), error = function(e) NULL)
+    if (!is.null(R)) out[i, ] <- backsolve(R, forwardsolve(t(R), rhs[i, ]))
+  }
+  out
+}
+
 # Internal: refit every pixel's typical (day-of-year) curve on time-aligned observations: observation j
 # of pixel i at day doy_j - shift_ij, so that the curve has the shape of one season instead of the
-# blurred mean of shifted seasons. Same P-spline as stage 1 (k, lambda relative to the summed weights,
-# kappa) with the screening weights w. Y: list of pixel x scene matrices (values; NA where w = 0); A:
-# list (per variable) of pixel x scene aligned days. Returns coefficients (pixel x k) per variable.
-refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 365.25, chunk = 2000) {
+# blurred mean of shifted seasons. Periodic cubic P-spline (k, lambda relative to the summed weights,
+# kappa first-order penalty) with the screening weights w. Y: list of pixel x scene matrices (values; NA
+# where w = 0); A: list (per variable) of pixel x scene aligned days. Returns coefficients (pixel x k)
+# per variable.
+#
+# For metrics the curve should be one smooth season, not follow the noise: `shape` (list: `unimodal`,
+# the variables whose curves must rise to one peak in the season window and fall after it, e.g. NDVI;
+# `start_doy` and `window` of the season axis; `weight`) adds a penalty on coefficient differences of the
+# wrong sign (rising after the peak, falling before it), iterated (Bollaerts, Claeskens & Eilers 2006);
+# for cubic B-splines monotone coefficients give a monotone curve. `robust` (biweight constant, or NA)
+# down-weights observations far from the curve, iterated.
+refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 365.25, chunk = 2000,
+                          shape = NULL, robust = NA, iter = 4, robust_iter = 2) {
   npix <- nrow(w)
   if (npix > chunk) {
     # in chunks of pixels: the dense k x k systems and the sparse products take ~70 kB per pixel
@@ -74,36 +103,84 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
     for (i0 in seq(1, npix, by = chunk)) {
       ii <- i0:min(npix, i0 + chunk - 1)
       part <- refit_typical(lapply(Y, function(m) m[ii, , drop = FALSE]), w[ii, , drop = FALSE],
-                            lapply(A, function(m) m[ii, , drop = FALSE]), k, lambda, kappa, period, chunk)
+                            lapply(A, function(m) m[ii, , drop = FALSE]), k, lambda, kappa, period, chunk,
+                            shape, robust, iter, robust_iter)
       for (v in names(Y)) out[[v]][ii, ] <- part[[v]]
     }
     return(out)
   }
   S <- cyclic_penalty(k) + kappa * cyclic_penalty1(k)
-  sw <- rowSums(w)
-  pen <- outer(lambda * pmax(sw, 1) / k, as.vector(S)) + outer(rep(1e-8, npix), as.vector(diag(k)))
   on <- which(w > 0)
   rows <- ((on - 1) %% npix) + 1
   h <- period / k
+  # differences of neighbouring coefficients in season order (the one across the season start is free)
+  if (!is.null(shape)) {
+    s_knot <- ((((seq_len(k) - 1) * h) - (shape$start_doy - 1)) %% period) + 1
+    ord <- order(s_knot)
+    nd <- k - 1
+    Dm <- matrix(0, nd, k)
+    Dm[cbind(seq_len(nd), ord[-1])] <- 1
+    Dm[cbind(seq_len(nd), ord[-k])] <- -1
+    DD <- t(apply(Dm, 1, function(d) as.vector(tcrossprod(d))))     # rows: vec(d d')
+    in_win <- which(s_knot[ord] >= shape$window[1] & s_knot[ord] <= shape$window[2])
+    sw_shape <- if (is.null(shape$weight)) 1e3 else shape$weight
+  }
   out <- lapply(names(Y), function(v) {
     x <- (A[[v]][on] / h) %% k
     i0 <- floor(x)
     f <- x - i0
     B <- bspline4(f)
     M <- lapply(-1:2, function(o) ((i0 + o) %% k) + 1)
-    wv <- w[on]
-    G <- pen
-    for (p in 1:4) for (q in 1:4) {
-      G <- G + as.matrix(Matrix::sparseMatrix(i = rows, j = (M[[p]] - 1) * k + M[[q]],
-                                              x = wv * B[[p]] * B[[q]], dims = c(npix, k * k)))
-    }
     yv <- Y[[v]][on]
     yv[is.na(yv)] <- 0
-    rhs <- matrix(0, npix, k)
-    for (p in 1:4) {
-      rhs <- rhs + as.matrix(Matrix::sparseMatrix(i = rows, j = M[[p]], x = wv * B[[p]] * yv, dims = c(npix, k)))
+    w0 <- w[on]
+    wv <- w0
+    constrain <- !is.null(shape) && v %in% shape$unimodal
+    n_it <- if (constrain) max(iter, 6) else if (!is.na(robust)) robust_iter + 1 else 1
+    V <- NULL
+    w_changed <- TRUE
+    for (it in seq_len(n_it)) {
+      if (w_changed) {
+        # the data part of the systems: rebuilt only when the robust weights change
+        sw <- rowsum_px(wv, rows, npix)
+        G0 <- outer(lambda * pmax(sw, 1) / k, as.vector(S)) + outer(rep(1e-8, npix), as.vector(diag(k)))
+        # one sparse sum over all 16 products of the 4 non-zero basis functions (duplicates are added)
+        jj <- unlist(lapply(1:4, function(p) lapply(1:4, function(q) (M[[p]] - 1) * k + M[[q]])))
+        xx <- unlist(lapply(1:4, function(p) lapply(1:4, function(q) wv * B[[p]] * B[[q]])))
+        G0 <- G0 + as.matrix(Matrix::sparseMatrix(i = rep(rows, 16), j = jj, x = xx, dims = c(npix, k * k)))
+        rm(jj, xx)
+        rhs <- as.matrix(Matrix::sparseMatrix(i = rep(rows, 4), j = unlist(M),
+                                              x = unlist(lapply(1:4, function(p) wv * B[[p]] * yv)), dims = c(npix, k)))
+        w_changed <- FALSE
+      }
+      G <- if (is.null(V)) G0 else G0 + (sw_shape * pmax(sw, 1) / k) * (V %*% DD)
+      cf <- solve_spd_rows(G, rhs, k)
+      if (it == n_it) break
+      done <- it >= iter
+      if (constrain) {
+        # peak: the largest coefficient within the season window; wrong-signed differences penalised
+        # (once penalised, a difference stays penalised, so the pattern settles)
+        pk <- in_win[max.col(cf[, ord[in_win], drop = FALSE], ties.method = "first")]
+        dif <- cf %*% t(Dm)
+        before <- outer(pk, seq_len(nd), ">")        # difference t lies before the peak knot (rank pk)
+        Vn <- ((before & dif < -1e-6) | (!before & dif > 1e-6)) * 1
+        if (!is.null(V)) Vn <- pmax(Vn, V * ((before & dif <= 0) | (!before & dif >= 0)))
+        if (!is.null(V) && all(Vn == V) && done) break
+        done <- FALSE
+        V <- Vn
+      }
+      if (done && !constrain) break
+      if (!is.na(robust) && it <= robust_iter) {
+        fit <- 0
+        for (p in 1:4) fit <- fit + cf[cbind(rows, M[[p]])] * B[[p]]
+        r <- yv - fit
+        sc <- sqrt(rowsum_px(w0 * r^2, rows, npix) / pmax(rowsum_px(w0, rows, npix), 1e-9))
+        sc <- pmax(sc, 1e-4)
+        wv <- w0 * biweight(r / sc[rows], robust)
+        w_changed <- TRUE
+      }
     }
-    chol_solve_many(chol_many(array(G, c(npix, k, k))), rhs)
+    cf
   })
   names(out) <- names(Y)
   out
@@ -118,9 +195,10 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # (Gauss-Newton); g and the own shifts of a season-year are solved jointly (bordered banded system).
 # Returns per variable: typ (pixel x k_b), tau, b, dsp and dau (pixel x year), g (list year -> pixel x
 # k) and, with keep_pred, the predictions (pixel x scene, index units); and the final weights.
-pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, rho_tau = 10, own_sd = 5, rounds = 2,
+pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
                           n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE) {
   vars <- names(d$z)
+  if (is.null(typ)) typ <- list(lambda = ss$lambda, kappa = ss$kappa, shape = NULL, robust = NA)
   npix <- d$npix
   cols <- d$cols
   nc <- length(cols)
@@ -162,13 +240,22 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, rho_ta
       yv[W0 == 0] <- 0
       Tc <- priors$timing[[v]][cbind(cl1, y1, 1)] * hs + priors$timing[[v]][cbind(cl1, y1, 2)] * (1 - hs)
       dim(Tc) <- dim(hs)
-      P <- prior_at(priors, v, axis$season_year[cols], axis$s[cols])[d$cl + 1, , drop = FALSE] / sc
+      Afr <- prior_at(priors, v, axis$season_year[cols], axis$s[cols])[d$cl + 1, , drop = FALSE]
+      amp <- v %in% priors$amplitude
+      P <- Afr / sc
       P[!is.finite(P)] <- 0
       p <- par[[v]]
       sh <- shift_of(p, Tc)
-      typ <- refit_typical(list(v = yv), W, list(v = doy - sh), ss$k, ss$lambda, ss$kappa)$v
+      typ_v <- refit_typical(stats::setNames(list(yv), v), W, stats::setNames(list(doy - sh), v), ss$k, typ$lambda,
+                             typ$kappa, shape = typ$shape, robust = typ$robust)[[v]]
+      fl <- if (amp) curve_floor(typ_v) else NULL
       for (gn in seq_len(n_gn)) {
-        ev <- cyclic_eval(typ, doy - sh)
+        ev <- cyclic_eval(typ_v, doy - sh)
+        if (amp) {
+          # level anomaly as a relative change of the pixel's seasonal amplitude
+          P <- Afr * (ev$val - fl) / sc
+          P[!is.finite(P)] <- 0
+        }
         zw <- (yv - ev$val - sh * ev$der) / sc
         q <- -ev$der / sc
         rm(ev)
@@ -242,7 +329,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, rho_ta
       }
       # residuals and predictions at the final shifts (not linearised)
       if (!last || keep_pred) {
-        ev <- cyclic_eval(typ, doy - sh, deriv = FALSE)
+        ev <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)
         own <- matrix(0, npix, nc)
         for (y in seq_len(ny)) {
           j <- jy[[y]]
@@ -257,9 +344,9 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, rho_ta
         if (!is.null(pred)) pred[[v]] <- pv
         rm(ev, own, pv)
       }
-      p$typ <- typ
+      p$typ <- typ_v
       par[[v]] <- p
-      rm(yv, Tc, P, zw, q, Tq)
+      rm(yv, Tc, P, Afr, zw, q, Tq)
     }
     if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
   }
@@ -283,7 +370,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     sy <- axis$season_year[cols]
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
-    fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho,
+    fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
                          width = settings$width)
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
@@ -313,7 +400,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       shift_au <- tau * Dc[, 1, 2] + dau
       sh <- shift_sp * hs_g + shift_au * (1 - hs_g)
       Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
-      cv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val + b * Ag
+      sv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
+      cv <- sv + b * Ag * (if (v %in% priors$amplitude) sv - curve_floor(typ) else 1)
       if (!is.null(p) && !is.null(p$g[[y]])) {
         cv <- cv + sc * (p$g[[y]] %*% t(Xg))
         off <- 2 + ss$k + (y - 1) * (k + 2)
