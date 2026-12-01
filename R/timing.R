@@ -135,7 +135,8 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
     yv[is.na(yv)] <- 0
     w0 <- w[on]
     wv <- w0
-    constrain <- !is.null(shape) && v %in% shape$unimodal
+    valley <- !is.null(shape) && v %in% shape$valley
+    constrain <- !is.null(shape) && (v %in% shape$unimodal || valley)
     n_it <- if (constrain) max(iter, 6) else if (!is.na(robust)) robust_iter + 1 else 1
     V <- NULL
     w_changed <- TRUE
@@ -160,11 +161,22 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
       if (constrain) {
         # peak: the largest coefficient within the season window; wrong-signed differences penalised
         # (once penalised, a difference stays penalised, so the pattern settles)
-        pk <- in_win[max.col(cf[, ord[in_win], drop = FALSE], ties.method = "first")]
         dif <- cf %*% t(Dm)
-        before <- outer(pk, seq_len(nd), ">")        # difference t lies before the peak knot (rank pk)
-        Vn <- ((before & dif < -1e-6) | (!before & dif > 1e-6)) * 1
-        if (!is.null(V)) Vn <- pmax(Vn, V * ((before & dif <= 0) | (!before & dif >= 0)))
+        if (!valley) {
+          pk <- in_win[max.col(cf[, ord[in_win], drop = FALSE], ties.method = "first")]
+          rising <- outer(pk, seq_len(nd), ">")      # difference t lies before the peak knot (rank pk)
+        } else {
+          # autumn colour: falling to a summer minimum, rising to one autumn maximum (searched in the later
+          # half of the season window), falling after it
+          late <- in_win[s_knot[ord][in_win] >= mean(shape$window)]
+          pk <- late[max.col(cf[, ord[late], drop = FALSE], ties.method = "first")]
+          cfo <- cf[, ord, drop = FALSE]
+          cfo[outer(pk, seq_len(k), "<")] <- Inf      # the summer minimum lies before the autumn peak
+          mn <- max.col(-cfo, ties.method = "first")
+          rising <- outer(mn, seq_len(nd), "<=") & outer(pk, seq_len(nd), ">")
+        }
+        Vn <- ((rising & dif < -1e-6) | (!rising & dif > 1e-6)) * 1
+        if (!is.null(V)) Vn <- pmax(Vn, V * ((rising & dif <= 0) | (!rising & dif >= 0)))
         if (!is.null(V) && all(Vn == V) && done) break
         done <- FALSE
         V <- Vn
@@ -455,6 +467,77 @@ detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2,
   list(flag = flag, doy = out_doy, size = out_size, n = out_n)
 }
 
+# Internal: autumn colour indices (group "autumn" in the index table), which get colour metrics
+is_colour_index <- function(v) {
+  ix <- .ruska_indices[[v]]
+  !is.null(ix) && identical(ix$group, "autumn")
+}
+
+# Internal: day of the season-year of each curve's peak (middle of the days within 10 % of the amplitude
+# from the maximum, as in curve_metrics())
+curve_peak_s <- function(cv, sg) {
+  ng <- ncol(cv)
+  out <- rep(NA_real_, nrow(cv))
+  ok <- stats::complete.cases(cv)
+  if (!any(ok)) return(out)
+  x <- cv[ok, , drop = FALSE]
+  pk <- max.col(x, ties.method = "first")
+  peak <- x[cbind(seq_len(nrow(x)), pk)]
+  amp <- peak - pmin(x[, 1], x[, ng])
+  near <- x >= peak - 0.1 * amp
+  out[ok] <- sg[round(rowSums(near * matrix(seq_len(ng), nrow(x), ng, byrow = TRUE)) / pmax(rowSums(near), 1))]
+  out
+}
+
+# Internal: autumn colour metrics of curves (pixel x day on the season days sg) of an index such as PSRI
+# (yellowing) or mARI (reddening), relative to each curve's mid-summer: `ref` is the season day of the
+# pixel's NDVI peak in that season-year. summer: the index at the NDVI peak; peak, peak_doy: its maximum
+# after the NDVI peak; amp: peak - summer (colour intensity); amp_rel: amp / summer (relative to the
+# pixel's own summer level, comparable across canopy densities for mARI, whose NIR factor follows them); up_doy, down_doy: first and last day after
+# the NDVI peak on which the curve is above half the intensity (NA for down_doy and days when the colour
+# has not faded below it by the end of the window); days: down_doy - up_doy. The timing metrics are NA
+# where amp <= min_amp (no clear colour peak).
+colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0) {
+  n <- nrow(cv)
+  ng <- ncol(cv)
+  nm <- c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+  min_amp <- rep_len(min_amp, n)
+  out <- matrix(NA_real_, n, length(nm), dimnames = list(NULL, nm))
+  ok <- stats::complete.cases(cv) & is.finite(ref)
+  if (!any(ok)) return(out)
+  x <- cv[ok, , drop = FALSE]
+  m <- nrow(x)
+  idx <- matrix(seq_len(ng), m, ng, byrow = TRUE)
+  r <- pmin(pmax(findInterval(ref[ok], sg), 1), ng)
+  summer <- x[cbind(seq_len(m), r)]
+  aut <- idx >= r
+  xa <- x
+  xa[!aut] <- -Inf
+  pk <- max.col(xa, ties.method = "first")
+  peak <- x[cbind(seq_len(m), pk)]
+  amp <- peak - summer
+  thr <- summer + 0.5 * amp
+  above <- x >= thr
+  up <- max.col(above & aut & idx <= pk, ties.method = "first")
+  after <- above & idx >= pk
+  # last day above the threshold in the run that contains the peak
+  below_after <- !above & idx > pk
+  first_below <- ifelse(rowSums(below_after) > 0, max.col(below_after, ties.method = "first"), NA)
+  dn <- first_below - 1
+  # colour timing only where there is colour: intensity above min_amp (e.g. a share of the index's noise
+  # scale); the intensity itself is kept everywhere ("almost no red" is informative)
+  good <- amp > pmax(min_amp[ok], 0)
+  out[ok, "summer"] <- summer
+  out[ok, "peak"] <- peak
+  out[ok, "peak_doy"] <- ifelse(good, season_doy(sg[pk], start_doy), NA)
+  out[ok, "amp"] <- amp
+  out[ok, "amp_rel"] <- ifelse(summer > 0, amp / summer, NA)
+  out[ok, "up_doy"] <- ifelse(good, season_doy(sg[up], start_doy), NA)
+  out[ok, "down_doy"] <- ifelse(good & !is.na(dn), season_doy(sg[pmax(dn, 1)], start_doy), NA)
+  out[ok, "days"] <- ifelse(good & !is.na(dn), sg[pmax(dn, 1)] - sg[up], NA)
+  out
+}
+
 # Internal: pixel models with timing shifts of one block, with metrics, coefficients and support
 fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
   axis <- priors$axis
@@ -484,11 +567,23 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
   Dg <- matrix(doy_g, npix, length(sg), byrow = TRUE)
   metrics <- coef <- list()
-  for (v in vars) {
+  # reference for the colour metrics: the day of each curve's NDVI peak (mid-summer); NDVI is computed
+  # first, the stage-1 NDVI peak is the fallback
+  ref_var <- if ("ndvi" %in% vars) "ndvi" else ""
+  pk0 <- pixel_peak(season_coef(d$bv, ss), axis)
+  ref_s <- list(typical = pk0, years = rep(list(pk0), ny))
+  for (v in c(intersect(ref_var, vars), setdiff(vars, ref_var))) {
     sc <- d$bv[, paste0(v, "_scale")]
     p <- if (!is.null(fit)) fit$par[[v]] else NULL
     typ <- if (!is.null(p)) p$typ else d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
-    mv <- curve_metrics(cyclic_eval(typ, Dg, deriv = FALSE)$val, sg, axis$start_doy)
+    colour <- is_colour_index(v)
+    met <- function(cv, ref) {
+      if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc)
+      else curve_metrics(cv, sg, axis$start_doy)
+    }
+    tv <- cyclic_eval(typ, Dg, deriv = FALSE)$val
+    mv <- met(tv, ref_s$typical)
+    if (v == ref_var) ref_s$typical <- curve_peak_s(tv, sg)
     cf_out <- matrix(NA_real_, npix, 2 + ss$k + ny * (k + 2))
     cf_out[, 2 + seq_len(ss$k)] <- typ
     if (!is.null(p)) {
@@ -514,7 +609,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
         cf_out[, off + 2] <- dau
         cf_out[, off + 2 + seq_len(k)] <- p$g[[y]]
       }
-      mv <- cbind(mv, curve_metrics(cv, sg, axis$start_doy), shift_sp, shift_au)
+      mv <- cbind(mv, met(cv, ref_s$years[[y]]), shift_sp, shift_au)
+      if (v == ref_var) ref_s$years[[y]] <- curve_peak_s(cv, sg)
     }
     metrics[[v]] <- mv
     coef[[v]] <- cf_out

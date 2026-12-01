@@ -136,6 +136,36 @@ ruska starts from snowman's output files.
     their cluster mostly heath) 5.7 % without the normal-greenness condition, 1.9 % with it, 1.4 % at
     k 3.5 (1.0 % at k 4). Drought anomalies on the drought site with robust levels and drops: meadow
     -0.100 (truth -0.107), heath -0.071 (-0.074), birch -0.047 (-0.048).
+- Autumn colour (agreed 2026-12-02): metrics for PSRI (yellowing), mARI (reddening) and the optional ARI
+  must describe ecological differences between sites; the greenness metrics (mean, peak, half-way days)
+  are wrong for them (the PSRI "peak" can land in spring: high PSRI after snowmelt from the brown canopy).
+  - Kilpisjarvi shapes: PSRI high in spring, summer minimum (~doy 210), autumn peak ~doy 260-265, falling
+    at leaf fall/snow; mARI rising through the summer to an autumn peak at the same time, with summer
+    bumps in the typical curves (birch). mARI multiplies by NIR (B07), so it follows canopy density
+    (summer level 0.75 at NDVI peak < 0.45, 2.5 at > 0.72).
+  - `refit_typical()` valley-peak shape for `typ_valley` (psri, mari, ari): falling to a summer minimum,
+    rising to one autumn maximum (searched in the later half of the season window), falling after it.
+    Synthetic: 2 turning points (plain 3-7); mARI intensity r 0.98 (a mask bug that let the minimum be
+    found after the peak flattened the red peak: 0.30 vs truth 0.43; fixed: 0.39).
+  - `colour_metrics()` (metric set of the "autumn" index group with timing): relative to the pixel's own
+    mid-summer = the day of its NDVI peak in that season-year (NDVI is computed first in each block; the
+    stage-1 NDVI peak is the fallback): summer, peak, peak_doy (maximum after the NDVI peak), amp (peak -
+    summer), amp_rel (amp / summer; for mARI comparable across canopy densities), up_doy / down_doy (first
+    / last day above half the intensity; down_doy and days NA if the colour has not faded by the window
+    end), days. Timing metrics only where amp > `colour_min` 0.5 residual scales of the index (birch and
+    meadow have no red: their tiny noisy amp gave random peak days, mARI peak_doy RMSE 10 d -> 1.3-2.9 d);
+    amp is kept everywhere.
+  - Synthetic (birch 90 % yellow, heath 75 % red): PSRI onset RMSE 1.8 d (r 0.98), intensity r 0.94 (birch
+    0.28 / truth 0.28, heath 0.18 / 0.19), peak day 5.9 d (synthetic PSRI levels off at the bare-ground
+    value instead of fading, so no down_doy); mARI peak day 2.9 d, onset 3.9 d, end 3.2 d, intensity r 0.98
+    (heath 0.39 / 0.43, birch and meadow ~0.03 / 0).
+  - Kilpisjarvi subset: colour timing defined for 99 % (PSRI) / 86 % (mARI) of pixels; between years the
+    colour onsets follow the NDVI decline (r 0.85 PSRI, 0.86 mARI over 2017-2026); reddening intensity
+    varies between years (+-0.2: more red 2019-2022, 2025; less 2023, 2024, 2026); a yellow/red balance map
+    (log2 of the intensities relative to their landscape medians) shows yellow lines and patches (likely
+    birch/willow along valleys and streams) against red heath; mARI amp still rises with NDVI class
+    (0.06 -> 0.59; amp_rel 0.09 -> 0.23), hence amp_rel and the ARI index (1/B03 - 1/B05, no NIR factor;
+    needs screen_cube(indices = c(default_indices(), "ari"))).
 - Timing validation against snowmelt (Kilpisjarvi subset, 2017-2026, landscape NDVI spring shifts vs the
   median per-pixel melt-out anomaly from snowman p_snow / SCL 11 in clear observations): current model
   (amplitude levels, shape-constrained typical curves, robust levels) r 0.85, RMSE 4.3 d; the model

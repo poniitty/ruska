@@ -330,6 +330,9 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param typ_unimodal Variables whose typical curves must rise to a single peak within the season window
 #'   and fall after it (default the greenness indices NDVI, NIRv and CIre): a penalty on wrong-signed
 #'   coefficient differences removes wiggles on the summer plateau while keeping the limbs sharp.
+#' @param typ_valley Variables whose typical curves fall to a summer minimum, rise to one autumn maximum
+#'   (in the later half of the season window) and fall after it (default the autumn colour indices PSRI
+#'   and mARI): removes summer bumps while keeping the autumn colour peak sharp.
 #' @param typ_lambda Smoothness of the typical curves (default: as in the screening).
 #' @param typ_robust Biweight constant for robust weights in the typical curves (NA for none).
 #' @param level_amplitude Variables whose level anomaly scales the pixel's seasonal amplitude (the
@@ -365,7 +368,8 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, timing_scenes = 1, cluster_scenes = 3,
                            min_info = 0.2, max_step = 10, passes = 6, width = 10,
-                           typ_unimodal = c("ndvi", "nirv", "cire"), typ_lambda = NULL, typ_robust = 4,
+                           typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
+                           typ_lambda = NULL, typ_robust = 4,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
                            exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
@@ -404,7 +408,8 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   # greenness indices, robust), not the noise
   amplitude <- if (timing) intersect(level_amplitude, vars) else character(0)
   typ <- list(lambda = if (is.null(typ_lambda)) ss$lambda else typ_lambda, kappa = ss$kappa,
-              shape = list(unimodal = intersect(typ_unimodal, vars), start_doy = axis$start_doy,
+              shape = list(unimodal = intersect(typ_unimodal, vars), valley = intersect(typ_valley, vars),
+                           start_doy = axis$start_doy,
                            window = axis$window),
               robust = typ_robust)
   for (pass in seq_len(passes)) {
@@ -804,6 +809,13 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' typical curve, and the number of kept observations of every pixel-year in the window (data support),
 #' are written too. Anomalies are year metrics minus typical metrics.
 #'
+#' For the autumn colour indices (PSRI, mARI) the metrics describe the colour season relative to the
+#' pixel's own mid-summer (the day of its NDVI peak in that season-year): `summer` (the index then),
+#' `peak` and `peak_doy` (its maximum after the NDVI peak), `amp` (peak - summer: colour intensity),
+#' `amp_rel` (amp / summer: relative to the pixel's own summer level, comparable across canopy densities
+#' for mARI, whose NIR factor follows them; see also the index "ari"), `up_doy` and `down_doy` (first and last day above half the intensity; `down_doy` NA when
+#' the colour has not faded by the end of the season window) and `days` (their difference).
+#'
 #' Writes into the cube directory, for every variable: `metrics_<var>.tif` (layers `typical_mean`,
 #' `typical_peak`, `typical_peak_doy`, `typical_up_doy`, `typical_down_doy`, then the same for every
 #' season-year, e.g. `2021_peak`, and with timing `2021_spring_shift`, `2021_autumn_shift`) and
@@ -822,6 +834,9 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
 #' @param own_sd Prior standard deviation (days) of the pixels' own shifts around `tau * D_c`.
+#' @param colour_min Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
+#'   reported only where the colour intensity exceeds this many residual scales of the index (default
+#'   0.5); the intensity (`amp`) is reported everywhere.
 #' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
@@ -840,7 +855,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @return The cube, invisibly.
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
-                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2,
+                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, colour_min = 0.5,
                        uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -871,9 +886,15 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   # striped, not tiled: blocks of rows then complete whole strips instead of keeping partly written
   # tiles of hundreds of layers in memory
   wopt <- setdiff(cube_gdal_options(), "TILED=YES")
-  mets <- c("mean", "peak", "peak_doy", "up_doy", "down_doy")
-  ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
-  mnames <- c(paste0("typical_", mets), as.vector(t(outer(years, ymets, paste, sep = "_"))))
+  metric_names <- function(v) {
+    mets <- if (timing && is_colour_index(v)) {
+      c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+    } else {
+      c("mean", "peak", "peak_doy", "up_doy", "down_doy")
+    }
+    ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
+    c(paste0("typical_", mets), as.vector(t(outer(years, ymets, paste, sep = "_"))))
+  }
   fnames <- if (timing) {
     c("b", "tau", sprintf("t%02d", seq_len(ss$k)),
       as.vector(t(outer(years, c("dsp", "dau", sprintf("g%02d", seq_len(k))), paste, sep = "_"))))
@@ -886,7 +907,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
     terra::writeStart(r, file.path(cube$dir, name), overwrite = TRUE, datatype = "FLT4S", gdal = wopt)
     r
   }
-  out_m <- lapply(vars, function(v) open_out(paste0("metrics_", v, ".tif"), mnames))
+  out_m <- lapply(vars, function(v) open_out(paste0("metrics_", v, ".tif"), metric_names(v)))
   out_f <- lapply(vars, function(v) open_out(paste0("fit_", v, ".tif"), fnames))
   names(out_m) <- names(out_f) <- vars
   out_s <- open_out("support.tif", paste0(years, "_n"))
@@ -898,7 +919,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
-                   drop_pre = drop_pre,
+                   drop_pre = drop_pre, colour_min = colour_min,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()

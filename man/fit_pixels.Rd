@@ -17,6 +17,7 @@ fit_pixels(
   drop_k = 3.5,
   drop_min = 3,
   drop_pre = 2,
+  colour_min = 0.5,
   uncertain_weight = NULL,
   robust = TRUE,
   step = 2,
@@ -48,6 +49,10 @@ fitting round, a run of at least \code{drop_min} kept observations of \code{drop
 season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
 second round, so the curves describe the undamaged phenology, and the drop is written to
 \code{drops.tif}. NULL \code{drop_var} for none.}
+
+\item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
+reported only where the colour intensity exceeds this many residual scales of the index (default
+0.5); the intensity (\code{amp}) is reported everywhere.}
 
 \item{uncertain_weight}{Weight of observations kept as uncertain (default: as in the priors).}
 
@@ -98,6 +103,13 @@ rises above and falls below half-way between its value at the window edge and th
 also the spring and autumn shifts (days, positive = later than typical). The same metrics of the
 typical curve, and the number of kept observations of every pixel-year in the window (data support),
 are written too. Anomalies are year metrics minus typical metrics.
+
+For the autumn colour indices (PSRI, mARI) the metrics describe the colour season relative to the
+pixel's own mid-summer (the day of its NDVI peak in that season-year): \code{summer} (the index then),
+\code{peak} and \code{peak_doy} (its maximum after the NDVI peak), \code{amp} (peak - summer: colour intensity),
+\code{amp_rel} (amp / summer: relative to the pixel's own summer level, comparable across canopy densities
+for mARI, whose NIR factor follows them; see also the index "ari"), \code{up_doy} and \code{down_doy} (first and last day above half the intensity; \code{down_doy} NA when
+the colour has not faded by the end of the season window) and \code{days} (their difference).
 
 Writes into the cube directory, for every variable: \verb{metrics_<var>.tif} (layers \code{typical_mean},
 \code{typical_peak}, \code{typical_peak_doy}, \code{typical_up_doy}, \code{typical_down_doy}, then the same for every
