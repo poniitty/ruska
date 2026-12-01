@@ -8,7 +8,7 @@ cluster_priors(
   cube,
   vars = default_indices(),
   k = 48,
-  k_level = 12,
+  k_level = 24,
   lambda = 3,
   mu = 0.01,
   timing = TRUE,
@@ -41,7 +41,7 @@ cluster_priors(
 
 \item{k}{Basis size of the pixels' own season-year curves in \code{\link[=fit_pixels]{fit_pixels()}} (see \code{\link[=year_basis]{year_basis()}}).}
 
-\item{k_level}{Basis size of the clusters' level anomaly curves (default 12, knots about 40 days apart):
+\item{k_level}{Basis size of the clusters' level anomaly curves (default 24, knots about 17 days apart):
 level anomalies are broad (a greener or browner summer), and a finer basis let them add wiggles
 to every pixel's curves.}
 
