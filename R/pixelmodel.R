@@ -337,6 +337,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   indices; with timing only): a greener or browner summer then follows each pixel's own curve,
 #'   vanishes outside the season and adds no wiggles. The level curves are then relative changes of the
 #'   amplitude (0.1 = 10 % greener).
+#' @param robust_level From the second pass on, down-weight observations far from the previous pass's
+#'   cluster level (biweight on the pixel's robust residual scale), so that damaged patches (e.g.
+#'   defoliated birch, a minority of their cluster) do not pull the level of the whole cluster, while
+#'   cluster-wide anomalies such as a drought still move it (default TRUE).
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
@@ -362,7 +366,8 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            timing_vars = "ndvi", timing_sd = 20, timing_scenes = 1, cluster_scenes = 3,
                            min_info = 0.2, max_step = 10, passes = 6, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_lambda = NULL, typ_robust = 4,
-                           level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), exclude_scenes = NULL,
+                           level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
+                           exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
@@ -392,6 +397,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   D <- lapply(vars, function(v) array(0, c(ncl + 1, ny, 2)))
   names(D) <- vars
   history <- list()
+  prev_coef <- NULL
   timing_vars <- intersect(timing_vars, vars)
   if (timing && !length(timing_vars)) timing_vars <- vars[1]
   # the typical curves, refitted on aligned observations: one smooth season (shape-constrained for the
@@ -403,11 +409,12 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
               robust = typ_robust)
   for (pass in seq_len(passes)) {
     # the shifts need only the timing variables; the others' level curves only the final pass
-    pv <- if (timing && pass < passes) timing_vars else vars
+    pv <- if (timing && pass < passes - 1) timing_vars else vars
     parts <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
       if (par) limit_gdal_cache()
       prior_block_stats(cube, blocks$row[b], blocks$nrows[b], pv, ss, axis, ncl, D, timing, width,
-                        uncertain_weight, screen_args, typ, amplitude, exclude_scenes)
+                        uncertain_weight, screen_args, typ, amplitude, exclude_scenes,
+                        prev = prev_coef, k_level = k_level)
     }, future.seed = TRUE)
     st <- lapply(pv, function(v) {
       nm <- names(parts[[1]][[v]])
@@ -423,6 +430,10 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                   cluster_scenes, timing_scenes)
     })
     names(est) <- vars
+    if (robust_level) {
+      if (is.null(prev_coef)) prev_coef <- list()
+      for (v in pv) prev_coef[[v]] <- est[[v]]$coef
+    }
     if (timing) {
       for (v in timing_vars) {
         Dv <- est[[v]]$D
@@ -498,7 +509,8 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
 # W (precision weights), R (precision-weighted working residuals) and, with timing, the products with the
 # two timing columns (spring, autumn)
 prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, width, uncertain_weight,
-                              screen_args, typ, amplitude = character(0), exclude = NULL, clip = 6) {
+                              screen_args, typ, amplitude = character(0), exclude = NULL, clip = 6,
+                              prev = NULL, k_level = NULL, robust_c = 4) {
   ns <- nrow(cube$scenes)
   d <- pm_block_data(cube, row, nrows, vars, ss, uncertain_weight, screen_args)
   if (length(exclude) && length(d$cols)) d$w[, d$cols %in% exclude] <- 0
@@ -554,6 +566,23 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
       t1 <- -hs * ev$der
       t2 <- -(1 - hs) * ev$der
       rm(ev, D0)
+    }
+    if (!is.null(prev) && !is.null(prev[[v]])) {
+      # robust level: observations far from the previous pass's cluster level (relative to their
+      # pixel's robust scale) are down-weighted, so that a patch of damaged pixels (a minority of the
+      # cluster) does not pull the level of the whole cluster, while a cluster-wide anomaly (drought)
+      # moves it
+      Xl <- year_basis(axis$s[cols], k_level)
+      lev <- matrix(0, d$npix, length(cols))
+      for (y in unique(yi[!is.na(yi)])) {
+        jj <- which(yi == y)
+        lev[, jj] <- (matrix(prev[[v]][, y, ], ncl + 1) %*% t(Xl[jj, , drop = FALSE]))[d$cl + 1, , drop = FALSE]
+      }
+      rr <- e0 - lev * u / sc
+      rr[!is.finite(rr)] <- 0
+      rs <- robust_row_scale(rr, d$w > 0)
+      pw <- pw * biweight(rr / rs, robust_c)
+      rm(lev, rr)
     }
     o <- out[[v]]
     o$N[, cols] <- crossprod(M, d$w)
@@ -780,7 +809,10 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' season-year, e.g. `2021_peak`, and with timing `2021_spring_shift`, `2021_autumn_shift`) and
 #' `fit_<var>.tif` (`b`, with timing `tau` and the typical-curve coefficients `t01`..., and per
 #' season-year the own shifts `dsp`, `dau` and the coefficients of `g_y`); and `support.tif` (kept
-#' observations per pixel-year in the window, e.g. `2021_n`).
+#' observations per pixel-year in the window, e.g. `2021_n`); with drop detection `drops.tif` (per
+#' season-year the day of year a drop starts, its mean departure from the fit in index units and its
+#' number of low observations, e.g. `2021_drop_doy`, `2021_drop_size`, `2021_drop_n`; NA / 0 without a
+#' drop).
 #'
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
@@ -790,6 +822,12 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
 #' @param own_sd Prior standard deviation (days) of the pixels' own shifts around `tau * D_c`.
+#' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
+#'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
+#'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
+#'   season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
+#'   second round, so the curves describe the undamaged phenology, and the drop is written to
+#'   `drops.tif`. NULL `drop_var` for none.
 #' @param uncertain_weight Weight of observations kept as uncertain (default: as in the priors).
 #' @param robust One robust reweighting (default TRUE).
 #' @param step Spacing (days) of the daily grid for the metrics.
@@ -802,7 +840,8 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @return The cube, invisibly.
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
-                       own_sd = 5, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
+                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2,
+                       uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
@@ -851,9 +890,15 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   out_f <- lapply(vars, function(v) open_out(paste0("fit_", v, ".tif"), fnames))
   names(out_m) <- names(out_f) <- vars
   out_s <- open_out("support.tif", paste0(years, "_n"))
+  detect <- timing && robust && !is.null(drop_var) && drop_var %in% vars
+  out_d <- if (detect) {
+    open_out("drops.tif", as.vector(t(outer(years, c("drop_doy", "drop_size", "drop_n"), paste, sep = "_"))))
+  }
 
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
+                   drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
+                   drop_pre = drop_pre,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -880,6 +925,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
         terra::writeValues(out_f[[v]], res[[i]]$coef[[v]], blocks$row[b], blocks$nrows[b])
       }
       terra::writeValues(out_s, res[[i]]$support, blocks$row[b], blocks$nrows[b])
+      if (detect) terra::writeValues(out_d, res[[i]]$drops, blocks$row[b], blocks$nrows[b])
     }
     rm(res)
   }
@@ -888,6 +934,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
     terra::writeStop(out_f[[v]])
   }
   terra::writeStop(out_s)
+  if (detect) terra::writeStop(out_d)
   saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "pixelfit.rds"))
   message("Pixel models written: ", length(vars), " variables, ", ny, " season-years")
   invisible(cube)
@@ -956,7 +1003,8 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
 #' @param step Spacing (days) of the curves.
 #' @return A list: `curves` (data frame: season-year, date, day of year, fitted value, typical value,
 #'   the typical curve shifted by the season-year's timing (`shifted`; with timing, otherwise the typical
-#'   curve), the level-prior part `b * A_c`, and the spring and autumn shifts in days) and `obs` (the pixel series of [pixel_series()] with `season_year`).
+#'   curve), the level-prior part `b * A_c`, the spring and autumn shifts in days, and with drop
+#'   detection the day and size of a drop in that season-year) and `obs` (the pixel series of [pixel_series()] with `season_year`).
 #' @export
 pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1) {
   cube <- open_cube(cube)
@@ -1005,7 +1053,14 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
                                spring_shift = unname(d_sp), autumn_shift = unname(d_au))
   }
   obs$season_year <- axis$season_year
-  list(curves = do.call(rbind, curves), obs = obs)
+  curves <- do.call(rbind, curves)
+  dfile <- file.path(cube$dir, "drops.tif")
+  if (timing && file.exists(dfile)) {
+    dv <- unlist(terra::extract(terra::rast(dfile), cell))
+    curves$drop_doy <- unname(dv[paste0(curves$season_year, "_drop_doy")])
+    curves$drop_size <- unname(dv[paste0(curves$season_year, "_drop_size")])
+  }
+  list(curves = curves, obs = obs)
 }
 
 #' Scenes to hold out for validation

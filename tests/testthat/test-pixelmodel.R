@@ -129,3 +129,27 @@ test_that("level anomalies scale the amplitude of greenness curves", {
   cf <- matrix(c(rep(0.1, 18), rep(0.5, 18)), 1)
   expect_equal(ruska:::curve_floor(cf), min(cf %*% t(ruska:::cyclic_basis(seq(1, 365, 3), 36))))
 })
+
+test_that("drops are runs of low residuals after normal greenness, not droughts", {
+  axis <- list(s = 1:40 * 5, window = c(1, 366), start_doy = 1)
+  cols <- 1:40
+  jy <- list(1:40)
+  set.seed(2)
+  e <- matrix(rnorm(3 * 40, 0, 0.5), 3)
+  e[1, 21:40] <- e[1, 21:40] - 6               # pixel 1: drops from observation 21 on
+  e[2, 11:40] <- e[2, 11:40] - 6               # pixel 2: low from the start of the high part (drought-like)
+  keep <- matrix(TRUE, 3, 40)
+  high <- matrix(rep(1:40 >= 11, each = 3), 3)  # the upper half of the amplitude from observation 11 on
+  dd <- ruska:::detect_drops(e, keep, rep(0.05, 3), axis, cols, jy, k = 3.5, high = high)
+  expect_equal(dd$n[, 1] > 0, c(TRUE, FALSE, FALSE))
+  expect_equal(dd$doy[1, 1], 105)
+  expect_lt(dd$size[1, 1], -0.2)
+  expect_true(all(dd$flag[1, 21:40]))
+  expect_false(any(dd$flag[2:3, ]))
+})
+
+test_that("pixel models write the drops layer", {
+  f <- file.path(test_cube$dir, "drops.tif")
+  expect_true(file.exists(f))
+  expect_equal(names(terra::rast(f))[1:3], c("2021_drop_doy", "2021_drop_size", "2021_drop_n"))
+})

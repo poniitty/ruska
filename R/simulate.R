@@ -121,6 +121,12 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
   eos <- tm$eos
   sos <- tm$sos
   leaf <- gmax * logistic((doy - sos) / 5) * (1 - logistic((doy - (eos + p$fall)) / 4))
+  ev <- timing$events
+  if (!is.null(ev) && nrow(ev) && any(ev$year == yr)) {
+    e <- ev[ev$year == yr, , drop = FALSE]
+    i <- match(e$cell, p$cell)
+    leaf[i] <- leaf[i] * (1 - e$severity * logistic((doy - e$doy) / 2))
+  }
   col <- logistic((doy - eos) / 4)
   green <- leaf * (1 - col)
   colour <- leaf * col
@@ -168,6 +174,10 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #' @param years Years to simulate (default 2019-2023).
 #' @param revisit Mean interval between acquisitions in days (default 2).
 #' @param drought_year The drought year (default: the middle year); NA for none.
+#' @param defoliation Abrupt drops to simulate (default none): a list with `year`, `doy` (day the leaves
+#'   are lost, +-2 days), `severity` (share of leaf cover lost, varying 0.7-1.3 times between pixels),
+#'   `type` (vegetation type, default "birch_forest") and `share` (share of that type's pixels, in a
+#'   patch). The truth's `events` lists the affected cells.
 #' @param seed Random seed.
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
 #'   parameters), `years` (landscape spring and autumn shifts in days, drought year), `timing`
@@ -177,7 +187,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
-                             revisit = 2, drought_year = NULL, seed = 1) {
+                             revisit = 2, drought_year = NULL, defoliation = NULL, seed = 1) {
   set.seed(seed)
   if (is.null(drought_year)) drought_year <- years[ceiling(length(years) / 2)]
   n <- nrow * ncol
@@ -223,6 +233,21 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     timing$spring[, yi] <- yrs$spring[yi] * pixels$spring_sens + 2 * as.vector(t(sim_field(nrow, ncol, 3)))
     timing$autumn[, yi] <- yrs$autumn[yi] * pixels$autumn_sens + 1.5 * as.vector(t(sim_field(nrow, ncol, 3)))
   }
+  # abrupt drops: patches of one vegetation type lose a share of their leaves from a given day on
+  # (e.g. moth defoliation of mountain birch); only drawn when asked for, so other sites are unchanged
+  events <- data.frame(cell = integer(0), year = integer(0), doy = numeric(0), severity = numeric(0))
+  if (!is.null(defoliation)) {
+    df <- utils::modifyList(list(year = years[length(years)], doy = 185, severity = 0.5, type = "birch_forest",
+                                 share = 0.4), defoliation)
+    f_patch <- as.vector(t(sim_field(nrow, ncol, scale = 4)))
+    cand <- which(pixels$type %in% df$type)
+    if (length(cand)) {
+      hit <- cand[f_patch[cand] >= stats::quantile(f_patch[cand], 1 - df$share)]
+      events <- data.frame(cell = hit, year = df$year, doy = df$doy + round(stats::rnorm(length(hit), 0, 2)),
+                           severity = pmin(0.9, df$severity * stats::runif(length(hit), 0.7, 1.3)))
+    }
+  }
+  timing$events <- events
 
   # --- acquisitions ----------------------------------------------------------
   all_days <- seq(as.Date(paste0(min(years), "-01-01")), as.Date(paste0(max(years), "-12-31")), by = 1)
@@ -365,7 +390,7 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   )[written, ]
   utils::write.csv(scenes, file.path(img_dir, "s2s_final.csv"), row.names = FALSE)
 
-  truth <- list(pixels = pixels, years = yrs, timing = timing, scenes = scenes, contamination = contamination[, written, drop = FALSE],
+  truth <- list(pixels = pixels, years = yrs, timing = timing, events = events, scenes = scenes, contamination = contamination[, written, drop = FALSE],
                 nrow = nrow, ncol = ncol, crs = "EPSG:32634", extent = as.vector(terra::ext(tmpl)),
                 seed = seed)
   saveRDS(truth, file.path(site_dir, "truth.rds"))

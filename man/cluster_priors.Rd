@@ -24,6 +24,7 @@ cluster_priors(
   typ_lambda = NULL,
   typ_robust = 4,
   level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
+  robust_level = TRUE,
   exclude_scenes = NULL,
   min_n = 20,
   max_pixels = 1e+05,
@@ -94,6 +95,11 @@ typical curve above its winter level) instead of adding to it (default the green
 indices; with timing only): a greener or browner summer then follows each pixel's own curve,
 vanishes outside the season and adds no wiggles. The level curves are then relative changes of the
 amplitude (0.1 = 10 \% greener).}
+
+\item{robust_level}{From the second pass on, down-weight observations far from the previous pass's
+cluster level (biweight on the pixel's robust residual scale), so that damaged patches (e.g.
+defoliated birch, a minority of their cluster) do not pull the level of the whole cluster, while
+cluster-wide anomalies such as a drought still move it (default TRUE).}
 
 \item{exclude_scenes}{Scenes (row numbers of the cube's scene table) to leave out, for validation with
 whole held-out scenes (see \code{\link[=holdout_scenes]{holdout_scenes()}} and \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}

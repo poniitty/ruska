@@ -138,6 +138,19 @@ calibrate_pixel_model(cube, vars = c("ndvi", "mari"), lambda = c(30, 100, 300), 
 cluster_priors(cube, workers = 8)              # then refit the priors with all scenes
 ```
 
+Abrupt drops in greenness, such as moth defoliation, frost damage or grazing, are flagged rather than
+modelled. A drop is a run of observations well below the pixel's fit, starting after the pixel had
+reached normal greenness that season, so a late green-up or a drought that keeps a pixel low from the
+start is not a drop. The drop's observations are left out of the fit, so the curves describe the
+undamaged phenology, and `drops.tif` records the day each drop starts, its size and the number of low
+observations. Cluster level anomalies are estimated robustly, so a damaged patch does not pull down the
+undamaged pixels of its cluster, while a cluster-wide drought still moves the level.
+
+```r
+d <- terra::rast(file.path(cube$dir, "drops.tif"))
+plot(d[["2023_drop_size"]])
+```
+
 In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
 estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
 observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`

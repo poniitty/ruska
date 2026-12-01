@@ -12,6 +12,7 @@ simulate_s2_site(
   years = 2019:2023,
   revisit = 2,
   drought_year = NULL,
+  defoliation = NULL,
   seed = 1
 )
 }
@@ -27,6 +28,11 @@ simulate_s2_site(
 \item{revisit}{Mean interval between acquisitions in days (default 2).}
 
 \item{drought_year}{The drought year (default: the middle year); NA for none.}
+
+\item{defoliation}{Abrupt drops to simulate (default none): a list with \code{year}, \code{doy} (day the leaves
+are lost, +-2 days), \code{severity} (share of leaf cover lost, varying 0.7-1.3 times between pixels),
+\code{type} (vegetation type, default "birch_forest") and \code{share} (share of that type's pixels, in a
+patch). The truth's \code{events} lists the affected cells.}
 
 \item{seed}{Random seed.}
 }
