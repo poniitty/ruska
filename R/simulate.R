@@ -26,8 +26,9 @@ sim_endmembers <- rbind(
 colnames(sim_endmembers) <- s2_refl_bands
 
 # Vegetation types: peak leaf cover, green-up and autumn colour dates (day of year), days from
-# colouring to leaf fall, autumn colour (shares of yellow and red leaves; the rest turns to background)
-# and the relative drop of peak leaf cover in a drought year
+# colouring to leaf fall, autumn colour (shares of yellow and red leaves; the rest turns to background),
+# the relative drop of peak leaf cover in a drought year and the sensitivity of the timing to the
+# landscape's spring and autumn timing anomalies
 sim_types <- data.frame(
   type = c("birch_forest", "heath", "meadow", "barren"),
   gmax = c(0.80, 0.55, 0.65, 0.08),
@@ -37,6 +38,8 @@ sim_types <- data.frame(
   yellow = c(0.90, 0.25, 0.60, 0.50),
   red = c(0.10, 0.75, 0.00, 0.50),
   drought = c(0.05, 0.25, 0.35, 0.10),
+  spring_sens = c(0.8, 1.0, 1.3, 1.0),   # response to the landscape's spring timing anomaly
+  autumn_sens = c(1.0, 0.7, 1.0, 1.0),   # and to its autumn timing anomaly
   stringsAsFactors = FALSE
 )
 
@@ -84,23 +87,39 @@ synthetic_truth <- function(truth, dates, indices = default_indices(), snow = FA
   refl <- lapply(s2_refl_bands, function(b) matrix(NA_real_, n, length(dates)))
   names(refl) <- s2_refl_bands
   for (j in seq_along(dates)) {
-    s <- sim_surface(p, dates[j], truth$years, include_snow = snow)
+    s <- sim_surface(p, dates[j], truth$years, include_snow = snow, timing = truth$timing)
     for (b in s2_refl_bands) refl[[b]][, j] <- s$refl[, b]
   }
   if (is.null(indices)) return(refl)
   calc_indices(refl, indices)
 }
 
-# Internal: noise-free surface of all pixels on one date: fractions and reflectances (n x 12)
-sim_surface <- function(p, date, years, include_snow = TRUE) {
-  doy <- as.integer(format(date, "%j"))
-  yr <- as.integer(format(date, "%Y"))
+# Internal: the green-up and autumn-colour dates of all pixels in a year (shifts from the timing
+# table, or one landscape shift in truth objects of older versions)
+sim_timing <- function(p, yr, years, timing = NULL) {
   ye <- years[match(yr, years$year), ]
   if (is.na(ye$year)) ye <- data.frame(year = yr, shift = 0, drought = FALSE)
-  shift <- ye$shift
+  if (!is.null(timing) && !is.na(yi <- match(yr, years$year))) {
+    d_sp <- timing$spring[, yi]
+    d_au <- timing$autumn[, yi]
+  } else {
+    d_sp <- d_au <- rep(ye$shift, nrow(p))
+  }
+  melt <- p$melt + d_sp
+  sos <- pmax(p$sos + d_sp, melt + 5)                 # no green-up under snow
+  eos <- p$eos + d_au - if (isTRUE(ye$drought)) 20 * p$drought else 0
+  list(sos = sos, eos = eos, melt = melt, d_sp = d_sp, d_au = d_au, ye = ye)
+}
+
+# Internal: noise-free surface of all pixels on one date: fractions and reflectances (n x 12)
+sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
+  doy <- as.integer(format(date, "%j"))
+  yr <- as.integer(format(date, "%Y"))
+  tm <- sim_timing(p, yr, years, timing)
+  ye <- tm$ye
   gmax <- p$gmax * if (isTRUE(ye$drought)) (1 - p$drought) else 1
-  eos <- p$eos + shift - if (isTRUE(ye$drought)) 20 * p$drought else 0
-  sos <- p$sos + shift
+  eos <- tm$eos
+  sos <- tm$sos
   leaf <- gmax * logistic((doy - sos) / 5) * (1 - logistic((doy - (eos + p$fall)) / 4))
   col <- logistic((doy - eos) / 4)
   green <- leaf * (1 - col)
@@ -111,8 +130,8 @@ sim_surface <- function(p, date, years, include_snow = TRUE) {
     outer(colour * p$yellow, E["yellow", ]) + outer(colour * p$red, E["red", ]) +
     outer(colour * (1 - p$yellow - p$red) + bg, E["bg", ])
   # snow cover: melt in spring and onset in autumn over about a week, partial in between
-  melt <- p$melt + shift
-  onset <- p$onset + ye$shift
+  melt <- tm$melt
+  onset <- p$onset + tm$d_au
   fsnow <- pmin(1, pmax(0, (melt + 4 - doy) / 8)) + pmin(1, pmax(0, (doy - onset + 4) / 8))
   fsnow <- pmin(1, fsnow)
   if (!include_snow) fsnow[] <- 0
@@ -134,7 +153,9 @@ sim_surface <- function(p, date, years, include_snow = TRUE) {
 #'
 #' The landscape has four vegetation types (birch forest with yellow autumn colours, dwarf-shrub
 #' heath with red colours, meadow and barren ground) and a lake. Pixels vary smoothly in peak cover,
-#' timing and snow melt (late-melting snowbeds). Years differ in timing, and one year is a drought
+#' timing and snow melt (late-melting snowbeds). Years differ in spring and autumn timing (landscape
+#' shifts to which the vegetation types respond with different sensitivities, plus small pixel-level
+#' deviations; snow melt shifts with spring), and one year is a drought
 #' year in which peak cover drops and senescence comes earlier, most in meadows and heaths. Scenes
 #' are contaminated with opaque and thin cloud, cloud shadow, haze and partial snow; SCL and the
 #' snowman probabilities detect them imperfectly (e.g. SCL misses most haze, the classifier keeps
@@ -149,7 +170,9 @@ sim_surface <- function(p, date, years, include_snow = TRUE) {
 #' @param drought_year The drought year (default: the middle year); NA for none.
 #' @param seed Random seed.
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
-#'   parameters), `years` (timing shift and drought year), `scenes` (the scenes written, with their
+#'   parameters), `years` (landscape spring and autumn shifts in days, drought year), `timing`
+#'   (pixel x year matrices `spring` and `autumn`: the shifts of green-up and autumn colouring of
+#'   every pixel), `scenes` (the scenes written, with their
 #'   contamination), `contamination` (pixel x scene codes: 0 clean, 1 opaque cloud, 2 thin cloud,
 #'   3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 #' @export
@@ -187,8 +210,19 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     stringsAsFactors = FALSE
   )
   pixels$sos <- pmax(pixels$sos, pixels$melt + 5)   # no green-up under snow
-  yrs <- data.frame(year = years, shift = round(stats::rnorm(length(years), 0, 5)),
-                    drought = years %in% drought_year)
+  pixels$spring_sens <- sim_types$spring_sens[ti]
+  pixels$autumn_sens <- sim_types$autumn_sens[ti]
+  # timing anomalies of the years: landscape spring and autumn shifts (days), to which the vegetation
+  # types respond with their own sensitivities, plus small smooth pixel-level deviations
+  yrs <- data.frame(year = years, spring = round(stats::rnorm(length(years), 0, 7)),
+                    autumn = round(stats::rnorm(length(years), 0, 5)), drought = years %in% drought_year)
+  yrs$shift <- yrs$spring
+  ny <- length(years)
+  timing <- list(spring = matrix(0, n, ny), autumn = matrix(0, n, ny))
+  for (yi in seq_len(ny)) {
+    timing$spring[, yi] <- yrs$spring[yi] * pixels$spring_sens + 2 * as.vector(t(sim_field(nrow, ncol, 3)))
+    timing$autumn[, yi] <- yrs$autumn[yi] * pixels$autumn_sens + 1.5 * as.vector(t(sim_field(nrow, ncol, 3)))
+  }
 
   # --- acquisitions ----------------------------------------------------------
   all_days <- seq(as.Date(paste0(min(years), "-01-01")), as.Date(paste0(max(years), "-12-31")), by = 1)
@@ -220,7 +254,7 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   cloud_frac <- numeric(ns)
   E <- sim_endmembers
   for (j in seq_len(ns)) {
-    s <- sim_surface(pixels, dates[j], yrs, include_snow = TRUE)
+    s <- sim_surface(pixels, dates[j], yrs, include_snow = TRUE, timing = timing)
     refl <- s$refl
     code <- integer(n)
     code[s$fsnow > 0.05] <- 5L
@@ -331,7 +365,7 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   )[written, ]
   utils::write.csv(scenes, file.path(img_dir, "s2s_final.csv"), row.names = FALSE)
 
-  truth <- list(pixels = pixels, years = yrs, scenes = scenes, contamination = contamination[, written, drop = FALSE],
+  truth <- list(pixels = pixels, years = yrs, timing = timing, scenes = scenes, contamination = contamination[, written, drop = FALSE],
                 nrow = nrow, ncol = ncol, crs = "EPSG:32634", extent = as.vector(terra::ext(tmpl)),
                 seed = seed)
   saveRDS(truth, file.path(site_dir, "truth.rds"))

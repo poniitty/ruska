@@ -10,6 +10,9 @@ fit_pixels(
   lambda = 1,
   mu = 3,
   rho = 10,
+  timing = NULL,
+  rho_tau = 10,
+  own_sd = 5,
   uncertain_weight = NULL,
   robust = TRUE,
   step = 2,
@@ -24,10 +27,16 @@ fit_pixels(
 
 \item{vars}{Variables (default: those of the priors).}
 
-\item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' season-year curves, in
-units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
+\item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
+\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
 
 \item{rho}{Shrinkage of the sensitivity \code{b} towards 1.}
+
+\item{timing}{Model timing shifts (default: if the priors have them).}
+
+\item{rho_tau}{Shrinkage of the timing sensitivity \code{tau} towards 1.}
+
+\item{own_sd}{Prior standard deviation (days) of the pixels' own shifts around \code{tau * D_c}.}
 
 \item{uncertain_weight}{Weight of observations kept as uncertain (default: as in the priors).}
 
@@ -49,22 +58,40 @@ workers plan for about \code{w * memmax + 4} GB in total.}
 The cube, invisibly.
 }
 \description{
-Stage 4 of the workflow. For every pixel and variable, fits
-\code{y = base(doy) + b * A_c(t) + g_y(s) + e}: the pixel's typical curve (stage 1), its sensitivity \code{b}
-to the anomaly \code{A_c} of its cluster in the season-year (stage 3, \code{\link[=cluster_priors]{cluster_priors()}}), and its own
-anomaly \code{g_y} in the season-year, a smooth curve shrunk towards zero. Fitted on standardised
-residuals with the screening's weights (uncertain observations down-weighted), with one robust
-reweighting.
+Stage 4 of the workflow. With timing shifts (the default when the priors have them), every pixel
+and variable is modelled as
+\code{y = typ(doy - shift) + b * A_c(s) + g_y(s) + e}, where
+\verb{shift = tau * D_c + own spring shift * h + own autumn shift * (1 - h)}:
 }
 \details{
+\itemize{
+\item \code{typ} is the pixel's typical curve, refitted on observations aligned by their shifts (curve
+registration), so it has the shape of one season;
+\item \code{D_c} is the spring/autumn shift of the pixel's cluster in the season-year (\code{\link[=cluster_priors]{cluster_priors()}}),
+\code{tau} the pixel's sensitivity to it (shrunk to 1), and the own shifts (days; shrunk to 0 with
+prior standard deviation \code{own_sd}) apply before (\code{h} = 1) and after (\code{h} = 0) the pixel's peak;
+\item \code{A_c} is the cluster's level anomaly, \code{b} the pixel's sensitivity to it (shrunk to 1), and \code{g_y}
+the pixel's own remaining anomaly, a smooth curve shrunk towards zero.
+}
+
+The shifts act through the slope of the pixel's own typical curve, so a cluster-wide early spring
+moves every pixel's green-up at that pixel's own time. The model is linearised around the current
+shifts (two Gauss-Newton steps) and fitted with the screening's weights (uncertain observations
+down-weighted) and one robust reweighting, after which the typical curves are refitted. Without
+timing (\code{timing = FALSE}, with priors from \code{cluster_priors(timing = FALSE)}), the model is the
+additive \code{y = base(doy) + b * A_c(t) + g_y(s) + e} on the stage-1 baselines.
+
 From the fitted curves, metrics of every season-year are computed over the landscape's season
 window (see \code{\link[=season_axis]{season_axis()}}): the season mean, the peak and its day, and the days on which the curve
-rises above and falls below half-way between its value at the window edge and the peak. The same
-metrics of the typical curve, and the number of kept observations of every pixel-year in the window
-(data support), are written too. Anomalies are year metrics minus typical metrics.
+rises above and falls below half-way between its value at the window edge and the peak; with timing
+also the spring and autumn shifts (days, positive = later than typical). The same metrics of the
+typical curve, and the number of kept observations of every pixel-year in the window (data support),
+are written too. Anomalies are year metrics minus typical metrics.
 
 Writes into the cube directory, for every variable: \verb{metrics_<var>.tif} (layers \code{typical_mean},
 \code{typical_peak}, \code{typical_peak_doy}, \code{typical_up_doy}, \code{typical_down_doy}, then the same for every
-season-year, e.g. \verb{2021_peak}) and \verb{fit_<var>.tif} (\code{b} and the coefficients of the season-year
-curves); and \code{support.tif} (kept observations per pixel-year in the window, e.g. \verb{2021_n}).
+season-year, e.g. \verb{2021_peak}, and with timing \verb{2021_spring_shift}, \verb{2021_autumn_shift}) and
+\verb{fit_<var>.tif} (\code{b}, with timing \code{tau} and the typical-curve coefficients \code{t01}..., and per
+season-year the own shifts \code{dsp}, \code{dau} and the coefficients of \code{g_y}); and \code{support.tif} (kept
+observations per pixel-year in the window, e.g. \verb{2021_n}).
 }
