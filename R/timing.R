@@ -196,7 +196,7 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # Returns per variable: typ (pixel x k_b), tau, b, dsp and dau (pixel x year), g (list year -> pixel x
 # k) and, with keep_pred, the predictions (pixel x scene, index units); and the final weights.
 pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
-                          n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE) {
+                          n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL) {
   vars <- names(d$z)
   if (is.null(typ)) typ <- list(lambda = ss$lambda, kappa = ss$kappa, shape = NULL, robust = NA)
   npix <- d$npix
@@ -340,6 +340,14 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
           e <- (yv - pv) / sc
           e[!is.finite(e)] <- 0
           e2 <- e2 + e^2
+          if (!is.null(drops) && v == drops$var && rd == 1) {
+            e_drop <- e
+            # observations where the pixel's (shifted) typical curve is in the upper half of its seasonal
+            # amplitude: a drop must start from normal greenness reached that season
+            pk_v <- apply(typ_v %*% t(cyclic_basis(seq(1, 365, 2), ncol(typ_v))), 1, max)
+            fl_v <- curve_floor(typ_v)
+            high_drop <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)$val >= fl_v + 0.5 * (pk_v - fl_v)
+          }
         }
         if (!is.null(pred)) pred[[v]] <- pv
         rm(ev, own, pv)
@@ -348,9 +356,103 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       par[[v]] <- p
       rm(yv, Tc, P, Afr, zw, q, Tq)
     }
+    if (!last && !is.null(drops) && exists("e_drop", inherits = FALSE)) {
+      # abrupt drops found after the first round are excluded from the second
+      dd <- detect_drops(e_drop, W0 > 0, d$scale[, drops$var], axis, cols, jy, k = drops$k,
+                         min_n = drops$min_n, pre = drops$pre, high = high_drop)
+      W0[dd$flag] <- 0
+      drop_out <- dd[c("doy", "size", "n")]
+      rm(e_drop, high_drop)
+    }
     if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
   }
-  list(par = par, w = W, pred = pred)
+  list(par = par, w = W, pred = pred, drops = if (exists("drop_out", inherits = FALSE)) drop_out else NULL)
+}
+
+# Internal: robust noise scale of every row's kept entries (columns in time order), from the differences
+# of consecutive entries (1.4826 x median |difference| / sqrt(2)): a step (a drop that lasts) affects only
+# one difference, while it would inflate the median absolute residual; at least half the median scale
+robust_row_scale <- function(e, keep) {
+  m <- vapply(seq_len(nrow(e)), function(i) {
+    x <- e[i, keep[i, ]]
+    if (length(x) < 3) return(NA_real_)
+    1.4826 * stats::median(abs(diff(x))) / sqrt(2)
+  }, numeric(1))
+  m[!is.finite(m)] <- stats::median(m, na.rm = TRUE)
+  m[!is.finite(m)] <- 1
+  pmax(m, 0.5 * stats::median(m, na.rm = TRUE), 1e-6)
+}
+
+# Internal: abrupt drops (e.g. defoliation, frost damage): in every pixel-year, the longest run of at
+# least min_n kept observations (in time order, within the season window) whose residuals, relative to
+# the pixel's own robust residual scale, are below -k, after at least `pre` normal observations (e > -1) in the same season-year, so that a
+# late green-up at the start of the season is not a drop. Observations between -k and -1 neither extend
+# nor break a run; a normal one ends it. Returns the observations of the runs (flag, pixel x scene of
+# the block) and per pixel-year the day of year the run starts, its mean residual in index units and
+# its number of low observations (NA / 0 where none). With `high` (pixel x scene: the typical curve in
+# the upper half of the pixel's seasonal amplitude), only normal observations there count towards `pre`:
+# a drop starts from normal greenness reached that season, while a drought keeps the pixel low from the
+# start and is left to the level anomalies.
+detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2, high = NULL) {
+  npix <- nrow(e)
+  ny <- length(jy)
+  # residuals relative to each pixel's own robust scale of the fit (the stage-1 scales are inflated by
+  # the blurred multi-year baselines); the residuals in index units for the sizes
+  ei <- e * sc
+  rs <- robust_row_scale(e, keep)
+  e <- e / rs
+  flag <- matrix(FALSE, npix, ncol(e))
+  out_doy <- out_size <- matrix(NA_real_, npix, ny)
+  out_n <- matrix(0, npix, ny)
+  s_all <- axis$s[cols]
+  for (y in seq_len(ny)) {
+    j <- jy[[y]]
+    j <- j[s_all[j] >= axis$window[1] & s_all[j] <= axis$window[2]]
+    if (length(j) < min_n + pre) next
+    j <- j[order(s_all[j])]
+    n_norm <- run_len <- run_sum <- best_len <- best_sum <- numeric(npix)
+    run_start <- best_start <- best_end <- last_low <- integer(npix)
+    close_run <- function(idx) {
+      better <- idx & run_len >= min_n & run_len > best_len
+      best_len[better] <<- run_len[better]
+      best_sum[better] <<- run_sum[better]
+      best_start[better] <<- run_start[better]
+      best_end[better] <<- last_low[better]
+      run_len[idx] <<- 0
+      run_sum[idx] <<- 0
+    }
+    for (t in seq_along(j)) {
+      c0 <- j[t]
+      kp <- keep[, c0]
+      ev <- e[, c0]
+      low <- kp & ev < -k & n_norm >= pre
+      normal <- kp & ev > -1
+      # normal observations that count as "normal greenness reached": in the upper half of the amplitude
+      norm_high <- if (is.null(high)) normal else normal & high[, c0]
+      start <- low & run_len == 0
+      run_start[start] <- t
+      run_len[low] <- run_len[low] + 1
+      run_sum[low] <- run_sum[low] + ei[low, c0]
+      last_low[low] <- t
+      close_run(normal & run_len > 0)
+      n_norm[norm_high] <- n_norm[norm_high] + 1
+    }
+    close_run(run_len > 0)
+    found <- which(best_len > 0)
+    if (!length(found)) next
+    out_doy[found, y] <- season_doy(s_all[j[best_start[found]]], axis$start_doy)
+    out_size[found, y] <- best_sum[found] / best_len[found]
+    out_n[found, y] <- best_len[found]
+    # flag the run's kept observations that are not normal
+    for (t in seq_along(j)) {
+      inr <- found[best_start[found] <= t & best_end[found] >= t]
+      if (!length(inr)) next
+      c0 <- j[t]
+      f <- inr[keep[inr, c0] & e[inr, c0] <= -1]
+      flag[f, c0] <- TRUE
+    }
+  }
+  list(flag = flag, doy = out_doy, size = out_size, n = out_n)
 }
 
 # Internal: pixel models with timing shifts of one block, with metrics, coefficients and support
@@ -370,9 +472,12 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     sy <- axis$season_year[cols]
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
+    dset <- if (!is.null(settings$drop_var) && settings$drop_var %in% vars) {
+      list(var = settings$drop_var, k = settings$drop_k, min_n = settings$drop_min, pre = settings$drop_pre)
+    }
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
-                         width = settings$width)
+                         width = settings$width, drops = dset)
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
@@ -414,5 +519,13 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     metrics[[v]] <- mv
     coef[[v]] <- cf_out
   }
-  list(metrics = metrics, coef = coef, support = support)
+  drops <- matrix(NA_real_, npix, 3 * ny)
+  if (!is.null(fit) && !is.null(fit$drops)) {
+    for (y in seq_len(ny)) {
+      drops[, 3 * (y - 1) + 1] <- fit$drops$doy[, y]
+      drops[, 3 * (y - 1) + 2] <- fit$drops$size[, y]
+      drops[, 3 * (y - 1) + 3] <- fit$drops$n[, y]
+    }
+  }
+  list(metrics = metrics, coef = coef, support = support, drops = drops)
 }

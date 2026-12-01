@@ -13,6 +13,10 @@ fit_pixels(
   timing = NULL,
   rho_tau = 10,
   own_sd = 5,
+  drop_var = "ndvi",
+  drop_k = 3.5,
+  drop_min = 3,
+  drop_pre = 2,
   uncertain_weight = NULL,
   robust = TRUE,
   step = 2,
@@ -37,6 +41,13 @@ fit_pixels(
 \item{rho_tau}{Shrinkage of the timing sensitivity \code{tau} towards 1.}
 
 \item{own_sd}{Prior standard deviation (days) of the pixels' own shifts around \code{tau * D_c}.}
+
+\item{drop_var, drop_k, drop_min, drop_pre}{Abrupt drops (with timing and \code{robust}): after the first
+fitting round, a run of at least \code{drop_min} kept observations of \code{drop_var} (default NDVI) more than
+\code{drop_k} robust residual scales of the pixel's fit below it, after at least \code{drop_pre} normal observations in the same
+season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
+second round, so the curves describe the undamaged phenology, and the drop is written to
+\code{drops.tif}. NULL \code{drop_var} for none.}
 
 \item{uncertain_weight}{Weight of observations kept as uncertain (default: as in the priors).}
 
@@ -93,5 +104,8 @@ Writes into the cube directory, for every variable: \verb{metrics_<var>.tif} (la
 season-year, e.g. \verb{2021_peak}, and with timing \verb{2021_spring_shift}, \verb{2021_autumn_shift}) and
 \verb{fit_<var>.tif} (\code{b}, with timing \code{tau} and the typical-curve coefficients \code{t01}..., and per
 season-year the own shifts \code{dsp}, \code{dau} and the coefficients of \code{g_y}); and \code{support.tif} (kept
-observations per pixel-year in the window, e.g. \verb{2021_n}).
+observations per pixel-year in the window, e.g. \verb{2021_n}); with drop detection \code{drops.tif} (per
+season-year the day of year a drop starts, its mean departure from the fit in index units and its
+number of low observations, e.g. \verb{2021_drop_doy}, \verb{2021_drop_size}, \verb{2021_drop_n}; NA / 0 without a
+drop).
 }

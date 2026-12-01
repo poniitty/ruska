@@ -49,10 +49,12 @@ ruska starts from snowman's output files.
   moves a snowbed's green-up at the snowbed's time. Curve registration is essential: the stage-1 curve
   pooled over years is a blurred ramp (Kilpisjarvi-like snow gaps and +-10 d shifts), and shifts relative
   to it came out about half too small for early springs; the typical curve is refitted on aligned
-  observations (doy - shift; `refit_typical()`, same P-spline as stage 1, in chunks of 2000 px) and the
-  shifts re-estimated, alternately. Shifts are per index (no joint timing across indices yet).
+  observations (doy - shift; `refit_typical()`, in chunks of 2000 px) and the shifts re-estimated,
+  alternately. Cluster shifts are estimated from NDVI and shared by all indices; in stage 4 every index
+  has its own tau and own shifts.
 - Stage 3 cluster priors (`cluster_priors()`): per cluster (0 = whole landscape) and season-year a spring
-  and an autumn shift (days) plus a smooth level anomaly (B-spline k = 48, lambda 1, mu 0.01), from
+  and an autumn shift (days) plus a smooth level anomaly (now: amplitude form for greenness/moisture
+  indices, own basis k_level 24, lambda 3, robust; see "Smooth, realistic curves" and "Drops"), from
   precision-weighted, clipped (6 scales) departures; evenly spaced row blocks covering `max_pixels` = 1e5
   px. Shifts are estimated from NDVI (`timing_vars`) and used for all indices (mARI/PSRI/NIRv shifts did
   not converge, changes 9-14 d per pass; every index still gets its own tau and own shifts in stage 4).
@@ -76,7 +78,8 @@ ruska starts from snowman's output files.
   0.3-1): additive 0.0384 / 0.424; timing with level lambda 0.3: 0.0381 / 0.429 (2024 spring -7.7 d),
   lambda 1: 0.0387 / 0.438 (-8.5 d), lambda 3: 0.0391 / 0.444 (-10 d). So flexible level curves predict a
   little better but take part of the limb changes from the timing; synthetic (pure shifts) favours
-  lambda 3 (cluster-shift RMSE 2.1 vs 3.6 d at 0.3). Default 1. own_sd 10 or 20 predicted worse than 5.
+  lambda 3 (cluster-shift RMSE 2.1 vs 3.6 d at 0.3). (Default then 1; now 3 with the amplitude form.)
+  own_sd 10 or 20 predicted worse than 5.
   Priors 7 min, pixel fit 8 min for 22 500 px on one core (2 for priors) here.
 - Smooth, realistic curves (agreed 2026-12-01): the maintainer wants robustness and realism, not a close
   fit; a typical year has no wiggles, and years differ by earlier/later or faster/slower green-up and
@@ -108,6 +111,41 @@ ruska starts from snowman's output files.
   - Defaults now: cluster level lambda 3, k_level 24; pixel lambda 100, mu 1 (Kilpisjarvi calibration);
     priors run the non-timing variables only in the final pass (5x cheaper). Synthetic: peak RMSE 0.0091,
     peak_doy 1.6 d, up/down_doy 2.2 d.
+- Drops (agreed 2026-12-01; abrupt negative changes such as moth defoliation of mountain birch, frost
+  damage, grazing are flagged and excluded, not modelled; positive changes are smooth):
+  - `detect_drops()` inside `pm_fit_timing()`, between the two fitting rounds: per pixel-year the longest
+    run of >= `drop_min` 3 kept NDVI observations below -`drop_k` 3.5 robust residual scales of the
+    pixel's own fit (MAD of the round-1 residuals; the stage-1 scales are inflated by the blurred
+    baselines: 0.072 for a birch pixel whose drop was 0.13-0.19), within the season window, after
+    >= `drop_pre` 2 normal observations (e > -1) where the pixel's shifted typical curve is in the upper
+    half of its seasonal amplitude (a drop starts from normal greenness reached that season; a late
+    green-up or a drought that keeps the pixel low from the start does not count). Values between -k
+    and -1 neither extend nor break a run. The run's observations get weight 0 in round 2, so the
+    curves and metrics describe the undamaged phenology; `drops.tif` holds per season-year
+    drop_doy (first low observation), drop_size (mean residual, index units), drop_n.
+  - Robust cluster levels (`cluster_priors(robust_level = TRUE)`): from the second pass, observations are
+    biweight-weighted (c 4) by their distance from the previous pass's cluster level relative to their
+    pixel's robust scale; non-timing indices run in the last two passes so they get this too. Without it
+    a synthetic outbreak covering 37 % of a birch cluster lowered that cluster's 2023 level by 19 % (and
+    so every undamaged pixel in it); with it +2 %.
+  - Synthetic (40 x 40, 2019-2023, drought 2021, 40 % of birch defoliated in 2023 at day 190, severity
+    0.35-0.65): 100 % of the 166 event pixels detected, start +5.4 d (sd 3.4; first clearly low
+    observation), size -0.13; their 2023 peak vs the undamaged truth +0.005 (without detection -0.036),
+    season mean -0.021 (-0.056; late-season observations after the run still pull the autumn shift).
+    False alarms: none outside the drought year; in the drought year meadows (35 % greenness loss,
+    their cluster mostly heath) 5.7 % without the normal-greenness condition, 1.9 % with it, 1.4 % at
+    k 3.5 (1.0 % at k 4). Drought anomalies on the drought site with robust levels and drops: meadow
+    -0.100 (truth -0.107), heath -0.071 (-0.074), birch -0.047 (-0.048).
+- Timing validation against snowmelt (Kilpisjarvi subset, 2017-2026, landscape NDVI spring shifts vs the
+  median per-pixel melt-out anomaly from snowman p_snow / SCL 11 in clear observations): current model
+  (amplitude levels, shape-constrained typical curves, robust levels) r 0.85, RMSE 4.3 d; the model
+  before the smoothing changes r 0.53, RMSE 7.2 d; an empirical green-up date (first crossing of half
+  the pixel's NDVI range) r 0.63. The empirical green-up and the old additive model agree with each
+  other (r 0.97) because both read a greener year as an earlier one; e.g. 2018 melted ~16 d early
+  (warm May) but looked neutral to them (+1 / +3 d), the current model -4 d, 2019 (melt -6 d) -7 d.
+  So threshold-crossing dates are not a valid check of the shifts; use snowmelt (independent of the
+  model, which uses snow only to exclude observations) or ground observations. Green-up need not equal
+  melt-out (it lags and depends on early-summer temperatures).
 - Calibration leak (fixed): the additive model's held-out errors used the stage-1 baselines, which were
   fitted with the held-out observations; `calibrate_pixel_model()` now refits them without (the timing
   model refits its typical curves itself). With the leak the additive model looked 10 % (NDVI) to 15 %
