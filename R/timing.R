@@ -1,0 +1,330 @@
+# Timing shifts: each season-year's curve as the pixel's typical curve shifted in time, separately in
+# spring and in autumn. Linearised (Gauss-Newton) around the current shifts, so that all terms stay
+# linear and the batched least-squares machinery of the pixel models can be used.
+
+# Internal: the four non-zero uniform cubic B-splines at fractional positions f in [0, 1) between knots
+# i0 and i0 + 1 (for the knots i0 - 1, i0, i0 + 1, i0 + 2), and their derivatives (per knot spacing)
+bspline4 <- function(f) {
+  g <- 1 - f
+  list(g^3 / 6, 2 / 3 - f^2 + f^3 / 2, 2 / 3 - g^2 + g^3 / 2, f^3 / 6)
+}
+bspline4_deriv <- function(f) {
+  g <- 1 - f
+  list(-g^2 / 2, -2 * f + 1.5 * f^2, 2 * g - 1.5 * g^2, f^2 / 2)
+}
+
+# Internal: values and derivatives (per day) of periodic cubic B-spline curves (coefficients cf, pixel
+# x k, as in cyclic_basis()) at days of year D (pixel x n matrix; each pixel at its own days)
+cyclic_eval <- function(cf, D, period = 365.25, deriv = TRUE) {
+  k <- ncol(cf)
+  h <- period / k
+  x <- (D / h) %% k
+  i0 <- floor(x)
+  f <- x - i0
+  rows <- as.vector(row(D))
+  val <- der <- 0
+  BB <- bspline4(f)
+  dBB <- if (deriv) bspline4_deriv(f) else NULL
+  for (o in -1:2) {
+    m <- ((i0 + o) %% k) + 1
+    cm <- cf[cbind(rows, as.vector(m))]
+    val <- val + cm * BB[[o + 2]]
+    if (deriv) der <- der + cm * dBB[[o + 2]] / h
+  }
+  dim(val) <- dim(D)
+  if (deriv) dim(der) <- dim(D)
+  list(val = val, der = if (deriv) der else NULL)
+}
+
+# Internal: day of the season-year on which every pixel's typical curve (coefficients cf of the
+# variable that defines the season, normally NDVI) peaks within the season window: the split between
+# its spring and its autumn
+pixel_peak <- function(cf, axis, step = 2) {
+  sg <- seq(axis$window[1], axis$window[2], by = step)
+  doy <- season_doy(sg, axis$start_doy)
+  cv <- cf %*% t(cyclic_basis(doy, ncol(cf)))
+  pk <- sg[max.col(cv, ties.method = "first")]
+  pk[!is.finite(rowSums(cf))] <- mean(axis$window)
+  pk
+}
+
+# Internal: weight of the spring phase (1 well before the pixel's peak, 0 well after) of observations on
+# days s of the season-year (vector) for pixels peaking on days pk; autumn = 1 - spring
+spring_weight <- function(pk, s, width = 10) {
+  1 - 1 / (1 + exp(-outer(-pk, s, "+") / width))
+}
+
+# Internal: the day-of-year coefficients of the variable that defines the season (NDVI if fitted)
+season_coef <- function(bv, ss) {
+  v <- if ("ndvi" %in% ss$fit_vars) "ndvi" else ss$fit_vars[1]
+  bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+}
+
+# Internal: refit every pixel's typical (day-of-year) curve on time-aligned observations: observation j
+# of pixel i at day doy_j - shift_ij, so that the curve has the shape of one season instead of the
+# blurred mean of shifted seasons. Same P-spline as stage 1 (k, lambda relative to the summed weights,
+# kappa) with the screening weights w. Y: list of pixel x scene matrices (values; NA where w = 0); A:
+# list (per variable) of pixel x scene aligned days. Returns coefficients (pixel x k) per variable.
+refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 365.25, chunk = 2000) {
+  npix <- nrow(w)
+  if (npix > chunk) {
+    # in chunks of pixels: the dense k x k systems and the sparse products take ~70 kB per pixel
+    out <- lapply(names(Y), function(v) matrix(NA_real_, npix, k))
+    names(out) <- names(Y)
+    for (i0 in seq(1, npix, by = chunk)) {
+      ii <- i0:min(npix, i0 + chunk - 1)
+      part <- refit_typical(lapply(Y, function(m) m[ii, , drop = FALSE]), w[ii, , drop = FALSE],
+                            lapply(A, function(m) m[ii, , drop = FALSE]), k, lambda, kappa, period, chunk)
+      for (v in names(Y)) out[[v]][ii, ] <- part[[v]]
+    }
+    return(out)
+  }
+  S <- cyclic_penalty(k) + kappa * cyclic_penalty1(k)
+  sw <- rowSums(w)
+  pen <- outer(lambda * pmax(sw, 1) / k, as.vector(S)) + outer(rep(1e-8, npix), as.vector(diag(k)))
+  on <- which(w > 0)
+  rows <- ((on - 1) %% npix) + 1
+  h <- period / k
+  out <- lapply(names(Y), function(v) {
+    x <- (A[[v]][on] / h) %% k
+    i0 <- floor(x)
+    f <- x - i0
+    B <- bspline4(f)
+    M <- lapply(-1:2, function(o) ((i0 + o) %% k) + 1)
+    wv <- w[on]
+    G <- pen
+    for (p in 1:4) for (q in 1:4) {
+      G <- G + as.matrix(Matrix::sparseMatrix(i = rows, j = (M[[p]] - 1) * k + M[[q]],
+                                              x = wv * B[[p]] * B[[q]], dims = c(npix, k * k)))
+    }
+    yv <- Y[[v]][on]
+    yv[is.na(yv)] <- 0
+    rhs <- matrix(0, npix, k)
+    for (p in 1:4) {
+      rhs <- rhs + as.matrix(Matrix::sparseMatrix(i = rows, j = M[[p]], x = wv * B[[p]] * yv, dims = c(npix, k)))
+    }
+    chol_solve_many(chol_many(array(G, c(npix, k, k))), rhs)
+  })
+  names(out) <- names(Y)
+  out
+}
+
+# Internal: pixel models with timing shifts for one block (see fit_pixels()). For every variable:
+#   y = typ(doy - shift) + b * A_c(s) + scale * g_y(s) + e,
+#   shift = tau * (cluster spring/autumn shift) + own spring shift * h + own autumn shift * (1 - h),
+# with typ the pixel's typical curve refitted on aligned observations, h the spring weight of the
+# observation (before or after the pixel's peak), tau shrunk to 1 (rho_tau), b to 1 (rho), own shifts to
+# 0 (prior sd own_sd days) and g as in the additive model. Linearised around the current shifts
+# (Gauss-Newton); g and the own shifts of a season-year are solved jointly (bordered banded system).
+# Returns per variable: typ (pixel x k_b), tau, b, dsp and dau (pixel x year), g (list year -> pixel x
+# k) and, with keep_pred, the predictions (pixel x scene, index units); and the final weights.
+pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, rho_tau = 10, own_sd = 5, rounds = 2,
+                          n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE) {
+  vars <- names(d$z)
+  npix <- d$npix
+  cols <- d$cols
+  nc <- length(cols)
+  ny <- length(axis$years)
+  doy <- matrix(doy_all[cols], npix, nc, byrow = TRUE)
+  yi <- match(axis$season_year[cols], axis$years)
+  hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
+  Xb <- cyclic_basis(doy_all[cols], ss$k)
+  nu <- 1 / own_sd^2
+  W0 <- d$w
+  W <- W0
+  cl1 <- rep(d$cl + 1, nc)
+  y1 <- rep(yi, each = npix)
+  par <- lapply(vars, function(v) list(tau = rep(1, npix), b = rep(1, npix), dsp = matrix(0, npix, ny),
+                                       dau = matrix(0, npix, ny), g = vector("list", ny)))
+  names(par) <- vars
+  # shifts (days) of every observation from the parameters
+  shift_of <- function(p, Tc) {
+    s0 <- p$tau * Tc + p$dsp[, yi, drop = FALSE] * hs + p$dau[, yi, drop = FALSE] * (1 - hs)
+    s0
+  }
+  if (!robust) rounds <- 1
+  pred <- NULL
+  for (rd in seq_len(rounds)) {
+    last <- rd == rounds
+    L <- lapply(seq_len(ny), function(y) {
+      if (!length(jy[[y]])) return(NULL)
+      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pen))
+    })
+    e2 <- if (!last) matrix(0, npix, nc) else NULL
+    if (last && keep_pred) {
+      pred <- lapply(vars, function(v) matrix(NA_real_, npix, nc))
+      names(pred) <- vars
+    }
+    for (v in vars) {
+      sc <- d$scale[, v]
+      cf1 <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+      yv <- d$z[[v]] * sc + cf1 %*% t(Xb)
+      yv[W0 == 0] <- 0
+      Tc <- priors$timing[[v]][cbind(cl1, y1, 1)] * hs + priors$timing[[v]][cbind(cl1, y1, 2)] * (1 - hs)
+      dim(Tc) <- dim(hs)
+      P <- prior_at(priors, v, axis$season_year[cols], axis$s[cols])[d$cl + 1, , drop = FALSE] / sc
+      P[!is.finite(P)] <- 0
+      p <- par[[v]]
+      sh <- shift_of(p, Tc)
+      typ <- refit_typical(list(v = yv), W, list(v = doy - sh), ss$k, ss$lambda, ss$kappa)$v
+      for (gn in seq_len(n_gn)) {
+        ev <- cyclic_eval(typ, doy - sh)
+        zw <- (yv - ev$val - sh * ev$der) / sc
+        q <- -ev$der / sc
+        rm(ev)
+        zw[!is.finite(zw)] <- 0
+        q[!is.finite(q)] <- 0
+        Tq <- q * Tc
+        # per season-year: everything that does not change within the backfitting iterations
+        pre <- lapply(seq_len(ny), function(y) {
+          j <- jy[[y]]
+          if (!length(j)) return(NULL)
+          Wj <- W[, j, drop = FALSE]
+          Q1 <- q[, j, drop = FALSE] * hs[, j, drop = FALSE]
+          Q2 <- q[, j, drop = FALSE] - Q1
+          Pj <- P[, j, drop = FALSE]
+          Tj <- Tq[, j, drop = FALSE]
+          zj <- zw[, j, drop = FALSE]
+          WQ1 <- Wj * Q1
+          WQ2 <- Wj * Q2
+          C1 <- WQ1 %*% Xy[[y]]
+          C2 <- WQ2 %*% Xy[[y]]
+          # u = Bg^-1 X'W(z - tau T - b P) = u0 - tau uT - b uP
+          sol <- chol_band_solve(L[[y]], list((Wj * zj) %*% Xy[[y]], (Wj * Tj) %*% Xy[[y]],
+                                             (Wj * Pj) %*% Xy[[y]], C1, C2))
+          V1 <- sol[[4]]
+          V2 <- sol[[5]]
+          s11 <- rowSums(WQ1 * Q1) + nu - rowSums(C1 * V1)
+          s12 <- rowSums(WQ1 * Q2) - rowSums(C1 * V2)
+          s22 <- rowSums(WQ2 * Q2) + nu - rowSums(C2 * V2)
+          list(j = j, Wj = Wj, Q1 = Q1, Q2 = Q2, Pj = Pj, Tj = Tj, zj = zj, C1 = C1, C2 = C2,
+               u0 = sol[[1]], uT = sol[[2]], uP = sol[[3]], V1 = V1, V2 = V2, det = s11 * s22 - s12^2,
+               s11 = s11, s12 = s12, s22 = s22,
+               # t = Q'W r - C'u, linear in tau and b
+               t1 = rowSums(WQ1 * zj) - rowSums(C1 * sol[[1]]), t1T = rowSums(WQ1 * Tj) - rowSums(C1 * sol[[2]]),
+               t1P = rowSums(WQ1 * Pj) - rowSums(C1 * sol[[3]]),
+               t2 = rowSums(WQ2 * zj) - rowSums(C2 * sol[[1]]), t2T = rowSums(WQ2 * Tj) - rowSums(C2 * sol[[2]]),
+               t2P = rowSums(WQ2 * Pj) - rowSums(C2 * sol[[3]]),
+               aTT = rowSums(Wj * Tj * Tj), aTP = rowSums(Wj * Tj * Pj), aPP = rowSums(Wj * Pj * Pj),
+               rT = rowSums(Wj * Tj * zj), rP = rowSums(Wj * Pj * zj))
+        })
+        for (it in seq_len(niter)) {
+          a11 <- a12 <- a22 <- r1 <- r2 <- 0
+          for (y in seq_len(ny)) {
+            e <- pre[[y]]
+            if (is.null(e)) next
+            t1 <- e$t1 - p$tau * e$t1T - p$b * e$t1P
+            t2 <- e$t2 - p$tau * e$t2T - p$b * e$t2P
+            d1 <- (e$s22 * t1 - e$s12 * t2) / e$det
+            d2 <- (e$s11 * t2 - e$s12 * t1) / e$det
+            p$dsp[, y] <- d1
+            p$dau[, y] <- d2
+            p$g[[y]] <- e$u0 - p$tau * e$uT - p$b * e$uP - e$V1 * d1 - e$V2 * d2
+            # (tau, b) given the own parts: sums of W T (z - own) and W P (z - own)
+            Fo <- p$g[[y]] %*% t(Xy[[y]]) + e$Q1 * d1 + e$Q2 * d2
+            WF <- e$Wj * Fo
+            a11 <- a11 + e$aTT
+            a12 <- a12 + e$aTP
+            a22 <- a22 + e$aPP
+            r1 <- r1 + e$rT - rowSums(WF * e$Tj)
+            r2 <- r2 + e$rP - rowSums(WF * e$Pj)
+          }
+          a11 <- a11 + rho_tau
+          a22 <- a22 + rho
+          r1 <- r1 + rho_tau
+          r2 <- r2 + rho
+          det <- a11 * a22 - a12^2
+          p$tau <- (a22 * r1 - a12 * r2) / det
+          p$b <- (a11 * r2 - a12 * r1) / det
+        }
+        rm(pre)
+        sh <- shift_of(p, Tc)
+      }
+      # residuals and predictions at the final shifts (not linearised)
+      if (!last || keep_pred) {
+        ev <- cyclic_eval(typ, doy - sh, deriv = FALSE)
+        own <- matrix(0, npix, nc)
+        for (y in seq_len(ny)) {
+          j <- jy[[y]]
+          if (length(j) && !is.null(p$g[[y]])) own[, j] <- p$g[[y]] %*% t(Xy[[y]])
+        }
+        pv <- ev$val + sc * (p$b * P + own)
+        if (!last) {
+          e <- (yv - pv) / sc
+          e[!is.finite(e)] <- 0
+          e2 <- e2 + e^2
+        }
+        if (!is.null(pred)) pred[[v]] <- pv
+        rm(ev, own, pv)
+      }
+      p$typ <- typ
+      par[[v]] <- p
+      rm(yv, Tc, P, zw, q, Tq)
+    }
+    if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
+  }
+  list(par = par, w = W, pred = pred)
+}
+
+# Internal: pixel models with timing shifts of one block, with metrics, coefficients and support
+fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
+  axis <- priors$axis
+  k <- priors$k
+  years <- axis$years
+  ny <- length(years)
+  d <- pm_block_data(cube, row, nrows, vars, ss, settings$uncertain_weight, settings$screen_args)
+  npix <- d$npix
+  doy_g <- season_doy(sg, axis$start_doy)
+  Xg <- year_basis(sg, k)
+  support <- matrix(0, npix, ny)
+  fit <- NULL
+  if (length(d$cols)) {
+    cols <- d$cols
+    sy <- axis$season_year[cols]
+    jy <- lapply(years, function(y) which(sy == y))
+    Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
+    fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho,
+                         rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
+                         width = settings$width)
+    inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
+    for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
+  }
+  hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
+  Dg <- matrix(doy_g, npix, length(sg), byrow = TRUE)
+  metrics <- coef <- list()
+  for (v in vars) {
+    sc <- d$bv[, paste0(v, "_scale")]
+    p <- if (!is.null(fit)) fit$par[[v]] else NULL
+    typ <- if (!is.null(p)) p$typ else d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+    mv <- curve_metrics(cyclic_eval(typ, Dg, deriv = FALSE)$val, sg, axis$start_doy)
+    cf_out <- matrix(NA_real_, npix, 2 + ss$k + ny * (k + 2))
+    cf_out[, 2 + seq_len(ss$k)] <- typ
+    if (!is.null(p)) {
+      cf_out[, 1] <- p$b
+      cf_out[, 2] <- p$tau
+    }
+    for (y in seq_len(ny)) {
+      Dc <- priors$timing[[v]][d$cl + 1, y, , drop = FALSE]
+      dsp <- if (!is.null(p)) p$dsp[, y] else 0
+      dau <- if (!is.null(p)) p$dau[, y] else 0
+      tau <- if (!is.null(p)) p$tau else 1
+      b <- if (!is.null(p)) p$b else 1
+      shift_sp <- tau * Dc[, 1, 1] + dsp
+      shift_au <- tau * Dc[, 1, 2] + dau
+      sh <- shift_sp * hs_g + shift_au * (1 - hs_g)
+      Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
+      cv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val + b * Ag
+      if (!is.null(p) && !is.null(p$g[[y]])) {
+        cv <- cv + sc * (p$g[[y]] %*% t(Xg))
+        off <- 2 + ss$k + (y - 1) * (k + 2)
+        cf_out[, off + 1] <- dsp
+        cf_out[, off + 2] <- dau
+        cf_out[, off + 2 + seq_len(k)] <- p$g[[y]]
+      }
+      mv <- cbind(mv, curve_metrics(cv, sg, axis$start_doy), shift_sp, shift_au)
+    }
+    metrics[[v]] <- mv
+    coef[[v]] <- cf_out
+  }
+  list(metrics = metrics, coef = coef, support = support)
+}

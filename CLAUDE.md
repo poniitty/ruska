@@ -41,31 +41,54 @@ ruska starts from snowman's output files.
 - Season-years (`season_axis()`): start in the middle of the landscape's longest gap in kept
   observations (the unobserved winter in the north; works in either hemisphere); metrics are computed
   over the window covering 2-98 % of the landscape's kept observations.
-- Stage 3 cluster priors (`cluster_priors()`): per cluster (cluster 0 = whole landscape) and scene,
-  a clipped mean of the pixels' standardised residuals from their stage-1 baselines; smoothed per
-  cluster and season-year with a non-cyclic cubic B-spline (k = 48, lambda 0.3, mu 0.01). A cluster-year
-  with fewer than 3 scenes falls back to cluster 0. Saved as priors.rds.
-- Stage 4 pixel model (`fit_pixels()`): y = base(doy) + b * A_c(t) + g_y(s) + e on standardised
-  residuals; b (sensitivity to the cluster anomaly) shrunk to 1 (rho 10), g_y (own season-year anomaly,
-  B-spline k = 48) smoothed (lambda 1) and shrunk to 0 (mu 3); uncertain observations weight 0.5; one
-  robust (biweight) reweighting. Banded batched Cholesky (bandwidth 3), vectorised over pixels; all
-  variables share the observations and weights, each has its own fit. Smoothing parameters chosen by
-  held-out cross-validation (`calibrate_pixel_model()`, mgcv not needed); on the synthetic site mu 3
-  beat mu 1 (relative error 0.599 vs 0.604).
+- Timing (agreed 2026-12-01): year-to-year variation is mostly the same season shifted in time
+  (snowmelt), so timing is modelled explicitly instead of as additive anomalies. A shift acts through the
+  slope of the pixel's own typical curve: base_i(s - delta) ~ base_i(s) - delta * base_i'(s), linear in
+  delta (Gauss-Newton around the current shift, re-evaluated). Shifts are split into spring (before the
+  pixel's NDVI peak) and autumn (after it), smooth transition `width` 10 d, so a cluster-wide early spring
+  moves a snowbed's green-up at the snowbed's time. Curve registration is essential: the stage-1 curve
+  pooled over years is a blurred ramp (Kilpisjarvi-like snow gaps and +-10 d shifts), and shifts relative
+  to it came out about half too small for early springs; the typical curve is refitted on aligned
+  observations (doy - shift; `refit_typical()`, same P-spline as stage 1, in chunks of 2000 px) and the
+  shifts re-estimated, alternately. Shifts are per index (no joint timing across indices yet).
+- Stage 3 cluster priors (`cluster_priors()`): per cluster (0 = whole landscape) and season-year a spring
+  and an autumn shift (days, centred over years, weak prior sd 20) plus a smooth level anomaly (B-spline
+  k = 48, lambda 3, mu 0.01; lambda 3 vs 0.3 leaves the limbs to the timing: cluster-shift RMSE 2.1 vs
+  3.6 d), from precision-weighted, clipped (6 scales) departures; 6 linearised passes with registration
+  (change in pass 6 about 1.5 d); evenly spaced row blocks covering `max_pixels` = 1e5 px. A cluster-year
+  with fewer than 3 scenes falls back to cluster 0. `timing = FALSE` gives the level curves only (for the
+  additive model). Saved as priors.rds (`coef`, `timing`).
+- Stage 4 pixel model (`fit_pixels()`, timing): y = typ(doy - shift) + b * A_c(s) + scale * g_y(s) + e,
+  shift = tau * D_c + d_sp * h + d_au * (1 - h); tau shrunk to 1 (rho_tau 10), own shifts to 0 (own_sd 5 d),
+  b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda) and shrunk (mu);
+  g_y and the own shifts of a year solved jointly (bordered banded system: Schur complement on the 2
+  shift columns), (tau, b) per pixel; 2 rounds (refit typical, 2 GN steps, robust reweighting between),
+  uncertain observations weight 0.5. The additive model (`timing = FALSE`, priors without timing) is
+  y = base(doy) + b * A_c(t) + g_y(s) + e on the stage-1 baselines (`pm_fit_core()`, one variable and
+  year at a time). Smoothing parameters by held-out cross-validation (`calibrate_pixel_model()`).
+  Kilpisjarvi additive calibration (before timing): lambda 100-300, mu 0.3 best (rel 0.910-0.915; NDVI flat
+  over lambda 30-300, mARI wants smoother); random hold-out barely penalises stiff timing.
 - Metrics per pixel and season-year (and of the typical curve): mean, peak, peak_doy (middle of the days
   within 10 % of the amplitude from the peak, so flat tops do not jitter), up_doy and down_doy (half-way
   between the window-edge value and the peak). support.tif = kept observations per pixel-year in the
   window. Outputs metrics_<var>.tif, fit_<var>.tif (b + season-year coefficients), support.tif,
   pixelfit.rds; `pixel_fit()` rebuilds one pixel's curves.
-- Stage 3-4 synthetic check (40 x 40, 2019-2023, drought 2021): season-mean RMSE 0.014, peak 0.010;
-  drought mean anomaly -0.046 vs truth -0.047 (r 0.99; meadow -0.124/-0.119, heath -0.065/-0.073,
-  birch -0.010/-0.019); peak_doy RMSE 1.7 d, up_doy 2.5 d (slope 0.80), down_doy 1.9 d (slope 1.35).
-  Drought year thinned to 3 observations in half of the pixels: with the prior those pixels still give
-  -0.046 (RMSE 0.006); without it -0.001 (RMSE 0.052), so the prior carries data-poor years and the
-  support layer must travel with every anomaly. Speed: 1600 px x 5 indices x 5 years in 13 s, about
-  2.3 h per million pixels per core.
+- Stage 3-4 synthetic check, additive model (old simulator: one landscape shift, sd 5 d; 40 x 40,
+  2019-2023, drought 2021): season-mean RMSE 0.014, drought anomaly -0.046 vs -0.047; peak_doy RMSE
+  1.7 d, up_doy 2.5 d (slope 0.80); drought year thinned to 3 obs: with the prior -0.046 (RMSE 0.006),
+  without -0.001 (RMSE 0.052), so the prior carries data-poor years and the support layer must travel
+  with every anomaly.
+- Timing check (simulator with spring sd 7 d / autumn sd 5 d landscape shifts, type sensitivities
+  0.8-1.3, pixel deviations sd 2 / 1.5 d; 40 x 40, 2019-2023, drought 2021; lambda 30, mu 0.3):
+  up_doy anomaly vs true spring shift RMSE 1.8 d (slope 0.89) with timing vs 4.2 d (0.77) additive;
+  down_doy 1.9-2.1 d vs 2.9 d; shift layers spring 1.2 d (slope 0.98), autumn 1.9-2.1 d (slope 1.1;
+  autumn mixes with the drought's amplitude drop); season-mean anomaly RMSE 0.0049 vs 0.0063. Late-spring
+  year thinned to 3 obs in half of the pixels: spring shift RMSE 1.8 d (1.3 d full); without priors the
+  thinned shifts collapse (2.3 of 14 d). Cost: priors about 1.5x a plain pass per pass; pixel fit about
+  2.7x the additive one (35 000 px x 441 scenes x 5 indices: 456 s on one core).
 - Memory (stages 3-4): blocks are sized from `memmax` (GB per worker process) by `pm_blocks()`: per pixel
-  ~170 B per cube scene + 5000 B per season-year for the pixel models (130 B per scene for the priors),
+  ~170 B per cube scene + 5000 B per season-year for the additive pixel models, 380 B with timing (130 /
+  330 B per scene for the priors without / with timing),
   12 B per pixel-scene for the screening codes incl. the read_screen() halo (30 rows at 300 m), 0.5 GB
   fixed. The core fit works one variable and one season-year at a time (was ~300 B per pixel-scene, all
   variables at once: the first Kilpisjarvi run with 8 workers / 32 GB crashed RStudio). GDAL's block

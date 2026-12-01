@@ -98,11 +98,12 @@ it in blocks.
 ### 5. Cluster priors, pixel models and phenology metrics
 
 ```r
-cluster_priors(cube, workers = 8)              # landscape and cluster anomaly curves per season-year
+cluster_priors(cube, workers = 8)              # cluster timing shifts and level anomalies per season-year
 calibrate_pixel_model(cube, vars = c("ndvi", "mari"))   # optional: held-out check of lambda and mu
 fit_pixels(cube, workers = 8)                  # writes metrics_<index>.tif, fit_<index>.tif, support.tif
 
 m <- terra::rast(file.path(cube$dir, "metrics_ndvi.tif"))
+plot(m[["2022_spring_shift"]])                 # days later (+) or earlier (-) than typical in spring 2022
 plot(m[["2022_mean"]] - m[["typical_mean"]])   # season-mean NDVI anomaly of 2022
 
 pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and observations
@@ -113,13 +114,23 @@ pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and o
 32 GB session).
 
 Time runs continuously; season-years start in the middle of the landscape's longest gap in
-observations (in the north, mid-winter), so no calendar year is assumed. Every pixel is modelled as its
-typical curve (stage 1) plus its sensitivity `b` to the anomaly of its cluster in that season-year plus
-its own anomaly, which is shrunk towards zero. In data-rich years the pixel's own data dominate; in
-data-poor years the cluster anomaly carries the estimate, which is why every pixel-year also gets a data
-support layer (`support.tif`, kept observations within the season window). Metrics per season-year:
-`mean`, `peak`, `peak_doy`, `up_doy` and `down_doy` (half-way between the season-edge value and the
-peak), and the same for the typical curve (`typical_*`).
+observations (in the north, mid-winter), so no calendar year is assumed. Years mostly differ in
+*timing*: the same season comes earlier or later. Each season-year of a pixel is therefore modelled as
+its typical curve shifted in time, separately in spring (before the pixel's peak) and in autumn (after
+it), plus a smooth level anomaly and a small remaining deviation of its own. The shifts and level
+anomalies of the pixel's cluster in that year are the prior; the pixel scales them (sensitivities `tau`
+and `b`) and adds its own. Because a shift acts through the slope of each pixel's own typical curve, a
+landscape-wide early spring moves a late snowbed's green-up at the snowbed's own time. The typical
+curves are refitted on time-aligned observations (curve registration), so they keep the shape of one
+season instead of the blurred average of shifted seasons.
+
+In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
+estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
+observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
+and `down_doy` (half-way between the season-edge value and the peak), `spring_shift` and
+`autumn_shift` (days), and the same curve metrics for the typical curve (`typical_*`). The additive
+model of earlier versions remains available with `cluster_priors(timing = FALSE)` and
+`fit_pixels(timing = FALSE)`.
 
 ### Indices
 

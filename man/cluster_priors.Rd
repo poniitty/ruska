@@ -8,9 +8,14 @@ cluster_priors(
   cube,
   vars = default_indices(),
   k = 48,
-  lambda = 0.3,
+  lambda = 3,
   mu = 0.01,
+  timing = TRUE,
+  timing_sd = 20,
+  passes = 6,
+  width = 10,
   min_n = 20,
+  max_pixels = 1e+05,
   uncertain_weight = 0.5,
   screen_args = list(),
   memmax = 2,
@@ -25,10 +30,25 @@ cluster_priors(
 
 \item{k}{Basis size of the season-year curves (see \code{\link[=year_basis]{year_basis()}}).}
 
-\item{lambda, mu}{Smoothness and shrinkage of the cluster curves (relative to the number of scenes).}
+\item{lambda, mu}{Smoothness and shrinkage of the level anomaly curves (relative to the amount of
+data). Larger \code{lambda} leaves sharp changes on the green-up and senescence limbs to the timing
+shifts.}
+
+\item{timing}{Estimate timing shifts (default TRUE).}
+
+\item{timing_sd}{Prior standard deviation (days) of the shifts (default 20; weak).}
+
+\item{passes}{Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
+typical curves on observations aligned by the current shifts (curve registration), so that the
+typical curve has the shape of one season rather than the blurred mean of shifted seasons.}
+
+\item{width}{Width (days) of the transition between spring and autumn around a pixel's peak.}
 
 \item{min_n}{Smallest (weighted) number of observations of a cluster in a scene for the scene to
 be used.}
+
+\item{max_pixels}{Use evenly spaced blocks of rows covering about this many pixels (default 1e5;
+NULL for all): cluster averages need far fewer pixels than the landscape has.}
 
 \item{uncertain_weight}{Weight of observations kept as uncertain by the screening (default 0.5).}
 
@@ -41,16 +61,29 @@ be used.}
 \item{workers}{Number of parallel workers.}
 }
 \value{
-The priors (invisibly), also saved as \code{priors.rds} in the cube directory.
+The priors (invisibly), also saved as \code{priors.rds} in the cube directory: \code{coef} (level
+curves: cluster x season-year x basis coefficients per variable), \code{timing} (shifts in days: cluster
+x season-year x spring/autumn per variable; cluster 0 first) and the settings.
 }
 \description{
 Stage 3 of the workflow. For every cluster of \code{\link[=cluster_pixels]{cluster_pixels()}} (and for the whole landscape, as
-cluster 0, used for pixels without a cluster), averages the departures of the kept observations
-from their pixels' baselines scene by scene (robustly: departures clipped at 3 residual scales),
-and smooths them into one anomaly curve per season-year. These curves are what pixels borrow in
-data-poor years (\code{\link[=fit_pixels]{fit_pixels()}}).
+cluster 0, used for pixels without a cluster), describes how every season-year departed from the
+pixels' typical curves (stage 1):
 }
 \details{
+\itemize{
+\item a timing shift (\code{timing = TRUE}): days by which the season came later (positive) or earlier
+(negative), separately in spring and in autumn. Each pixel's typical curve is shifted at its own
+phenological time (spring before the pixel's NDVI peak, autumn after it), so a late-melting snowbed
+and a ridge of the same cluster both get the shift on their own green-up;
+\item a level anomaly: a smooth curve over the season-year (e.g. lower greenness in a drought summer).
+}
+
+The shifts enter through the slopes of the typical curves and are estimated in a few linearised
+passes over the data; the observations are weighted by their pixels' residual precision and their
+departures clipped at 3 residual scales. These curves and shifts are what pixels borrow in data-poor
+years (\code{\link[=fit_pixels]{fit_pixels()}}).
+
 Years in which a cluster has fewer than 3 scenes with at least \code{min_n} observations get the
-landscape's curve for that year.
+landscape's values for that year.
 }

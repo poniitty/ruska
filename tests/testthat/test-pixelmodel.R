@@ -27,9 +27,10 @@ test_that("the season-year basis is a partition of unity and the banded solver i
 
 test_that("pixel models write metrics, coefficients and support", {
   m <- terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif"))
-  expect_true(all(c("typical_mean", "typical_peak_doy", "2021_peak", "2022_up_doy") %in% names(m)))
+  expect_true(all(c("typical_mean", "typical_peak_doy", "2021_peak", "2022_up_doy", "2021_spring_shift",
+                    "2022_autumn_shift") %in% names(m)))
   f <- terra::rast(file.path(test_cube$dir, "fit_mari.tif"))
-  expect_equal(names(f)[1], "b")
+  expect_equal(names(f)[1:3], c("b", "tau", "t01"))
   sup <- terra::values(terra::rast(file.path(test_cube$dir, "support.tif")))
   expect_equal(colnames(sup), c("2021_n", "2022_n"))
   expect_true(all(sup >= 0))
@@ -52,9 +53,43 @@ test_that("the drought year shows as a negative anomaly in sensitive vegetation"
 
 test_that("pixel_fit reconstructs the curves and calibration returns a ranking", {
   pf <- pixel_fit(test_cube, cell = 60, var = "ndvi", step = 5)
-  expect_true(all(c("season_year", "date", "fitted", "typical", "prior") %in% names(pf$curves)))
+  expect_true(all(c("season_year", "date", "fitted", "typical", "shifted", "prior", "spring_shift")
+                  %in% names(pf$curves)))
   expect_true(all(c("season_year", "ndvi", "weight") %in% names(pf$obs)))
   cv <- calibrate_pixel_model(test_cube, lambda = c(1, 10), mu = c(1, 10), n_rows = 4)
   expect_equal(nrow(cv), 4)
   expect_false(is.unsorted(cv$rel))
+})
+
+test_that("curves evaluate exactly at pixel-specific days, and the aligned refit matches stage 1", {
+  set.seed(3)
+  k <- 36
+  cf <- matrix(rnorm(2 * k), 2)
+  D <- matrix(runif(60, -100, 500), 2)
+  e <- ruska:::cyclic_eval(cf, D)
+  ref <- t(sapply(1:2, function(i) ruska:::cyclic_basis(D[i, ], k) %*% cf[i, ]))
+  num <- t(sapply(1:2, function(i) (ruska:::cyclic_basis(D[i, ] + 1e-4, k) -
+                                     ruska:::cyclic_basis(D[i, ] - 1e-4, k)) %*% cf[i, ] / 2e-4))
+  expect_equal(e$val, ref, tolerance = 1e-10)
+  expect_equal(e$der, num, tolerance = 1e-6)
+  doy <- sort(runif(120, 1, 365))
+  w <- matrix(rbinom(5 * 120, 1, 0.5), 5) * 1
+  Y <- matrix(sin(2 * pi * rep(doy, each = 5) / 365) + rnorm(600, 0, 0.1), 5)
+  Y[w == 0] <- NA
+  a <- ruska:::refit_typical(list(y = Y), w, list(y = matrix(doy, 5, 120, byrow = TRUE)), chunk = 2)$y
+  b <- ruska:::fit_baseline(list(y = Y), w, doy, niter = 1)$coef$y
+  expect_equal(a, b, tolerance = 1e-10)
+})
+
+test_that("cluster shifts follow the simulated early and late springs", {
+  pr <- readRDS(file.path(test_cube$dir, "priors.rds"))
+  expect_equal(dim(pr$timing$ndvi), c(pr$n_clusters + 1, 2, 2))
+  sp <- test_truth$years$spring
+  # two season-years, shifts centred: the later spring must have the larger landscape shift
+  expect_equal(sign(diff(pr$timing$ndvi[1, , 1])), sign(diff(sp)))
+})
+
+test_that("the additive model warns when given timing priors", {
+  expect_warning(fit_pixels(test_cube, timing = FALSE, max_cells = 100), "timing")
+  suppressMessages(fit_pixels(test_cube, max_cells = 100))
 })

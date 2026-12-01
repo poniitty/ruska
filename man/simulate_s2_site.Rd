@@ -32,7 +32,9 @@ simulate_s2_site(
 }
 \value{
 The truth (invisibly): a list with \code{pixels} (one row per pixel: type and phenology
-parameters), \code{years} (timing shift and drought year), \code{scenes} (the scenes written, with their
+parameters), \code{years} (landscape spring and autumn shifts in days, drought year), \code{timing}
+(pixel x year matrices \code{spring} and \code{autumn}: the shifts of green-up and autumn colouring of
+every pixel), \code{scenes} (the scenes written, with their
 contamination), \code{contamination} (pixel x scene codes: 0 clean, 1 opaque cloud, 2 thin cloud,
 3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 }
@@ -45,7 +47,9 @@ returned and saved as \code{truth.rds} in the site folder.
 \details{
 The landscape has four vegetation types (birch forest with yellow autumn colours, dwarf-shrub
 heath with red colours, meadow and barren ground) and a lake. Pixels vary smoothly in peak cover,
-timing and snow melt (late-melting snowbeds). Years differ in timing, and one year is a drought
+timing and snow melt (late-melting snowbeds). Years differ in spring and autumn timing (landscape
+shifts to which the vegetation types respond with different sensitivities, plus small pixel-level
+deviations; snow melt shifts with spring), and one year is a drought
 year in which peak cover drops and senescence comes earlier, most in meadows and heaths. Scenes
 are contaminated with opaque and thin cloud, cloud shadow, haze and partial snow; SCL and the
 snowman probabilities detect them imperfectly (e.g. SCL misses most haze, the classifier keeps

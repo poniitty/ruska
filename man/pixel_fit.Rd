@@ -19,7 +19,8 @@ pixel_fit(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1)
 }
 \value{
 A list: \code{curves} (data frame: season-year, date, day of year, fitted value, typical value,
-prior part \code{b * A_c}) and \code{obs} (the pixel series of \code{\link[=pixel_series]{pixel_series()}} with \code{season_year}).
+the typical curve shifted by the season-year's timing (\code{shifted}; with timing, otherwise the typical
+curve), the level-prior part \code{b * A_c}, and the spring and autumn shifts in days) and \code{obs} (the pixel series of \code{\link[=pixel_series]{pixel_series()}} with \code{season_year}).
 }
 \description{
 Reconstructs the fitted curves of one pixel from the stored pixel models, for plotting: the curve

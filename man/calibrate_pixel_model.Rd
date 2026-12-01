@@ -12,6 +12,8 @@ calibrate_pixel_model(
   n_rows = 10,
   holdout = 0.1,
   rho = 10,
+  timing = NULL,
+  own_sd = 5,
   seed = 1
 )
 }
@@ -27,6 +29,10 @@ calibrate_pixel_model(
 \item{holdout}{Share of kept observations held out (default 0.1).}
 
 \item{rho}{Shrinkage of \code{b} (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
+
+\item{timing}{Use the model with timing shifts (default: if the priors have them).}
+
+\item{own_sd}{Prior standard deviation (days) of the pixels' own shifts (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
 
 \item{seed}{Random seed.}
 }
