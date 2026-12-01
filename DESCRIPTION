@@ -23,6 +23,7 @@ Imports:
     future,
     future.apply,
     Matrix,
+    splines,
     stats,
     utils
 Suggests:

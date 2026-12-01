@@ -38,11 +38,32 @@ ruska starts from snowman's output files.
 - Indices: NDVI, NIRv, NDMI (greenness, moisture), PSRI and mARI (autumn yellowing and reddening);
   RCC/GCC for PhenoCam comparison; CIre optional. The cube stores reflectance bands, indices are
   computed on the fly.
-- Pixel model (stage 4, to come): penalised splines fitted as batched penalised weighted least squares
-  (shared basis and weights for all indices, own smoothing parameter per index), with a cluster
-  (landscape) prior: pixel = a + b * cluster curve + own seasonal deviation + own anomaly. Smoothing
-  parameters calibrated with mgcv on sample pixels. Robust weights: one joint set per observation,
-  driven by contamination signals (blue, brightness, transience), not by single-index residuals.
+- Season-years (`season_axis()`): start in the middle of the landscape's longest gap in kept
+  observations (the unobserved winter in the north; works in either hemisphere); metrics are computed
+  over the window covering 2-98 % of the landscape's kept observations.
+- Stage 3 cluster priors (`cluster_priors()`): per cluster (cluster 0 = whole landscape) and scene,
+  a clipped mean of the pixels' standardised residuals from their stage-1 baselines; smoothed per
+  cluster and season-year with a non-cyclic cubic B-spline (k = 48, lambda 0.3, mu 0.01). A cluster-year
+  with fewer than 3 scenes falls back to cluster 0. Saved as priors.rds.
+- Stage 4 pixel model (`fit_pixels()`): y = base(doy) + b * A_c(t) + g_y(s) + e on standardised
+  residuals; b (sensitivity to the cluster anomaly) shrunk to 1 (rho 10), g_y (own season-year anomaly,
+  B-spline k = 48) smoothed (lambda 1) and shrunk to 0 (mu 3); uncertain observations weight 0.5; one
+  robust (biweight) reweighting. Banded batched Cholesky (bandwidth 3), vectorised over pixels; all
+  variables share the observations and weights, each has its own fit. Smoothing parameters chosen by
+  held-out cross-validation (`calibrate_pixel_model()`, mgcv not needed); on the synthetic site mu 3
+  beat mu 1 (relative error 0.599 vs 0.604).
+- Metrics per pixel and season-year (and of the typical curve): mean, peak, peak_doy (middle of the days
+  within 10 % of the amplitude from the peak, so flat tops do not jitter), up_doy and down_doy (half-way
+  between the window-edge value and the peak). support.tif = kept observations per pixel-year in the
+  window. Outputs metrics_<var>.tif, fit_<var>.tif (b + season-year coefficients), support.tif,
+  pixelfit.rds; `pixel_fit()` rebuilds one pixel's curves.
+- Stage 3-4 synthetic check (40 x 40, 2019-2023, drought 2021): season-mean RMSE 0.014, peak 0.010;
+  drought mean anomaly -0.046 vs truth -0.047 (r 0.99; meadow -0.124/-0.119, heath -0.065/-0.073,
+  birch -0.010/-0.019); peak_doy RMSE 1.7 d, up_doy 2.5 d (slope 0.80), down_doy 1.9 d (slope 1.35).
+  Drought year thinned to 3 observations in half of the pixels: with the prior those pixels still give
+  -0.046 (RMSE 0.006); without it -0.001 (RMSE 0.052), so the prior carries data-poor years and the
+  support layer must travel with every anomaly. Speed: 1600 px x 5 indices x 5 years in 13 s, about
+  2.3 h per million pixels per core.
 - Every pixel-year gets a data-support layer, because cloudiness correlates with weather and the
   prior dominates in data-poor years.
 - Validation built in: held-out observations, synthetic contamination and drought injection.
@@ -89,9 +110,9 @@ ruska starts from snowman's output files.
 0. Data cube from snowman outputs, masks, indices, synthetic site.
 1. Robust seasonal baseline per pixel, multiband (`fit_baseline()`, inside `screen_cube()`).
 2. Screening (`screen_cube()`, `read_screen()`) and clusters from the baselines (`cluster_pixels()`).
-3. Cluster priors and smoothing-parameter calibration.
-4. Pixel models.
-5. Metrics, anomalies, support layers, validation.
+3. Season axis and cluster priors (`season_axis()`, `cluster_priors()`).
+4. Pixel models, metrics and support layers (`fit_pixels()`, `pixel_fit()`, `calibrate_pixel_model()`).
+5. Anomaly products, trends, validation on real data (PhenoCam, field data).
 
 Later: Landsat 1984- with local sensor harmonisation (sensor offsets as functions of NDVI level,
 illumination and acquisition geometry, identified from overlap periods). A separate future package

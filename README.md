@@ -95,6 +95,28 @@ Reading the whole cube at once with `read_screen(cube)` is possible but needs me
 pixels x scenes integer matrix (about 1 GB for 250 000 pixels and 900 scenes); downstream stages read
 it in blocks.
 
+### 5. Cluster priors, pixel models and phenology metrics
+
+```r
+cluster_priors(cube, workers = 8)              # landscape and cluster anomaly curves per season-year
+calibrate_pixel_model(cube, vars = c("ndvi", "mari"))   # optional: held-out check of lambda and mu
+fit_pixels(cube, workers = 8)                  # writes metrics_<index>.tif, fit_<index>.tif, support.tif
+
+m <- terra::rast(file.path(cube$dir, "metrics_ndvi.tif"))
+plot(m[["2022_mean"]] - m[["typical_mean"]])   # season-mean NDVI anomaly of 2022
+
+pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and observations
+```
+
+Time runs continuously; season-years start in the middle of the landscape's longest gap in
+observations (in the north, mid-winter), so no calendar year is assumed. Every pixel is modelled as its
+typical curve (stage 1) plus its sensitivity `b` to the anomaly of its cluster in that season-year plus
+its own anomaly, which is shrunk towards zero. In data-rich years the pixel's own data dominate; in
+data-poor years the cluster anomaly carries the estimate, which is why every pixel-year also gets a data
+support layer (`support.tif`, kept observations within the season window). Metrics per season-year:
+`mean`, `peak`, `peak_doy`, `up_doy` and `down_doy` (half-way between the season-edge value and the
+peak), and the same for the typical curve (`typical_*`).
+
 ### Indices
 
 | Index | Bands | Describes |
