@@ -8,10 +8,15 @@ cluster_priors(
   cube,
   vars = default_indices(),
   k = 48,
-  lambda = 3,
+  lambda = 1,
   mu = 0.01,
   timing = TRUE,
+  timing_vars = "ndvi",
   timing_sd = 20,
+  timing_scenes = 1,
+  cluster_scenes = 3,
+  min_info = 0.2,
+  max_step = 10,
   passes = 6,
   width = 10,
   min_n = 20,
@@ -31,12 +36,33 @@ cluster_priors(
 \item{k}{Basis size of the season-year curves (see \code{\link[=year_basis]{year_basis()}}).}
 
 \item{lambda, mu}{Smoothness and shrinkage of the level anomaly curves (relative to the amount of
-data). Larger \code{lambda} leaves sharp changes on the green-up and senescence limbs to the timing
-shifts.}
+data). Larger \code{lambda} leaves more of the changes on the green-up and senescence limbs to the
+timing shifts (sharper timing); smaller \code{lambda} lets the level curves follow changes that are not
+shifts (slightly better prediction at Kilpisjarvi, smaller shifts). Default 1, between the two.}
 
 \item{timing}{Estimate timing shifts (default TRUE).}
 
+\item{timing_vars}{Variables from which the cluster shifts are estimated (default NDVI); the other
+variables use the shifts of the first of them (timing is a property of the vegetation, and noisy
+indices such as mARI determine it poorly). In \code{\link[=fit_pixels]{fit_pixels()}}, every variable still gets its own
+sensitivity and pixel-level shifts.}
+
 \item{timing_sd}{Prior standard deviation (days) of the shifts (default 20; weak).}
+
+\item{timing_scenes}{Weight of "no shift" as the prior of the landscape's shifts, in scenes' worth of
+its average timing information (default 1).}
+
+\item{cluster_scenes}{Weight of the landscape's shift of the season-year as the prior of a cluster's
+shift, in scenes' worth of the cluster's average timing information (default 3): data-poor
+cluster-years stay near the landscape.}
+
+\item{min_info}{A season-year's spring (autumn) shift counts as determined when its information (the
+summed squared slopes of the typical curves at its observations, scene means) is at least this
+share of the median season-year's (default 0.2). Undetermined shifts (e.g. the spring of a
+season-year whose data start in summer) get the landscape's shift, or none for the landscape, and
+are left out when the shifts are centred.}
+
+\item{max_step}{Largest change (days) of a shift in one pass, so that the linearisation stays valid.}
 
 \item{passes}{Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
 typical curves on observations aligned by the current shifts (curve registration), so that the

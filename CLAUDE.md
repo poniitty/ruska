@@ -52,12 +52,36 @@ ruska starts from snowman's output files.
   observations (doy - shift; `refit_typical()`, same P-spline as stage 1, in chunks of 2000 px) and the
   shifts re-estimated, alternately. Shifts are per index (no joint timing across indices yet).
 - Stage 3 cluster priors (`cluster_priors()`): per cluster (0 = whole landscape) and season-year a spring
-  and an autumn shift (days, centred over years, weak prior sd 20) plus a smooth level anomaly (B-spline
-  k = 48, lambda 3, mu 0.01; lambda 3 vs 0.3 leaves the limbs to the timing: cluster-shift RMSE 2.1 vs
-  3.6 d), from precision-weighted, clipped (6 scales) departures; 6 linearised passes with registration
-  (change in pass 6 about 1.5 d); evenly spaced row blocks covering `max_pixels` = 1e5 px. A cluster-year
-  with fewer than 3 scenes falls back to cluster 0. `timing = FALSE` gives the level curves only (for the
-  additive model). Saved as priors.rds (`coef`, `timing`).
+  and an autumn shift (days) plus a smooth level anomaly (B-spline k = 48, lambda 1, mu 0.01), from
+  precision-weighted, clipped (6 scales) departures; evenly spaced row blocks covering `max_pixels` = 1e5
+  px. Shifts are estimated from NDVI (`timing_vars`) and used for all indices (mARI/PSRI/NIRv shifts did
+  not converge, changes 9-14 d per pass; every index still gets its own tau and own shifts in stage 4).
+  Priors are in scenes' worth of average timing information, because precision-weighted sums over
+  thousands of correlated pixels overstate information (standard errors came out ~0.1 d, and a prior sd
+  in days vanished): landscape towards 0 (`timing_scenes` 1), cluster towards the landscape's shift of
+  the year (`cluster_scenes` 3). A phase (spring/autumn) of a season-year is undetermined when its
+  information (summed scene means of squared slopes) is < `min_info` 0.2 of the median year's (e.g.
+  2015 spring at Kilpisjarvi: imagery starts 5 Aug 2015): it gets the landscape's shift (0 for the
+  landscape) and is left out of the centring over years. Passes: 6, steps capped at 10 d (`max_step`),
+  sign-flipping steps halved, every 3rd pass a landscape-wide linear extrapolation of the steps (ratio
+  <= 0.75, extra <= 5 d, only phases with info >= 0.5 of the median). Without these, 2016 (Sentinel-2A
+  only, almost no August-September data) drifted to +41 d spring / -55 d autumn and dragged the others
+  through the centring. A cluster-year with fewer than 3 scenes falls back to cluster 0.
+  `timing = FALSE` gives the level curves only (for the additive model). Saved as priors.rds (`coef`,
+  `timing`, `determined`, `info`, `history` of the passes).
+- Kilpisjarvi subset (150 x 150 px from the centre, 928 scenes, 2015-2026, 8 clusters): landscape NDVI
+  spring shifts converge to +-0.3 d by pass 6: late 2017 (+9), 2020 (+6), 2025 (+6); early 2024 (-10),
+  2026 (-11); autumn 2016 -18 d (few data, treat with care). Pixel curves follow early/late green-up;
+  shift maps follow the terrain. Honest held-out RMSE on 8 rows (NDVI / mARI; pixel lambda 100, mu
+  0.3-1): additive 0.0384 / 0.424; timing with level lambda 0.3: 0.0381 / 0.429 (2024 spring -7.7 d),
+  lambda 1: 0.0387 / 0.438 (-8.5 d), lambda 3: 0.0391 / 0.444 (-10 d). So flexible level curves predict a
+  little better but take part of the limb changes from the timing; synthetic (pure shifts) favours
+  lambda 3 (cluster-shift RMSE 2.1 vs 3.6 d at 0.3). Default 1. own_sd 10 or 20 predicted worse than 5.
+  Priors 7 min, pixel fit 8 min for 22 500 px on one core (2 for priors) here.
+- Calibration leak (fixed): the additive model's held-out errors used the stage-1 baselines, which were
+  fitted with the held-out observations; `calibrate_pixel_model()` now refits them without (the timing
+  model refits its typical curves itself). With the leak the additive model looked 10 % (NDVI) to 15 %
+  (mARI) better than the timing model; most of that was the leak.
 - Stage 4 pixel model (`fit_pixels()`, timing): y = typ(doy - shift) + b * A_c(s) + scale * g_y(s) + e,
   shift = tau * D_c + d_sp * h + d_au * (1 - h); tau shrunk to 1 (rho_tau 10), own shifts to 0 (own_sd 5 d),
   b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda) and shrunk (mu);

@@ -304,10 +304,26 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param vars Variables (must have been fitted in [screen_cube()]; default [default_indices()]).
 #' @param k Basis size of the season-year curves (see [year_basis()]).
 #' @param lambda,mu Smoothness and shrinkage of the level anomaly curves (relative to the amount of
-#'   data). Larger `lambda` leaves sharp changes on the green-up and senescence limbs to the timing
-#'   shifts.
+#'   data). Larger `lambda` leaves more of the changes on the green-up and senescence limbs to the
+#'   timing shifts (sharper timing); smaller `lambda` lets the level curves follow changes that are not
+#'   shifts (slightly better prediction at Kilpisjarvi, smaller shifts). Default 1, between the two.
 #' @param timing Estimate timing shifts (default TRUE).
 #' @param timing_sd Prior standard deviation (days) of the shifts (default 20; weak).
+#' @param timing_vars Variables from which the cluster shifts are estimated (default NDVI); the other
+#'   variables use the shifts of the first of them (timing is a property of the vegetation, and noisy
+#'   indices such as mARI determine it poorly). In [fit_pixels()], every variable still gets its own
+#'   sensitivity and pixel-level shifts.
+#' @param timing_scenes Weight of "no shift" as the prior of the landscape's shifts, in scenes' worth of
+#'   its average timing information (default 1).
+#' @param cluster_scenes Weight of the landscape's shift of the season-year as the prior of a cluster's
+#'   shift, in scenes' worth of the cluster's average timing information (default 3): data-poor
+#'   cluster-years stay near the landscape.
+#' @param min_info A season-year's spring (autumn) shift counts as determined when its information (the
+#'   summed squared slopes of the typical curves at its observations, scene means) is at least this
+#'   share of the median season-year's (default 0.2). Undetermined shifts (e.g. the spring of a
+#'   season-year whose data start in summer) get the landscape's shift, or none for the landscape, and
+#'   are left out when the shifts are centred.
+#' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
 #' @param passes Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
 #'   typical curves on observations aligned by the current shifts (curve registration), so that the
 #'   typical curve has the shape of one season rather than the blurred mean of shifted seasons.
@@ -325,8 +341,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   curves: cluster x season-year x basis coefficients per variable), `timing` (shifts in days: cluster
 #'   x season-year x spring/autumn per variable; cluster 0 first) and the settings.
 #' @export
-cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 3, mu = 0.01, timing = TRUE,
-                           timing_sd = 20, passes = 6, width = 10, min_n = 20, max_pixels = 1e5,
+cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 1, mu = 0.01, timing = TRUE,
+                           timing_vars = "ndvi", timing_sd = 20, timing_scenes = 1, cluster_scenes = 3,
+                           min_info = 0.2, max_step = 10, passes = 6, width = 10,
+                           min_n = 20, max_pixels = 1e5,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
   cube <- open_cube(cube)
@@ -354,6 +372,9 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 3, m
           sum(blocks$nrows) * cube$meta$ncol, " pixels), ", passes, if (passes > 1) " passes" else " pass")
   D <- lapply(vars, function(v) array(0, c(ncl + 1, ny, 2)))
   names(D) <- vars
+  history <- list()
+  timing_vars <- intersect(timing_vars, vars)
+  if (timing && !length(timing_vars)) timing_vars <- vars[1]
   for (pass in seq_len(passes)) {
     parts <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
       if (par) limit_gdal_cache()
@@ -368,20 +389,72 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, lambda = 3, m
     })
     names(st) <- vars
     rm(parts)
-    est <- lapply(vars, function(v) prior_solve(st[[v]], axis, ncl, k, lambda, mu, timing, timing_sd, min_n))
+    est <- lapply(vars, function(v) prior_solve(st[[v]], axis, ncl, k, lambda, mu, timing && v %in% timing_vars,
+                                                timing_sd, min_n, cluster_scenes, timing_scenes))
     names(est) <- vars
     if (timing) {
-      # shifts relative to the pixels' typical timing: centred over the season-years of every cluster
-      for (v in vars) est[[v]]$D <- sweep(est[[v]]$D, c(1, 3), apply(est[[v]]$D, c(1, 3), mean))
-      chg <- max(sapply(vars, function(v) max(abs(est[[v]]$D - D[[v]]))))
+      for (v in timing_vars) {
+        Dv <- est[[v]]$D
+        # shifts the data cannot determine (e.g. the spring of a season-year whose data start in summer):
+        # those of the landscape, or none for the landscape itself
+        info <- est[[v]]$info
+        bad <- array(FALSE, dim(info))
+        for (i in seq_len(ncl + 1)) for (h in 1:2) {
+          bad[i, , h] <- !(info[i, , h] >= min_info * stats::median(info[i, , h]) & info[i, , h] > 0)
+        }
+        for (h in 1:2) {
+          Dv[1, bad[1, , h], h] <- 0
+          for (i in seq_len(ncl) + 1) Dv[i, bad[i, , h], h] <- Dv[1, bad[i, , h], h]
+        }
+        # relative to the pixels' typical timing: centred over the determined season-years
+        for (i in seq_len(ncl + 1)) for (h in 1:2) {
+          ok <- !bad[i, , h]
+          if (any(ok)) Dv[i, ok, h] <- Dv[i, ok, h] - mean(Dv[i, ok, h])
+        }
+        for (h in 1:2) for (i in seq_len(ncl) + 1) Dv[i, bad[i, , h], h] <- Dv[1, bad[i, , h], h]
+        est[[v]]$D <- Dv
+        est[[v]]$determined <- !bad
+      }
+      for (v in setdiff(vars, timing_vars)) {
+        est[[v]]$D <- est[[timing_vars[1]]]$D
+        est[[v]]$determined <- est[[timing_vars[1]]]$determined
+      }
+      for (v in timing_vars) {
+        step <- est[[v]]$D - D[[v]]
+        step <- pmax(pmin(step, max_step), -max_step)
+        if (pass >= 3) {
+          prev <- history[[pass - 1]][[v]] - (if (pass > 1 && !is.null(history[[pass - 2]])) history[[pass - 2]][[v]] else 0)
+          # elements whose steps flip sign: damped
+          osc <- step * prev < 0
+          step[osc] <- step[osc] / 2
+          # the registration converges linearly (each step a roughly constant fraction of the previous
+          # one): every third pass, jump to the extrapolated limit, with one ratio for the landscape
+          if (pass %% 3 == 0) {
+            info <- est[[v]]$info
+            rel <- sweep(info, c(1, 3), apply(info, c(1, 3), stats::median), "/")
+            ok <- !osc & prev != 0 & is.finite(rel) & rel >= 0.5
+            r <- if (any(ok)) sum(step[ok] * prev[ok]) / sum(prev[ok]^2) else 0
+            r <- min(max(r, 0), 0.75)
+            if (r > 0.3) step[ok] <- step[ok] + pmax(pmin(step[ok] * r / (1 - r), 5), -5)
+          }
+        }
+        est[[v]]$D <- D[[v]] + step
+      }
+      for (v in setdiff(vars, timing_vars)) est[[v]]$D <- est[[timing_vars[1]]]$D
+      chg <- max(sapply(timing_vars, function(v) max(abs(est[[v]]$D - D[[v]]))))
+      history[[pass]] <- lapply(est, `[[`, "D")
       for (v in vars) D[[v]] <- est[[v]]$D
       message("  pass ", pass, ": largest change of a cluster shift ", round(chg, 1), " days")
     }
   }
   priors <- list(axis = axis, k = k, vars = vars, n_clusters = ncl,
                  coef = lapply(est, `[[`, "coef"), timing = if (timing) D else NULL,
+                 determined = if (timing) lapply(est, `[[`, "determined") else NULL,
+                 info = if (timing) lapply(est, `[[`, "info") else NULL, history = history,
                  N = lapply(st, `[[`, "N"),
-                 settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd,
+                 settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
+                                 timing_scenes = timing_scenes,
+                                 cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
                                  screen_args = screen_args), created = Sys.time())
   saveRDS(priors, file.path(cube$dir, "priors.rds"))
@@ -466,10 +539,12 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
 }
 
 # Internal: level curves and shifts of every cluster and season-year from the summed statistics
-prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n) {
+prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, cluster_scenes = 3,
+                        timing_scenes = 1) {
   ny <- length(axis$years)
   cf <- array(0, c(ncl + 1, ny, k))
   D <- array(0, c(ncl + 1, ny, 2))
+  info <- array(0, c(ncl + 1, ny, 2))
   pen <- year_penalty(k, lambda, mu)
   for (c0 in c(0, seq_len(ncl))) {
     i <- c0 + 1
@@ -489,17 +564,35 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n) 
       rhs <- crossprod(X, st$R[i, j])
       if (timing) {
         Tm <- cbind(st$T1[i, j], st$T2[i, j])
-        Att <- matrix(c(sum(st$T11[i, j]), sum(st$T12[i, j]), sum(st$T12[i, j]), sum(st$T22[i, j])), 2) +
-          diag(2) / timing_sd^2
+        Att <- matrix(c(sum(st$T11[i, j]), sum(st$T12[i, j]), sum(st$T12[i, j]), sum(st$T22[i, j])), 2)
+        # priors in scenes' worth of the cluster's average timing information (precision-weighted sums
+        # over thousands of correlated pixels overstate the information, so a prior in days would vanish):
+        # the landscape around no shift (`timing_scenes`), a cluster around the landscape's shift of the
+        # season-year (`cluster_scenes`), so that data-poor years stay near no shift or the landscape
+        use <- st$N[i, ] >= min_n & st$W[i, ] > 0
+        per_scene <- c(sum(st$T11[i, use]), sum(st$T22[i, use])) / max(1, sum(use))
+        if (c0 == 0) {
+          pD <- timing_scenes * per_scene + 1 / timing_sd^2
+          m0 <- c(0, 0)
+        } else {
+          pD <- cluster_scenes * per_scene + 1 / timing_sd^2
+          m0 <- D[1, yi, ]
+        }
+        Att <- Att + diag(pD)
         A <- rbind(cbind(A, crossprod(X, Tm)), cbind(crossprod(Tm, X), Att))
-        rhs <- c(rhs, sum(st$T1R[i, j]), sum(st$T2R[i, j]))
+        rhs <- c(rhs, sum(st$T1R[i, j]) + pD[1] * m0[1], sum(st$T2R[i, j]) + pD[2] * m0[2])
       }
       sol <- solve(A, rhs)
       cf[i, yi, ] <- sol[seq_len(k)]
-      if (timing) D[i, yi, ] <- sol[k + 1:2]
+      if (timing) {
+        D[i, yi, ] <- sol[k + 1:2]
+        # information on the shifts: summed scene means of the squared slopes (independent of how many
+        # pixels a scene has, which would make thousands of correlated pixels look independent)
+        info[i, yi, ] <- c(sum(st$T11[i, j] / sw), sum(st$T22[i, j] / sw))
+      }
     }
   }
-  list(coef = cf, D = D)
+  list(coef = cf, D = D, info = info)
 }
 
 # Internal: prior anomalies of every cluster (rows, cluster 0 first) at given scenes or days
@@ -917,6 +1010,22 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(1, 3, 10, 30),
     wt <- d$w
     wt[ho] <- 0
     scl <- rbind(scl, d$scale)
+    if (!timing) {
+      # the stage-1 baselines were fitted with the held-out observations: refit them without, so that
+      # the held-out errors are honest (the timing model refits its typical curves itself)
+      Xb <- cyclic_basis(cube$scenes$doy[cols], ss$k)
+      A0 <- matrix(cube$scenes$doy[cols], d$npix, length(cols), byrow = TRUE)
+      zh <- list()
+      for (v in vars) {
+        cf1 <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+        yv <- d$z[[v]] * d$scale[, v] + cf1 %*% t(Xb)
+        yt <- yv
+        yt[wt == 0] <- NA
+        cfh <- refit_typical(list(v = yt), wt, list(v = A0), ss$k, ss$lambda, ss$kappa)$v
+        zh[[v]] <- (yv - cfh %*% t(Xb)) / d$scale[, v]
+        zh[[v]][d$w == 0] <- 0
+      }
+    }
     if (timing) {
       dh <- d
       dh$w <- wt
@@ -933,9 +1042,9 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(1, 3, 10, 30),
                              robust = FALSE, width = priors$settings$width, keep_pred = TRUE)
         for (v in vars) sse[gi, v] <- sse[gi, v] + sum((yfull[[v]] - fit$pred[[v]])[ho]^2, na.rm = TRUE)
       } else {
-        fit <- pm_fit_core(d$z, Pfun, wt, Xy, jy, pen, rho, robust = FALSE, keep_pred = TRUE)
+        fit <- pm_fit_core(zh, Pfun, wt, Xy, jy, pen, rho, robust = FALSE, keep_pred = TRUE)
         for (v in vars) {
-          e <- (d$z[[v]] - fit$pred[[v]]) * d$scale[, v]
+          e <- (zh[[v]] - fit$pred[[v]]) * d$scale[, v]
           sse[gi, v] <- sse[gi, v] + sum(e[ho]^2, na.rm = TRUE)
         }
       }
