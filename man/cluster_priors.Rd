@@ -8,7 +8,8 @@ cluster_priors(
   cube,
   vars = default_indices(),
   k = 48,
-  lambda = 1,
+  k_level = 12,
+  lambda = 3,
   mu = 0.01,
   timing = TRUE,
   timing_vars = "ndvi",
@@ -19,6 +20,11 @@ cluster_priors(
   max_step = 10,
   passes = 6,
   width = 10,
+  typ_unimodal = c("ndvi", "nirv", "cire"),
+  typ_lambda = NULL,
+  typ_robust = 4,
+  level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
+  exclude_scenes = NULL,
   min_n = 20,
   max_pixels = 1e+05,
   uncertain_weight = 0.5,
@@ -33,12 +39,17 @@ cluster_priors(
 
 \item{vars}{Variables (must have been fitted in \code{\link[=screen_cube]{screen_cube()}}; default \code{\link[=default_indices]{default_indices()}}).}
 
-\item{k}{Basis size of the season-year curves (see \code{\link[=year_basis]{year_basis()}}).}
+\item{k}{Basis size of the pixels' own season-year curves in \code{\link[=fit_pixels]{fit_pixels()}} (see \code{\link[=year_basis]{year_basis()}}).}
+
+\item{k_level}{Basis size of the clusters' level anomaly curves (default 12, knots about 40 days apart):
+level anomalies are broad (a greener or browner summer), and a finer basis let them add wiggles
+to every pixel's curves.}
 
 \item{lambda, mu}{Smoothness and shrinkage of the level anomaly curves (relative to the amount of
 data). Larger \code{lambda} leaves more of the changes on the green-up and senescence limbs to the
-timing shifts (sharper timing); smaller \code{lambda} lets the level curves follow changes that are not
-shifts (slightly better prediction at Kilpisjarvi, smaller shifts). Default 1, between the two.}
+timing shifts; smaller \code{lambda} lets the level curves follow changes that are not shifts (at
+Kilpisjarvi lambda 0.3 predicted held-out observations 2 \% better than 3 but gave 25 \% smaller
+shifts). Default 3: smooth level anomalies, timing in the shifts.}
 
 \item{timing}{Estimate timing shifts (default TRUE).}
 
@@ -69,6 +80,23 @@ typical curves on observations aligned by the current shifts (curve registration
 typical curve has the shape of one season rather than the blurred mean of shifted seasons.}
 
 \item{width}{Width (days) of the transition between spring and autumn around a pixel's peak.}
+
+\item{typ_unimodal}{Variables whose typical curves must rise to a single peak within the season window
+and fall after it (default the greenness indices NDVI, NIRv and CIre): a penalty on wrong-signed
+coefficient differences removes wiggles on the summer plateau while keeping the limbs sharp.}
+
+\item{typ_lambda}{Smoothness of the typical curves (default: as in the screening).}
+
+\item{typ_robust}{Biweight constant for robust weights in the typical curves (NA for none).}
+
+\item{level_amplitude}{Variables whose level anomaly scales the pixel's seasonal amplitude (the
+typical curve above its winter level) instead of adding to it (default the greenness and moisture
+indices; with timing only): a greener or browner summer then follows each pixel's own curve,
+vanishes outside the season and adds no wiggles. The level curves are then relative changes of the
+amplitude (0.1 = 10 \% greener).}
+
+\item{exclude_scenes}{Scenes (row numbers of the cube's scene table) to leave out, for validation with
+whole held-out scenes (see \code{\link[=holdout_scenes]{holdout_scenes()}} and \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
 
 \item{min_n}{Smallest (weighted) number of observations of a cluster in a scene for the scene to
 be used.}

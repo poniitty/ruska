@@ -124,6 +124,20 @@ landscape-wide early spring moves a late snowbed's green-up at the snowbed's own
 curves are refitted on time-aligned observations (curve registration), so they keep the shape of one
 season instead of the blurred average of shifted seasons.
 
+The curves are meant to be realistic rather than to follow every observation. The typical curve of
+a greenness index has a single peak in the season (a shape constraint) and is fitted with robust
+weights, and a greener or browner summer scales the pixel's own seasonal amplitude instead of adding a
+free-form curve, so it vanishes outside the season and adds no wiggles. Peak value and peak day are
+therefore not driven by noise on the summer plateau. To check smoothing choices, hold out whole scenes
+rather than random observations:
+
+```r
+hs <- holdout_scenes(cube, share = 0.1)
+cluster_priors(cube, exclude_scenes = hs, workers = 8)
+calibrate_pixel_model(cube, vars = c("ndvi", "mari"), lambda = c(30, 100, 300), mu = c(0.3, 1, 3))
+cluster_priors(cube, workers = 8)              # then refit the priors with all scenes
+```
+
 In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
 estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
 observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`

@@ -78,13 +78,44 @@ ruska starts from snowman's output files.
   little better but take part of the limb changes from the timing; synthetic (pure shifts) favours
   lambda 3 (cluster-shift RMSE 2.1 vs 3.6 d at 0.3). Default 1. own_sd 10 or 20 predicted worse than 5.
   Priors 7 min, pixel fit 8 min for 22 500 px on one core (2 for priors) here.
+- Smooth, realistic curves (agreed 2026-12-01): the maintainer wants robustness and realism, not a close
+  fit; a typical year has no wiggles, and years differ by earlier/later or faster/slower green-up and
+  senescence and overall lower/higher greenness. Wiggles had two sources: (1) the typical curve, refitted
+  with the stage-1 settings (36 knots, light penalty, tuned for screening) and without robust weights
+  (Kilpisjarvi typical NDVI curves: 4.2 turning points in the season window); (2) the cluster level
+  curves (48 knots), which added about 1.4 turning points to every season-year curve; the pixels' own
+  g_y (lambda 100) added nothing. Fixes:
+  - `refit_typical()`: shape constraint for greenness indices (`typ_unimodal` = ndvi, nirv, cire): one
+    peak in the season window, via an iterated penalty on wrong-signed coefficient differences in season
+    order (Bollaerts, Claeskens & Eilers 2006; monotone B-spline coefficients give a monotone curve; up
+    to 6 iterations, a penalised difference stays penalised); robust biweight weights (c 4, 2 rounds);
+    a stiffer second-difference penalty blunted the limbs instead (toy: error 0.014 -> 0.031 at lambda
+    0.3), so smoothness comes from shape and robustness. Per-pixel systems solved with a loop over base
+    chol() (2.5x faster than the batched version at k 36). Kilpisjarvi: 1.00 turning point.
+  - Level anomalies of greenness/moisture indices (`level_amplitude` = ndvi, nirv, ndmi, cire) scale the
+    pixel's seasonal amplitude: level term = a_c(s) * (typ(doy - shift) - winter level), so they follow
+    the pixel's own limbs, vanish outside the season and cannot add wiggles of their own; colour indices
+    stay additive. Own basis `k_level` (default 24, knots ~17 d apart) instead of k = 48; lambda 3.
+  - Validation with whole held-out scenes (`holdout_scenes()`, `cluster_priors(exclude_scenes = )`,
+    `calibrate_pixel_model(scenes = )`): random held-out points sit in scenes the model has seen, so
+    level curves that follow scene-wide artefacts (haze, illumination, atmospheric correction) look
+    predictive. Kilpisjarvi, 37 held-out scenes, NDVI / mARI: additive k_level 48 0.0370 / 0.376;
+    amplitude 48: 0.0374 / 0.379; 24: 0.0378 / 0.367; 12: 0.0381 / 0.364; additive 12: 0.0386 / 0.365.
+    With random hold-out the ranking looked very different (amplitude 12: 0.0415 / 0.472 vs 0.0389 /
+    0.437 old), i.e. the fine level structure was largely scene artefacts (clearly for mARI).
+    Season-year curve turning points: old 3.7, amplitude 48: 2.4, 24: 2.1, 12: 1.9. Between-year SD of
+    peak NDVI and peak day barely changed (0.037-0.040, 6.6-7.5 d).
+  - Defaults now: cluster level lambda 3, k_level 24; pixel lambda 100, mu 1 (Kilpisjarvi calibration);
+    priors run the non-timing variables only in the final pass (5x cheaper). Synthetic: peak RMSE 0.0091,
+    peak_doy 1.6 d, up/down_doy 2.2 d.
 - Calibration leak (fixed): the additive model's held-out errors used the stage-1 baselines, which were
   fitted with the held-out observations; `calibrate_pixel_model()` now refits them without (the timing
   model refits its typical curves itself). With the leak the additive model looked 10 % (NDVI) to 15 %
   (mARI) better than the timing model; most of that was the leak.
 - Stage 4 pixel model (`fit_pixels()`, timing): y = typ(doy - shift) + b * A_c(s) + scale * g_y(s) + e,
   shift = tau * D_c + d_sp * h + d_au * (1 - h); tau shrunk to 1 (rho_tau 10), own shifts to 0 (own_sd 5 d),
-  b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda) and shrunk (mu);
+  b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda, default 100) and
+  shrunk (mu, default 1); with amplitude levels the level term is b * a_c(s) * (typ - winter level);
   g_y and the own shifts of a year solved jointly (bordered banded system: Schur complement on the 2
   shift columns), (tau, b) per pixel; 2 rounds (refit typical, 2 GN steps, robust reweighting between),
   uncertain observations weight 0.5. The additive model (`timing = FALSE`, priors without timing) is

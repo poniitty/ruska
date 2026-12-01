@@ -7,10 +7,11 @@
 calibrate_pixel_model(
   cube,
   vars = "ndvi",
-  lambda = c(1, 3, 10, 30),
-  mu = c(0.1, 0.3, 1, 3, 10),
+  lambda = c(10, 30, 100, 300),
+  mu = c(0.1, 0.3, 1, 3),
   n_rows = 10,
   holdout = 0.1,
+  scenes = NULL,
   rho = 10,
   timing = NULL,
   own_sd = 5,
@@ -26,7 +27,12 @@ calibrate_pixel_model(
 
 \item{n_rows}{Number of randomly chosen rows (default 10).}
 
-\item{holdout}{Share of kept observations held out (default 0.1).}
+\item{holdout}{Share of kept observations held out at random (default 0.1), unless \code{scenes} is given.}
+
+\item{scenes}{Scenes to hold out whole (default: those the priors left out, \code{exclude_scenes} of
+\code{\link[=cluster_priors]{cluster_priors()}}). Random held-out observations sit in scenes the model has seen, so level curves
+that follow scene-wide artefacts (haze, illumination) look predictive; whole held-out scenes, with
+priors estimated without them, test what matters for gaps in the data.}
 
 \item{rho}{Shrinkage of \code{b} (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
 
