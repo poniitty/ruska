@@ -107,7 +107,17 @@ plot(m[["2022_spring_shift"]])                 # days later (+) or earlier (-) t
 plot(m[["2022_mean"]] - m[["typical_mean"]])   # season-mean NDVI anomaly of 2022
 
 pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and observations
+
+site_report(cube)                              # data per season-year, convergence, drops, warnings, plots
 ```
+
+`site_report()` is the first thing to look at for a new site. It tabulates every season-year (scenes,
+kept observations per pixel, landscape shifts, level and peak anomalies, share of pixels with abrupt
+drops), the clusters and the convergence of the shifts, writes a few plots (`report/` in the cube
+directory: data and shifts per year, drops, maps of the clusters and typical curves, spring shift maps)
+and lists warnings in plain language: shifts still changing, undetermined phases, data-poor years,
+drops in more than 1 % of the pixels (a possible outbreak or frost event), small clusters, many
+whole-scene flags.
 
 `memmax` (GB per worker, default 2) sets the block size of `cluster_priors()` and `fit_pixels()`; with
 `w` workers plan for about `w * memmax + 4` GB in the session (e.g. 8 workers and `memmax = 3` in a
