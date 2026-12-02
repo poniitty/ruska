@@ -48,6 +48,17 @@ clamp <- function(x, lo, hi) pmin(pmax(x, lo), hi)
                         "carotenoid / chlorophyll ratio, yellowing"),
     fun = function(b) safe_div(b$B04 - b$B02, b$B06, eps = 0.01)
   ),
+  ari = list(
+    bands = c("B03", "B05"),
+    group = "autumn",
+    description = paste("Anthocyanin reflectance index 1/B03 - 1/B05 (Gitelson et al. 2001); reddening without",
+                        "mARI's NIR factor, which makes mARI follow canopy density. NA for dark pixels"),
+    fun = function(b) {
+      out <- 1 / b$B03 - 1 / b$B05
+      out[!is.finite(out) | b$B03 < 0.01 | b$B05 < 0.01] <- NA
+      out
+    }
+  ),
   mari = list(
     bands = c("B03", "B05", "B07"),
     group = "autumn",

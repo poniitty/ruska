@@ -21,6 +21,7 @@ cluster_priors(
   passes = 6,
   width = 10,
   typ_unimodal = c("ndvi", "nirv", "cire"),
+  typ_valley = c("psri", "mari", "ari"),
   typ_lambda = NULL,
   typ_robust = 4,
   level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
@@ -85,6 +86,10 @@ typical curve has the shape of one season rather than the blurred mean of shifte
 \item{typ_unimodal}{Variables whose typical curves must rise to a single peak within the season window
 and fall after it (default the greenness indices NDVI, NIRv and CIre): a penalty on wrong-signed
 coefficient differences removes wiggles on the summer plateau while keeping the limbs sharp.}
+
+\item{typ_valley}{Variables whose typical curves fall to a summer minimum, rise to one autumn maximum
+(in the later half of the season window) and fall after it (default the autumn colour indices PSRI
+and mARI): removes summer bumps while keeping the autumn colour peak sharp.}
 
 \item{typ_lambda}{Smoothness of the typical curves (default: as in the screening).}
 

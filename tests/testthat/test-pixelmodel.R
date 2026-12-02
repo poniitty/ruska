@@ -153,3 +153,39 @@ test_that("pixel models write the drops layer", {
   expect_true(file.exists(f))
   expect_equal(names(terra::rast(f))[1:3], c("2021_drop_doy", "2021_drop_size", "2021_drop_n"))
 })
+
+test_that("colour metrics measure the autumn colour relative to the pixel's mid-summer", {
+  sg <- seq(100, 280, by = 1)
+  bump <- function(c0, h, w) h * exp(-((sg - c0) / w)^2)
+  cv <- rbind(0.05 + bump(240, 0.2, 10),          # clear colour peak
+              0.05 + bump(240, 0.002, 10),        # almost none
+              0.05 + 0.2 / (1 + exp(-(sg - 240) / 5)))   # colour that does not fade within the window
+  m <- ruska:::colour_metrics(cv, sg, start_doy = 1, ref = rep(180, 3), min_amp = 0.01)
+  expect_equal(unname(m[1, "peak_doy"]), 240)
+  expect_equal(unname(m[1, "amp"]), 0.2, tolerance = 1e-3)
+  expect_equal(unname(m[1, c("up_doy", "down_doy")]), c(232, 248), tolerance = 1)
+  expect_true(is.na(m[2, "peak_doy"]))
+  expect_lt(m[2, "amp"], 0.01)
+  expect_true(is.na(m[3, "down_doy"]) && !is.na(m[3, "up_doy"]))
+})
+
+test_that("autumn colour curves get one summer minimum and one autumn maximum", {
+  set.seed(5)
+  n <- 200
+  doy <- sort(runif(n, 150, 290))
+  truth <- function(d) 0.05 + 0.12 / (1 + exp(-(d - 245) / 6)) * (1 - 1 / (1 + exp(-(d - 275) / 4)))
+  w <- matrix(rbinom(4 * n, 1, 0.5), 4) * 1
+  Y <- matrix(truth(rep(doy, each = 4)) + rnorm(4 * n, 0, 0.02), 4)
+  Y[w == 0] <- NA
+  sh <- list(unimodal = character(0), valley = "psri", start_doy = 31, window = c(120, 260))
+  cf <- ruska:::refit_typical(list(psri = Y), w, list(psri = matrix(doy, 4, n, byrow = TRUE)), shape = sh,
+                              robust = 4)$psri
+  Xg <- ruska:::cyclic_basis(150:290, 36)
+  tp <- apply(cf %*% t(Xg), 1, function(v) {
+    d <- diff(v)
+    sum(diff(sign(d[abs(d) > 1e-5])) != 0)
+  })
+  expect_true(all(tp <= 2))
+  m <- terra::rast(file.path(test_cube$dir, "metrics_psri.tif"))
+  expect_true(all(c("typical_summer", "typical_amp", "2021_amp", "2022_up_doy", "2022_days") %in% names(m)))
+})

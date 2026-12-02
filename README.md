@@ -151,6 +151,18 @@ d <- terra::rast(file.path(cube$dir, "drops.tif"))
 plot(d[["2023_drop_size"]])
 ```
 
+For the autumn colour indices (PSRI for yellowing, mARI for reddening) the metrics describe the colour
+season relative to each pixel's own mid-summer (the day of its NDVI peak that year): `summer`, `peak`,
+`peak_doy`, the colour intensity `amp` (peak minus summer) and `amp_rel` (relative to the summer level,
+comparable across canopy densities), `up_doy` and `down_doy` (above half the intensity) and `days`.
+Colour timing is reported only where there is clear colour; the intensity is reported everywhere.
+
+```r
+mp <- terra::rast(file.path(cube$dir, "metrics_psri.tif"))
+mm <- terra::rast(file.path(cube$dir, "metrics_mari.tif"))
+plot(log2(mp[["typical_amp"]] / mm[["typical_amp_rel"]]))   # yellow (+) vs red (-), up to a constant
+```
+
 In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
 estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
 observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
