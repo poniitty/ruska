@@ -26,7 +26,9 @@ ruska starts from snowman's output files.
 
 ## Design decisions (agreed with the maintainer)
 
-- Natural landscapes; abrupt changes (clear-cuts, fires) are flagged and excluded, not modelled.
+- Natural landscapes; abrupt changes (defoliation, frost, fires, clear-cuts) are flagged, and the curves
+  follow the realised dynamics (see "Drops stay in the curves"); a permanent change (fire, clear-cut)
+  still breaks the assumption of one typical year per pixel.
 - Works across biomes and hemispheres: no calendar-year assumptions; time is continuous and
   season-years are defined afterwards per landscape (start at the landscape NDVI minimum).
 - No climate data in the phenology model (to avoid circularity in later analyses). Snow is used only
@@ -308,6 +310,16 @@ ruska starts from snowman's output files.
   in 28 / 13 / 0 % of the damaged pixels, which then hid the damage from the curves); undamaged
   pixel-year peak anomaly RMSE 0.0028 / 0.0031 / 0.0034. Kilpisjarvi scene hold-out (37 scenes, lambda
   100): NDVI 0.0376 / 0.0371 / 0.0370, mARI 0.369 / 0.371 / 0.373. So 0.1.
+- Drops stay in the curves (maintainer, 2026-12-02: "model the realised index dynamics whatever the reason;
+  record flags, but the effects must stay in the annual curves"; this replaces "flagged and excluded").
+  `fit_pixels(drop_exclude = FALSE)` default: detected drop observations keep full weight in round 2
+  (exempt from the robust biweight, which treated them as outliers) and their pixel-year's data get
+  `drop_boost` 10 x weight against the g_y smoothness/shrinkage (and own-shift priors), so the smooth
+  curve follows the abrupt drop. Synthetic defoliation (s2d, 2023, day 190, just after the peak; true
+  damaged season mean 0.442, peak 0.711; undamaged 0.554 / 0.721): excluded 0.522 / 0.701 (RMSE 0.087),
+  kept boost 1 0.452 / 0.608 (smeared drop lowers the peak), boost 10 0.442 / 0.683 (RMSE 0.007), boost 30
+  0.440 / 0.695. Detection 159 / 166 with mu 0.1 (was 166 at mu 1). `drop_exclude = TRUE` keeps the
+  old undamaged-phenology option. Cluster levels stay robust (a damaged patch must not move its cluster).
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.

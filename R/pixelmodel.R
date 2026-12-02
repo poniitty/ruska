@@ -985,15 +985,23 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   0.5); the intensity (`amp`) is reported everywhere.
 #' @param n_draws Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 #'   for none; timing model only).
+#' @param drop_exclude Leave the observations of a detected drop out of the season-year curves, so that
+#'   the curves and metrics describe the undamaged phenology (default FALSE: the curves follow the
+#'   realised dynamics, damage included, and the drop is only recorded in `drops.tif`; its observations
+#'   are also exempt from the robust down-weighting, which would otherwise treat them as outliers).
+#' @param drop_boost In a pixel-year with a drop (and `drop_exclude = FALSE`), the data get this many
+#'   times their weight against the smoothness and shrinkage of the pixel's own curve, so that the curve
+#'   follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
+#'   after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
+#'   0.442 / 0.683.
 #' @param drop_recover A run of low observations after which the index recovers within this many days
 #'   (two kept observations back near the level before the run) is not a drop but contamination that
 #'   slipped through the screening (default 20; 0 to switch off).
 #' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
-#'   season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
-#'   second round, so the curves describe the undamaged phenology, and the drop is written to
-#'   `drops.tif`. NULL `drop_var` for none.
+#'   season-year, is flagged (e.g. defoliation or frost damage) and written to `drops.tif`; the curves
+#'   follow it unless `drop_exclude`. NULL `drop_var` for none.
 #' @param uncertain_weight Weight of observations kept as uncertain (default: as in the priors).
 #' @param robust One robust reweighting (default TRUE).
 #' @param step Spacing (days) of the daily grid for the metrics.
@@ -1007,7 +1015,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
-                       colour_min = 0.5,
+                       drop_exclude = FALSE, drop_boost = 10, colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1078,7 +1086,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timi
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
-                   drop_pre = drop_pre, drop_recover = drop_recover, colour_min = colour_min, n_draws = n_draws,
+                   drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
+                   colour_min = colour_min, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()

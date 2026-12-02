@@ -18,6 +18,8 @@ fit_pixels(
   drop_min = 3,
   drop_pre = 2,
   drop_recover = 20,
+  drop_exclude = FALSE,
+  drop_boost = 10,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -52,13 +54,23 @@ Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 
 \item{drop_var, drop_k, drop_min, drop_pre}{Abrupt drops (with timing and \code{robust}): after the first
 fitting round, a run of at least \code{drop_min} kept observations of \code{drop_var} (default NDVI) more than
 \code{drop_k} robust residual scales of the pixel's fit below it, after at least \code{drop_pre} normal observations in the same
-season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
-second round, so the curves describe the undamaged phenology, and the drop is written to
-\code{drops.tif}. NULL \code{drop_var} for none.}
+season-year, is flagged (e.g. defoliation or frost damage) and written to \code{drops.tif}; the curves
+follow it unless \code{drop_exclude}. NULL \code{drop_var} for none.}
 
 \item{drop_recover}{A run of low observations after which the index recovers within this many days
 (two kept observations back near the level before the run) is not a drop but contamination that
 slipped through the screening (default 20; 0 to switch off).}
+
+\item{drop_exclude}{Leave the observations of a detected drop out of the season-year curves, so that
+the curves and metrics describe the undamaged phenology (default FALSE: the curves follow the
+realised dynamics, damage included, and the drop is only recorded in \code{drops.tif}; its observations
+are also exempt from the robust down-weighting, which would otherwise treat them as outliers).}
+
+\item{drop_boost}{In a pixel-year with a drop (and \code{drop_exclude = FALSE}), the data get this many
+times their weight against the smoothness and shrinkage of the pixel's own curve, so that the curve
+follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
+after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
+0.442 / 0.683.}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default

@@ -444,15 +444,36 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       rm(yv, Tc, P, Afr, zw, q, Tq)
     }
     if (!last && !is.null(drops) && exists("e_drop", inherits = FALSE)) {
-      # abrupt drops found after the first round are excluded from the second
+      # abrupt drops found after the first round
       dd <- detect_drops(e_drop, W0 > 0, d$scale[, drops$var], axis, cols, jy, k = drops$k,
                          min_n = drops$min_n, pre = drops$pre, high = high_drop, val = val_drop,
                          recover = if (is.null(drops$recover)) 20 else drops$recover)
-      W0[dd$flag] <- 0
+      # by default a drop is real dynamics: its observations stay in the season-year curves at full
+      # weight (exempt from the robust down-weighting, which would treat them as outliers); with
+      # `exclude` the curves describe the undamaged phenology instead
+      drop_exclude <- isTRUE(drops$exclude)
+      if (drop_exclude) W0[dd$flag] <- 0
+      drop_flag <- dd$flag
       drop_out <- dd[c("doy", "size", "n")]
       rm(e_drop, high_drop, val_drop)
     }
-    if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
+    if (!last) {
+      W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
+      if (exists("drop_flag", inherits = FALSE) && !isTRUE(drops$exclude)) {
+        W[drop_flag] <- W0[drop_flag]
+        # a drop is abrupt: in its pixel-year the data get `boost` times the weight against the smoothness
+        # and shrinkage priors, so that the curve can follow the drop instead of smearing it over weeks
+        boost <- if (is.null(drops$boost)) 1 else drops$boost
+        if (boost != 1) {
+          for (y in seq_len(ny)) {
+            j <- jy[[y]]
+            if (!length(j)) next
+            rows <- which(rowSums(drop_flag[, j, drop = FALSE]) > 0)
+            if (length(rows)) W[rows, j] <- W[rows, j] * boost
+          }
+        }
+      }
+    }
   }
   list(par = par, w = W, pred = pred, drops = if (exists("drop_out", inherits = FALSE)) drop_out else NULL,
        post = post_out)
@@ -771,7 +792,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
     dset <- if (!is.null(settings$drop_var) && settings$drop_var %in% vars) {
       list(var = settings$drop_var, k = settings$drop_k, min_n = settings$drop_min, pre = settings$drop_pre,
-           recover = settings$drop_recover)
+           recover = settings$drop_recover, exclude = isTRUE(settings$drop_exclude),
+           boost = if (is.null(settings$drop_boost)) 1 else settings$drop_boost)
     }
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
