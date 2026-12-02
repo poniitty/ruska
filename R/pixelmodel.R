@@ -442,6 +442,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            start_doy = axis$start_doy,
                            window = axis$window),
               robust = typ_robust)
+  t_start <- Sys.time()
   for (pass in seq_len(passes)) {
     # the shifts need only the timing variables; the others' level curves only the final pass
     pv <- if (timing && pass < passes - 1) timing_vars else vars
@@ -538,8 +539,9 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
       chg_r <- if (nt >= 4) max(sapply(timing_vars, function(v) max(abs((est[[v]]$D - D[[v]])[, , 3:4])))) else NA
       history[[pass]] <- lapply(est, `[[`, "D")
       for (v in vars) D[[v]] <- est[[v]]$D
-      message("  pass ", pass, ": largest change of a cluster shift ", round(chg, 1), " days",
-              if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)))
+      message("  pass ", pass, " of ", passes, ": largest change of a cluster shift ", round(chg, 1), " days",
+              if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)), " (",
+              format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
     }
   }
   priors <- list(axis = axis, k = k, k_level = k_level, vars = vars, n_clusters = ncl, amplitude = amplitude,
@@ -1077,9 +1079,12 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   on.exit(restore(), add = TRUE)
   nw <- max(1, future::nbrOfWorkers())
   par <- nw > 1
-  message("Pixel models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows")
+  message("Pixel models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw,
+          " at a time")
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
-  for (bt in batches) {
+  t_start <- Sys.time()
+  for (bi in seq_along(batches)) {
+    bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
       if (par) limit_gdal_cache()
       if (timing) {
@@ -1099,6 +1104,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
       if (detect) terra::writeValues(out_d, res[[i]]$drops, blocks$row[b], blocks$nrows[b])
     }
     rm(res)
+    progress_message("  ", max(bt), " of ", nrow(blocks), " blocks", t_start = t_start, frac = max(bt) / nrow(blocks))
   }
   for (v in vars) {
     terra::writeStop(out_m[[v]])
@@ -1361,4 +1367,17 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(10, 30, 100, 3
   med <- apply(scl, 2, stats::median, na.rm = TRUE)
   out <- cbind(grid, rmse, rel = rowMeans(sweep(rmse, 2, med, "/")))
   out[order(out$rel), , drop = FALSE]
+}
+
+# Internal: progress of a long loop with the time elapsed and an estimate of the time left
+progress_message <- function(..., t_start, frac) {
+  el <- as.numeric(Sys.time() - t_start, units = "mins")
+  left <- if (frac > 0 && frac < 1) paste0(", about ", format_minutes(el / frac - el), " left") else ""
+  message(..., " done (", format_minutes(el), left, ")")
+}
+
+format_minutes <- function(m) {
+  if (m < 1) return(paste0(round(m * 60), " s"))
+  if (m < 90) return(paste0(round(m), " min"))
+  paste0(round(m / 60, 1), " h")
 }

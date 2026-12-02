@@ -128,6 +128,8 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
                       sum_tblue = numeric(ns))
   nw <- max(1, future::nbrOfWorkers())
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
+  message("Screening: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
+  t_start <- Sys.time()
   for (bt in batches) {
     res <- future.apply::future_lapply(bt, function(b) {
       screen_block(cube, blocks$row[b], blocks$nrows[b], bands = bands, indices = indices,
@@ -145,6 +147,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
       stats <- stats + r$stats
     }
     rm(res)
+    progress_message("  ", max(bt), " of ", nrow(blocks), " blocks", t_start = t_start, frac = max(bt) / nrow(blocks))
   }
   terra::writeStop(scr)
   terra::writeStop(tbl)
