@@ -90,7 +90,7 @@ solve_spd_rows <- function(G, rhs, k) {
 # For metrics the curve should be one smooth season, not follow the noise: `shape` (list: `unimodal`,
 # the variables whose curves must rise to one peak in the season window and fall after it, e.g. NDVI;
 # `start_doy` and `window` of the season axis; `weight`) adds a penalty on coefficient differences of the
-# wrong sign (rising after the peak, falling before it), iterated (Bollaerts, Claeskens & Eilers 2006);
+# wrong sign (rising after the peak, falling before it), iterated (Bollaerts, Eilers & van Mechelen 2006);
 # for cubic B-splines monotone coefficients give a monotone curve. `robust` (biweight constant, or NA)
 # down-weights observations far from the curve, iterated.
 refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 365.25, chunk = 2000,

@@ -90,7 +90,7 @@ ruska starts from snowman's output files.
   g_y (lambda 100) added nothing. Fixes:
   - `refit_typical()`: shape constraint for greenness indices (`typ_unimodal` = ndvi, nirv, cire): one
     peak in the season window, via an iterated penalty on wrong-signed coefficient differences in season
-    order (Bollaerts, Claeskens & Eilers 2006; monotone B-spline coefficients give a monotone curve; up
+    order (Bollaerts, Eilers & van Mechelen 2006; monotone B-spline coefficients give a monotone curve; up
     to 6 iterations, a penalised difference stays penalised); robust biweight weights (c 4, 2 rounds);
     a stiffer second-difference penalty blunted the limbs instead (toy: error 0.014 -> 0.031 at lambda
     0.3), so smoothness comes from shape and robustness. Per-pixel systems solved with a loop over base
