@@ -175,7 +175,26 @@ plot(log2(mp[["typical_amp"]] / mm[["typical_amp_rel"]]))   # yellow (+) vs red 
 
 In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
 estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
-observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
+observations within the season window) and standard errors (`uncertainty_<index>.tif`). The standard
+errors come from posterior draws of each pixel-year's own shifts and level curve: every draw rebuilds
+the year's curve and its metrics, and their spread is the standard error (e.g. `2022_up_doy_se`). The
+data shares (`2022_spring_share`, `2022_autumn_share`, `2022_level_share`) say how much of the
+pixel-year comes from its own observations rather than its cluster: near 0, the year's anomaly at that
+pixel is essentially the cluster's. The standard errors describe pixel-level precision given the
+cluster's estimates, not errors shared by a whole cluster-year, and they make good weights for trends.
+
+```r
+u <- terra::rast(file.path(cube$dir, "uncertainty_ndvi.tif"))
+plot(u[["2022_up_doy_se"]])                    # standard error of the green-up day in 2022 (days)
+plot(u[["2022_spring_share"]])                 # 0 = cluster prior only, 1 = pixel's own data
+```
+
+Experimental options of `cluster_priors()`: `rates = TRUE` also estimates the *speed* of green-up and
+senescence of every cluster and season-year (a spring rate of 0.1 stretches the green-up by about 10 %
+around its half-way day), and `scene_offsets = TRUE` removes small scene-wide artefacts that the
+screening lets through. Neither improved the Kilpisjarvi results (see their help pages), so both are off
+by default; they may pay off at sites where years differ strongly in the speed of the season or where
+scenes carry strong artefacts. Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
 and `down_doy` (half-way between the season-edge value and the peak), `spring_shift` and
 `autumn_shift` (days), and the same curve metrics for the typical curve (`typical_*`). The additive
 model of earlier versions remains available with `cluster_priors(timing = FALSE)` and

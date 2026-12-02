@@ -120,14 +120,16 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
   gmax <- p$gmax * if (isTRUE(ye$drought)) (1 - p$drought) else 1
   eos <- tm$eos
   sos <- tm$sos
-  leaf <- gmax * logistic((doy - sos) / 5) * (1 - logistic((doy - (eos + p$fall)) / 4))
+  r_sp <- if (is.null(ye$spring_rate) || is.na(ye$spring_rate)) 1 else ye$spring_rate
+  r_au <- if (is.null(ye$autumn_rate) || is.na(ye$autumn_rate)) 1 else ye$autumn_rate
+  leaf <- gmax * logistic((doy - sos) / (5 * r_sp)) * (1 - logistic((doy - (eos + p$fall)) / (4 * r_au)))
   ev <- timing$events
   if (!is.null(ev) && nrow(ev) && any(ev$year == yr)) {
     e <- ev[ev$year == yr, , drop = FALSE]
     i <- match(e$cell, p$cell)
     leaf[i] <- leaf[i] * (1 - e$severity * logistic((doy - e$doy) / 2))
   }
-  col <- logistic((doy - eos) / 4)
+  col <- logistic((doy - eos) / (4 * r_au))
   green <- leaf * (1 - col)
   colour <- leaf * col
   bg <- 1 - leaf
@@ -184,6 +186,10 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   vegetation by about 0.02) and all bands are scaled by 1 + a normal error with a fifth of it. Too
 #'   weak for the screening, such errors are what the scene offsets of [cluster_priors()] absorb. The
 #'   errors are in `truth$scenes` (`path`, `gain`).
+#' @param rate_sd Year-to-year differences in the speed of green-up and senescence (default 0, none): in
+#'   every season-year the time scales of green-up and of senescence and colouring are multiplied by
+#'   exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
+#'   green-up 20 % faster or slower). The factors are in `truth$years` (`spring_rate`, `autumn_rate`).
 #' @param seed Random seed.
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
 #'   parameters), `years` (landscape spring and autumn shifts in days, drought year), `timing`
@@ -193,7 +199,8 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   3 cloud shadow, 4 haze, 5 snow, 6 water, 7 no data, 8 atmospheric over-correction) and the grid.
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
-                             revisit = 2, drought_year = NULL, defoliation = NULL, scene_noise = 0, seed = 1) {
+                             revisit = 2, drought_year = NULL, defoliation = NULL, scene_noise = 0, rate_sd = 0,
+                             seed = 1) {
   set.seed(seed)
   if (is.null(drought_year)) drought_year <- years[ceiling(length(years) / 2)]
   n <- nrow * ncol
@@ -254,6 +261,13 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     }
   }
   timing$events <- events
+  # year-to-year differences in the speed of green-up and senescence (only drawn when asked for, so
+  # other sites are unchanged): the logistic scales of the year are multiplied by exp(N(0, rate_sd)),
+  # landscape-wide, around the unchanged half-way days
+  if (rate_sd > 0) {
+    yrs$spring_rate <- round(exp(stats::rnorm(ny, 0, rate_sd)), 2)
+    yrs$autumn_rate <- round(exp(stats::rnorm(ny, 0, rate_sd)), 2)
+  }
 
   # --- acquisitions ----------------------------------------------------------
   all_days <- seq(as.Date(paste0(min(years), "-01-01")), as.Date(paste0(max(years), "-12-31")), by = 1)

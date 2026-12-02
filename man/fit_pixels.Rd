@@ -87,9 +87,11 @@ and variable is modelled as
 \itemize{
 \item \code{typ} is the pixel's typical curve, refitted on observations aligned by their shifts (curve
 registration), so it has the shape of one season;
-\item \code{D_c} is the spring/autumn shift of the pixel's cluster in the season-year (\code{\link[=cluster_priors]{cluster_priors()}}),
-\code{tau} the pixel's sensitivity to it (shrunk to 1), and the own shifts (days; shrunk to 0 with
-prior standard deviation \code{own_sd}) apply before (\code{h} = 1) and after (\code{h} = 0) the pixel's peak;
+\item \code{D_c} is the timing of the pixel's cluster in the season-year (\code{\link[=cluster_priors]{cluster_priors()}}): its spring and
+autumn shifts and, with rates, the stretching of the pixel's green-up and senescence around their
+half-way days (slower or faster limbs); \code{tau} is the pixel's sensitivity to it (shrunk to 1), and
+the own shifts (days; shrunk to 0 with prior standard deviation \code{own_sd}) apply before (\code{h} = 1)
+and after (\code{h} = 0) the pixel's peak;
 \item \code{A_c} is the cluster's level anomaly, \code{b} the pixel's sensitivity to it (shrunk to 1), and \code{g_y}
 the pixel's own remaining anomaly, a smooth curve shrunk towards zero.
 }

@@ -14,6 +14,7 @@ simulate_s2_site(
   drought_year = NULL,
   defoliation = NULL,
   scene_noise = 0,
+  rate_sd = 0,
   seed = 1
 )
 }
@@ -41,6 +42,11 @@ haze spectrum, whose blue reflectance is 0.07; e.g. 0.1 shifts blue by about 0.0
 vegetation by about 0.02) and all bands are scaled by 1 + a normal error with a fifth of it. Too
 weak for the screening, such errors are what the scene offsets of \code{\link[=cluster_priors]{cluster_priors()}} absorb. The
 errors are in \code{truth$scenes} (\code{path}, \code{gain}).}
+
+\item{rate_sd}{Year-to-year differences in the speed of green-up and senescence (default 0, none): in
+every season-year the time scales of green-up and of senescence and colouring are multiplied by
+exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
+green-up 20 \% faster or slower). The factors are in \code{truth$years} (\code{spring_rate}, \code{autumn_rate}).}
 
 \item{seed}{Random seed.}
 }

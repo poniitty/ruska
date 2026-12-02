@@ -50,6 +50,8 @@ than 3 days) in the last pass;
 undetermined spring or autumn phases; landscape shifts beyond 20 days; season-years whose median
 pixel has fewer than \code{min_support} kept observations (their anomalies rest largely on the priors);
 season-years in which more than 1 \% of the pixels have an abrupt drop (possible insect outbreak,
-frost damage or disturbance); small clusters (< 1 \% of the pixels); many whole-scene flags; and a
-short unobserved period (the start of the season-years is then less clear).
+frost damage or disturbance); small clusters (< 1 \% of the pixels); many whole-scene flags; a
+short unobserved period (the start of the season-years is then less clear); and, with uncertainty
+layers (\code{\link[=fit_pixels]{fit_pixels()}}), season-years whose spring or autumn timing rests mainly on the cluster
+priors (median data share < 0.3).
 }

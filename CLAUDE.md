@@ -242,6 +242,29 @@ ruska starts from snowman's output files.
   2.4-3.2 d in normal years, spring share 0.6-0.8 (2015 0.02, 2016 0.18); autumn share 0.14-0.53 (autumn
   timing mostly from the cluster priors); peak_doy SE 3-9 d (flat summer tops: prefer up/down_doy, SE
   1.7-2.3 / 3-5 d); peak SE ~0.01; mARI amp SE 0.10 at median amp 0.23.
+- Experimental, off by default (2026-12-02), both kept for sites where they may matter:
+  - Scene offsets (`cluster_priors(scene_offsets = TRUE)`): per cluster and scene the transient part of
+    the scene's mean departure from the fit (minus the mean of the cluster's scenes within +-10 d),
+    shrunk by s2 / Var (s2 by the method of moments), added to the level prior at the observations in
+    the pixel models (`prior_obs()`; metrics use the smooth curves). A first version also refitted the
+    level curves and shifts by GLS with a scene random effect (Woodbury: scene stats scaled by
+    1 / (1 + s2 W), timing stats minus c T_a T_b): on a synthetic site with simulated path-radiance /
+    gain errors (`simulate_s2_site(scene_noise = 0.15)`) it made peak RMSE 0.0085 -> 0.0101 and spring
+    shifts 0.66 -> 0.81 d, so it was removed. Transient offsets: no change on that site (offsets vs
+    simulated errors r -0.39 only: most scene departures are not the simulated artefacts); Kilpisjarvi
+    scene hold-out NDVI 0.0376 -> 0.0386, mARI 0.369 -> 0.363; scene noise sd 0.07-0.12 of the NDVI
+    amplitude.
+  - Rates (`cluster_priors(rates = TRUE)`): timing parameters 3-4 per cluster-year, r adds r * (s -
+    limb centre) days, centres = stage-1 NDVI half-way days, spring/autumn split by a sharp (3 d)
+    weight at the peak (`pixel_limbs()`, `rate_terms()`, `cluster_shift()`; with the 10 d shift weight
+    the autumn rate leaked onto the green-up through (s - autumn centre) of -50 d, and spring rates came
+    out at 0.4 of the truth); pixels follow tau * cluster rates; stats generalised to nt parameters
+    (`timing_stat_names()`). Synthetic with `rate_sd = 0.25`: spring rates at ~0.55 of the truth
+    (1 - 1 / r), autumn not recovered; peak RMSE 0.0101 -> 0.0087, mARI up_doy 3.69 -> 3.45 d. No-rate
+    synthetic: spurious +-0.15, metrics about equal (spring shift 0.99 -> 1.14 d). Kilpisjarvi: not
+    converged at pass 6 (rate steps at the 0.1 cap), spring rates up to +0.46 (2018), spring shifts vs
+    snowmelt r 0.84 -> 0.72. If revisited: pixel-level own rates are not modelled; check identifiability
+    against the amplitude level and the gaps at melt-out.
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

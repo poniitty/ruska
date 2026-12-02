@@ -128,13 +128,18 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     years$autumn_info <- round(rel[1, , 2], 2)
     years$spring_determined <- det[1, , 1]
     years$autumn_determined <- det[1, , 2]
+    if (dim(D)[3] >= 4) {
+      years$spring_rate <- round(D[1, , 3], 3)
+      years$autumn_rate <- round(D[1, , 4], 3)
+    }
     if (dim(D)[1] > 1) {
       years$spring_cluster_sd <- round(apply(D[-1, , 1, drop = FALSE], 2, stats::sd), 1)
       years$autumn_cluster_sd <- round(apply(D[-1, , 2, drop = FALSE], 2, stats::sd), 1)
     }
     sh <- expand.grid(cluster = seq_len(dim(D)[1]) - 1, season_year = yrs, phase = c("spring", "autumn"))
-    sh$shift <- round(as.vector(D), 1)
-    sh$determined <- as.vector(det)
+    sh$shift <- round(as.vector(D[, , 1:2]), 1)
+    sh$determined <- as.vector(det[, , 1:2])
+    if (dim(D)[3] >= 4) sh$rate <- round(as.vector(D[, , 3:4]), 3)
     out$shifts <- sh
     if (length(priors$history)) {
       # largest change of a shift in every pass: landscape spring and autumn (determined phases) and any
@@ -144,18 +149,19 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
         prev <- if (p > 1) priors$history[[p - 1]][[tv]] else 0 * cur
         dd <- abs(cur - prev)
         c(landscape_spring = max(dd[1, det[1, , 1], 1], 0), landscape_autumn = max(dd[1, det[1, , 2], 2], 0),
-          clusters = max(dd[-1, , , drop = FALSE], 0))
+          clusters = max(dd[-1, , 1:2, drop = FALSE], 0))
       }, numeric(3)))
       out$convergence <- data.frame(pass = seq_len(nrow(conv)), round(conv, 2))
       if (nrow(conv) > 1) {
         last <- priors$history[[nrow(conv)]][[tv]] - priors$history[[nrow(conv) - 1]][[tv]]
-        mv <- which(abs(last[1, , ]) > 1 & det[1, , ], arr.ind = TRUE)
+        l12 <- last[1, , 1:2]
+        mv <- which(abs(l12) > 1 & det[1, , 1:2], arr.ind = TRUE)
         if (length(mv)) {
           add_warn("Landscape shifts were still changing in the last pass: ",
-                   paste0(c("spring", "autumn")[mv[, 2]], " ", yrs[mv[, 1]], " (", sprintf("%+.1f", last[1, , ][mv]),
+                   paste0(c("spring", "autumn")[mv[, 2]], " ", yrs[mv[, 1]], " (", sprintf("%+.1f", l12[mv]),
                           " d)", collapse = ", "), "; more passes (cluster_priors(passes = 9)) would settle them")
         }
-        cm <- apply(abs(last[-1, , , drop = FALSE]), 1, max)
+        cm <- apply(abs(last[-1, , 1:2, drop = FALSE]), 1, max)
         if (any(cm > 3)) {
           add_warn("Shifts of cluster(s) ", paste(which(cm > 3), collapse = ", "), " changed by up to ",
                    round(max(cm), 1), " days in the last pass (small or data-poor clusters converge slowly)")
@@ -167,10 +173,10 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     if (length(und)) {
       add_warn("Undetermined phases (too little data; no shift is estimated): ", paste(und, collapse = ", "))
     }
-    big <- which(abs(D[1, , ]) > 20 & det[1, , ], arr.ind = TRUE)
+    big <- which(abs(D[1, , 1:2]) > 20 & det[1, , 1:2], arr.ind = TRUE)
     if (length(big)) {
       add_warn("Large landscape shifts (> 20 days): ",
-               paste0(c("spring", "autumn")[big[, 2]], " ", yrs[big[, 1]], " (", round(D[1, , ][big], 1), " d)",
+               paste0(c("spring", "autumn")[big[, 2]], " ", yrs[big[, 1]], " (", round(D[1, , 1:2][big], 1), " d)",
                       collapse = ", "), "; check the data of these phases (pixel_fit())")
     }
     # landscape level anomaly of the report variable: mean of its level curve over the season window
@@ -303,7 +309,7 @@ print.ruska_report <- function(x, ...) {
   }
   if (!is.null(x$years)) {
     cols <- intersect(c("season_year", "scenes_in_window", "support_median", "spring_shift", "autumn_shift",
-                        "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share"), names(x$years))
+                        "spring_rate", "autumn_rate", "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share"), names(x$years))
     cat("\n")
     print(x$years[, cols], row.names = FALSE)
   }

@@ -48,6 +48,46 @@ pixel_peak <- function(cf, axis, step = 2) {
   pk
 }
 
+# Internal: days of the season-year on which every pixel's typical curve (coefficients cf, normally of
+# NDVI) is half-way between its window-edge value and its peak, rising (green-up) and falling
+# (senescence), and its peak day: the centres around which the rates stretch the season's limbs, and
+# the split between them (pixel x 3)
+pixel_limbs <- function(cf, axis, step = 2) {
+  sg <- seq(axis$window[1], axis$window[2], by = step)
+  m <- curve_metrics(cf %*% t(cyclic_basis(season_doy(sg, axis$start_doy), ncol(cf))), sg, axis$start_doy)
+  toS <- function(d) ((d - axis$start_doy) %% 365) + 1
+  out <- cbind(toS(m[, "up_doy"]), toS(m[, "down_doy"]), pixel_peak(cf, axis, step))
+  out[!is.finite(out[, 1]), 1] <- axis$window[1] + diff(axis$window) / 4
+  out[!is.finite(out[, 2]), 2] <- axis$window[2] - diff(axis$window) / 4
+  out
+}
+
+# Internal: the days each unit of the spring and autumn rate adds at season days s (vector) for pixels
+# with limb centres and peaks s0 (pixel_limbs()): (s - green-up centre) before the peak and (s -
+# senescence centre) after it, with a sharp transition (3 days) at the peak, so that neither rate acts
+# on the other limb (the summer plateau, where the transition lies, has no slope to act on)
+rate_terms <- function(s0, s) {
+  hr <- spring_weight(s0[, 3], s, 3)
+  S <- matrix(s, nrow(s0), length(s), byrow = TRUE)
+  list((S - s0[, 1]) * hr, (S - s0[, 2]) * (1 - hr))
+}
+
+# Internal: the cluster timing of every observation (pixel x scene matrix, days): spring shift before
+# and autumn shift after the pixel's peak (weights hs), and with rates (4 timing parameters) the limbs
+# stretched around the pixel's green-up and senescence centres (s0, see pixel_limbs()): a rate r adds
+# r * (s - centre) days, so the limb lasts 1 / (1 - r) times as long (about 1 + r; 0.1: about 10 %
+# slower). Dv: cluster x season-year x parameter array; cl1, y1: cluster row and season-year of every
+# element (as vectors); s: season days of the columns (vector)
+cluster_shift <- function(Dv, cl1, y1, hs, s, s0) {
+  out <- Dv[cbind(cl1, y1, 1)] * hs + Dv[cbind(cl1, y1, 2)] * (1 - hs)
+  if (dim(Dv)[3] >= 4) {
+    rt <- rate_terms(s0, s)
+    out <- out + Dv[cbind(cl1, y1, 3)] * rt[[1]] + Dv[cbind(cl1, y1, 4)] * rt[[2]]
+  }
+  dim(out) <- dim(hs)
+  out
+}
+
 # Internal: weight of the spring phase (1 well before the pixel's peak, 0 well after) of observations on
 # days s of the season-year (vector) for pixels peaking on days pk; autumn = 1 - spring
 spring_weight <- function(pk, s, width = 10) {
@@ -225,6 +265,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   doy <- matrix(doy_all[cols], npix, nc, byrow = TRUE)
   yi <- match(axis$season_year[cols], axis$years)
   hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
+  s0 <- if (dim(priors$timing[[vars[1]]])[3] >= 4) pixel_limbs(season_coef(d$bv, ss), axis) else NULL
   Xb <- cyclic_basis(doy_all[cols], ss$k)
   nu <- 1 / own_sd^2
   W0 <- d$w
@@ -257,8 +298,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       cf1 <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
       yv <- d$z[[v]] * sc + cf1 %*% t(Xb)
       yv[W0 == 0] <- 0
-      Tc <- priors$timing[[v]][cbind(cl1, y1, 1)] * hs + priors$timing[[v]][cbind(cl1, y1, 2)] * (1 - hs)
-      dim(Tc) <- dim(hs)
+      Tc <- cluster_shift(priors$timing[[v]], cl1, y1, hs, axis$s[cols], s0)
       Afr <- prior_obs(priors, v, cols)[d$cl + 1, , drop = FALSE]
       amp <- v %in% priors$amplitude
       P <- Afr / sc
@@ -668,6 +708,11 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   fit <- NULL
   hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
   Dg <- matrix(doy_g, npix, length(sg), byrow = TRUE)
+  s0_g <- if (dim(priors$timing[[vars[1]]])[3] >= 4) pixel_limbs(season_coef(d$bv, ss), axis) else NULL
+  # cluster timing of every pixel on the season days of the metrics grid in season-year y
+  shift_grid <- function(v, y) {
+    cluster_shift(priors$timing[[v]], rep(d$cl + 1, length(sg)), rep(y, npix * length(sg)), hs_g, sg, s0_g)
+  }
   # metric uncertainty (posterior draws), computed inside the fit while each variable's posterior factors
   # are at hand; NDVI comes first and gives the colour indices their mid-summer reference
   n_draws <- if (is.null(settings$n_draws)) 0 else settings$n_draws
@@ -675,7 +720,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   post_fun <- if (n_draws > 0) {
     pk_fb <- pixel_peak(season_coef(d$bv, ss), axis)
     function(v, p, U) {
-      r <- metric_uncertainty(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen,
+      r <- metric_uncertainty(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen, shift_grid,
                               if (is.null(unc_ref)) rep(list(pk_fb), ny) else unc_ref)
       if (v == "ndvi") unc_ref <<- r$ref
       r$out
@@ -727,7 +772,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       b <- if (!is.null(p)) p$b else 1
       shift_sp <- tau * Dc[, 1, 1] + dsp
       shift_au <- tau * Dc[, 1, 2] + dau
-      sh <- shift_sp * hs_g + shift_au * (1 - hs_g)
+      sh <- tau * shift_grid(v, y) + dsp * hs_g + dau * (1 - hs_g)
       Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
       sv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
       cv <- sv + b * Ag * (if (v %in% priors$amplitude) sv - curve_floor(typ) else 1)
@@ -782,7 +827,7 @@ uncertainty_names <- function(v) {
 # the season mean of the own level curve (0: the year rests on the cluster prior, 1: on the pixel's own
 # data). Returns `out` (pixel x (season-year x uncertainty_names(v))) and, for NDVI, `ref` (the season
 # day of every year curve's peak, the colour indices' mid-summer).
-metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen, ref = NULL) {
+metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen, shift_grid, ref = NULL) {
   axis <- priors$axis
   years <- axis$years
   ny <- length(years)
@@ -811,10 +856,10 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
   for (y in seq_len(ny)) {
     u <- U(y)
     if (is.null(u) || is.null(p$g[[y]])) next
-    Dc <- priors$timing[[v]][d$cl + 1, y, , drop = FALSE]
+    Tg <- p$tau * shift_grid(v, y)
     Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
     curve <- function(g, dsp, dau) {
-      sh <- (p$tau * Dc[, 1, 1] + dsp) * hs_g + (p$tau * Dc[, 1, 2] + dau) * (1 - hs_g)
+      sh <- Tg + dsp * hs_g + dau * (1 - hs_g)
       sv <- table_eval(tab, Dg - sh)
       sv + p$b * Ag * (if (amp) sv - fl else 1) + sc * (g %*% t(Xg))
     }

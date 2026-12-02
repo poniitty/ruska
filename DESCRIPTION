@@ -22,9 +22,12 @@ Imports:
     terra (>= 1.7-0),
     future,
     future.apply,
+    grDevices,
+    graphics,
     Matrix,
     splines,
     stats,
+    tools,
     utils
 Suggests:
     snowman,
