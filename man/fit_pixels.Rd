@@ -17,6 +17,7 @@ fit_pixels(
   drop_k = 3.5,
   drop_min = 3,
   drop_pre = 2,
+  drop_recover = 20,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -50,6 +51,10 @@ fitting round, a run of at least \code{drop_min} kept observations of \code{drop
 season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
 second round, so the curves describe the undamaged phenology, and the drop is written to
 \code{drops.tif}. NULL \code{drop_var} for none.}
+
+\item{drop_recover}{A run of low observations after which the index recovers within this many days
+(two kept observations back near the level before the run) is not a drop but contamination that
+slipped through the screening (default 20; 0 to switch off).}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default
