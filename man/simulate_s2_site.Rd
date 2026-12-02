@@ -13,6 +13,8 @@ simulate_s2_site(
   revisit = 2,
   drought_year = NULL,
   defoliation = NULL,
+  scene_noise = 0,
+  rate_sd = 0,
   seed = 1
 )
 }
@@ -33,6 +35,18 @@ simulate_s2_site(
 are lost, +-2 days), \code{severity} (share of leaf cover lost, varying 0.7-1.3 times between pixels),
 \code{type} (vegetation type, default "birch_forest") and \code{share} (share of that type's pixels, in a
 patch). The truth's \code{events} lists the affected cells.}
+
+\item{scene_noise}{Subtle scene-wide artefacts (default 0, none): in every scene the path radiance of
+the atmospheric correction is off by a normal error with this standard deviation (in units of the
+haze spectrum, whose blue reflectance is 0.07; e.g. 0.1 shifts blue by about 0.007 and NDVI of dense
+vegetation by about 0.02) and all bands are scaled by 1 + a normal error with a fifth of it. Too
+weak for the screening, such errors are what the scene offsets of \code{\link[=cluster_priors]{cluster_priors()}} absorb. The
+errors are in \code{truth$scenes} (\code{path}, \code{gain}).}
+
+\item{rate_sd}{Year-to-year differences in the speed of green-up and senescence (default 0, none): in
+every season-year the time scales of green-up and of senescence and colouring are multiplied by
+exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
+green-up 20 \% faster or slower). The factors are in \code{truth$years} (\code{spring_rate}, \code{autumn_rate}).}
 
 \item{seed}{Random seed.}
 }

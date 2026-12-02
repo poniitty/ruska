@@ -18,6 +18,7 @@ fit_pixels(
   drop_min = 3,
   drop_pre = 2,
   colour_min = 0.5,
+  n_draws = 20,
   uncertain_weight = NULL,
   robust = TRUE,
   step = 2,
@@ -54,6 +55,9 @@ second round, so the curves describe the undamaged phenology, and the drop is wr
 reported only where the colour intensity exceeds this many residual scales of the index (default
 0.5); the intensity (\code{amp}) is reported everywhere.}
 
+\item{n_draws}{Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
+for none; timing model only).}
+
 \item{uncertain_weight}{Weight of observations kept as uncertain (default: as in the priors).}
 
 \item{robust}{One robust reweighting (default TRUE).}
@@ -83,9 +87,11 @@ and variable is modelled as
 \itemize{
 \item \code{typ} is the pixel's typical curve, refitted on observations aligned by their shifts (curve
 registration), so it has the shape of one season;
-\item \code{D_c} is the spring/autumn shift of the pixel's cluster in the season-year (\code{\link[=cluster_priors]{cluster_priors()}}),
-\code{tau} the pixel's sensitivity to it (shrunk to 1), and the own shifts (days; shrunk to 0 with
-prior standard deviation \code{own_sd}) apply before (\code{h} = 1) and after (\code{h} = 0) the pixel's peak;
+\item \code{D_c} is the timing of the pixel's cluster in the season-year (\code{\link[=cluster_priors]{cluster_priors()}}): its spring and
+autumn shifts and, with rates, the stretching of the pixel's green-up and senescence around their
+half-way days (slower or faster limbs); \code{tau} is the pixel's sensitivity to it (shrunk to 1), and
+the own shifts (days; shrunk to 0 with prior standard deviation \code{own_sd}) apply before (\code{h} = 1)
+and after (\code{h} = 0) the pixel's peak;
 \item \code{A_c} is the cluster's level anomaly, \code{b} the pixel's sensitivity to it (shrunk to 1), and \code{g_y}
 the pixel's own remaining anomaly, a smooth curve shrunk towards zero.
 }
@@ -119,5 +125,20 @@ season-year the own shifts \code{dsp}, \code{dau} and the coefficients of \code{
 observations per pixel-year in the window, e.g. \verb{2021_n}); with drop detection \code{drops.tif} (per
 season-year the day of year a drop starts, its mean departure from the fit in index units and its
 number of low observations, e.g. \verb{2021_drop_doy}, \verb{2021_drop_size}, \verb{2021_drop_n}; NA / 0 without a
-drop).
+drop); and with timing and \code{n_draws > 0} \verb{uncertainty_<var>.tif}, per season-year the standard error
+of every metric (e.g. \verb{2021_peak_se}, \verb{2021_up_doy_se}, \verb{2021_spring_shift_se}) and the data shares
+\verb{2021_spring_share}, \verb{2021_autumn_share} and \verb{2021_level_share}.
+
+Uncertainty: the pixel's own shifts and own level curve of a season-year are drawn \code{n_draws} times
+from their posterior (as in penalised regression generally: the residual variance of the pixel's fit
+times the inverse of the penalised system, so that the posterior mean is the fitted estimate), the
+year curve is rebuilt from every draw and its metrics recomputed; the standard deviation over the
+draws is the metric's standard error. It is conditional on the typical curve, the
+sensitivities and the cluster priors, so it describes how well the pixel's own data pin down that
+season-year relative to its typical year and its cluster; the standard error of an anomaly (year
+minus typical) is about that of the year metric, as the typical curve rests on all years. A data share
+is 1 - posterior variance / prior variance of the own spring shift, own autumn shift or the season
+mean of the own level curve: near 0 the season-year of the pixel rests on its cluster's prior, near 1
+on its own observations. In a season-year without data a shift's standard error is \code{own_sd} times the
+pixel's residual scale (relative to its stage-1 scale, typically 0.5-0.8).
 }

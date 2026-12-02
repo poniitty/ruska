@@ -14,10 +14,13 @@ cluster_priors(
   timing = TRUE,
   timing_vars = "ndvi",
   timing_sd = 20,
+  rates = FALSE,
+  rate_sd = 0.3,
   timing_scenes = 1,
   cluster_scenes = 3,
   min_info = 0.2,
   max_step = 10,
+  max_rate_step = 0.1,
   passes = 6,
   width = 10,
   typ_unimodal = c("ndvi", "nirv", "cire"),
@@ -26,6 +29,7 @@ cluster_priors(
   typ_robust = 4,
   level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
   robust_level = TRUE,
+  scene_offsets = FALSE,
   exclude_scenes = NULL,
   min_n = 20,
   max_pixels = 1e+05,
@@ -62,6 +66,19 @@ sensitivity and pixel-level shifts.}
 
 \item{timing_sd}{Prior standard deviation (days) of the shifts (default 20; weak).}
 
+\item{rates}{Experimental (default FALSE): also estimate the speed of green-up and senescence of every
+cluster and season-year: a spring (autumn) rate r stretches the pixel's green-up (senescence)
+around its half-way day, adding r * (days from the half-way day) to the shift, so the limb lasts
+1 / (1 - r) times as long (0.1: about 10 \% slower, -0.1: about 10 \% faster); the shifts then time
+the half-way days. The half-way days come from the pixels' stage-1 NDVI baselines, and the pixels
+follow their cluster's rates, scaled by their timing sensitivity \code{tau} (\code{\link[=fit_pixels]{fit_pixels()}}). On a
+synthetic site whose years differ in speed the spring rates were recovered at about half their
+size and the metrics improved slightly; on one without such differences spurious rates of +-0.15
+appeared; at Kilpisjarvi the rates (up to +-0.45) had not converged after 6 passes and the spring
+shifts agreed less with snowmelt (r 0.72 against 0.84). Use with care.}
+
+\item{rate_sd}{Weak prior standard deviation of the rates (default 0.3).}
+
 \item{timing_scenes}{Weight of "no shift" as the prior of the landscape's shifts, in scenes' worth of
 its average timing information (default 1).}
 
@@ -76,6 +93,8 @@ season-year whose data start in summer) get the landscape's shift, or none for t
 are left out when the shifts are centred.}
 
 \item{max_step}{Largest change (days) of a shift in one pass, so that the linearisation stays valid.}
+
+\item{max_rate_step}{Largest change of a rate in one pass (default 0.1).}
 
 \item{passes}{Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
 typical curves on observations aligned by the current shifts (curve registration), so that the
@@ -106,6 +125,14 @@ cluster level (biweight on the pixel's robust residual scale), so that damaged p
 defoliated birch, a minority of their cluster) do not pull the level of the whole cluster, while
 cluster-wide anomalies such as a drought still move it (default TRUE).}
 
+\item{scene_offsets}{Experimental (default FALSE): estimate a small common error of every scene and
+cluster (a scene-wide artefact of the atmospheric correction, haze or illumination that the
+screening lets through) from the transient part of the scenes' mean departures from the fit (a
+scene's departure minus that of the cluster's scenes within +-10 days), and subtract it in the pixel
+models, so that it neither bends the pixels' own curves nor counts as data about their year; the
+curves and metrics contain no offsets. At Kilpisjarvi it changed the prediction error of held-out
+scenes by +3 \% (NDVI) and -2 \% (mARI), on a synthetic site with simulated artefacts by nothing.}
+
 \item{exclude_scenes}{Scenes (row numbers of the cube's scene table) to leave out, for validation with
 whole held-out scenes (see \code{\link[=holdout_scenes]{holdout_scenes()}} and \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
 
@@ -128,7 +155,9 @@ NULL for all): cluster averages need far fewer pixels than the landscape has.}
 \value{
 The priors (invisibly), also saved as \code{priors.rds} in the cube directory: \code{coef} (level
 curves: cluster x season-year x basis coefficients per variable), \code{timing} (shifts in days: cluster
-x season-year x spring/autumn per variable; cluster 0 first) and the settings.
+x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
+rates, spring and autumn rate), with scene offsets \code{offset} (cluster x scene, in the units of the
+level curves) and \code{scene_var} (scene error variance per cluster), and the settings.
 }
 \description{
 Stage 3 of the workflow. For every cluster of \code{\link[=cluster_pixels]{cluster_pixels()}} (and for the whole landscape, as

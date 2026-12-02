@@ -1,0 +1,424 @@
+#' Quality report of a site
+#'
+#' Summarises a processed site in a few tables, plots and plain-language warnings, so that a new site
+#' can be checked before its phenology is used: how much data each season-year has, what the screening
+#' removed, whether the cluster shifts converged and which phases the data could not determine, what
+#' the clusters look like, how the season-years differ, and where abrupt drops were found.
+#'
+#' Works with what has been run so far: the scene and screening tables need [screen_cube()], the
+#' cluster and prior tables [cluster_pixels()] and [cluster_priors()], the year tables and most plots
+#' [fit_pixels()].
+#'
+#' Warnings are raised for: landscape shifts still changing by more than 1 day (cluster shifts by more
+#' than 3 days) in the last pass;
+#' undetermined spring or autumn phases; landscape shifts beyond 20 days; season-years whose median
+#' pixel has fewer than `min_support` kept observations (their anomalies rest largely on the priors);
+#' season-years in which more than 1 % of the pixels have an abrupt drop (possible insect outbreak,
+#' frost damage or disturbance); small clusters (< 1 % of the pixels); many whole-scene flags; a
+#' short unobserved period (the start of the season-years is then less clear); and, with uncertainty
+#' layers ([fit_pixels()]), season-years whose spring or autumn timing rests mainly on the cluster
+#' priors (median data share < 0.3).
+#'
+#' @param cube A processed `ruska_cube` (see [open_cube()]) or its directory.
+#' @param dir Directory for the plots (default `report` in the cube directory); NULL for no plots.
+#' @param var Variable of the year tables and maps (default "ndvi").
+#' @param screening Also count the screening outcomes over the whole cube with [screen_summary()]
+#'   (reads the whole screening layer; default TRUE).
+#' @param min_support Season-years whose median pixel has fewer kept observations in the season window
+#'   are flagged as data-poor (default 5).
+#' @param sample Number of pixels sampled (regular grid) for the landscape medians (default 1e5).
+#' @return A `ruska_report` (list): `site` (key facts), `years` (one row per season-year), `clusters`
+#'   (one row per cluster), `shifts` (cluster shifts per season-year), `convergence` (largest change of the
+#'   landscape's spring and autumn shifts and of any cluster's shift in every pass), `screening` (outcome shares) and `warnings`. Printing it shows the key facts
+#'   and the warnings; the plots are written to `dir`.
+#' @export
+site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi", screening = TRUE,
+                        min_support = 5, sample = 1e5) {
+  cube <- open_cube(cube)
+  fdir <- cube$dir
+  has <- function(f) file.exists(file.path(fdir, f))
+  warn <- character(0)
+  add_warn <- function(...) warn <<- c(warn, paste0(...))
+  sc <- cube$scenes
+  out <- list(site = list(dir = fdir, size = c(rows = cube$meta$nrow, cols = cube$meta$ncol),
+                          resolution = cube$meta$res[1], scenes = nrow(sc),
+                          dates = range(sc$date), sensors = table(sc$satid)))
+
+  # --- scenes and season-years -------------------------------------------------------------------
+  if (!has("screen_scenes.csv")) {
+    out$warnings <- "The cube has not been screened yet: run screen_cube()"
+    class(out) <- "ruska_report"
+    return(out)
+  }
+  ssc <- utils::read.csv(file.path(fdir, "screen_scenes.csv"))
+  axis <- season_axis(cube)
+  gap <- report_gap(sc$doy, ssc$n_kept)
+  out$site$season <- list(start_doy = axis$start_doy, window_doy = season_doy(axis$window, axis$start_doy),
+                          window_days = diff(axis$window) + 1, gap_days = gap)
+  if (gap < 60) {
+    add_warn("The longest period without kept observations is only ", gap, " days: the start of the ",
+             "season-years (day ", axis$start_doy, ") is less clear than at sites with a snowy or dark winter")
+  }
+  yrs <- axis$years
+  ny <- length(yrs)
+  sy <- axis$season_year
+  inwin <- axis$s >= axis$window[1] & axis$s <= axis$window[2]
+  # whole-scene flags as in read_screen() (with the priors' screening arguments, if any)
+  sa <- if (has("priors.rds")) readRDS(file.path(fdir, "priors.rds"))$settings$screen_args else list()
+  s_share <- if (is.null(sa$scene_share)) 0.8 else sa$scene_share
+  s_blue <- if (is.null(sa$scene_blue)) 2 else sa$scene_blue
+  evaluated <- ssc$n_eval >= max(50, 0.02 * cube$meta$nrow * cube$meta$ncol)
+  whole <- evaluated & ((!is.na(s_share) & !is.na(ssc$flag_share) & ssc$flag_share > s_share) |
+                          (!is.na(s_blue) & !is.na(ssc$mean_tblue) & ssc$mean_tblue > s_blue))
+  fy <- factor(sy, levels = yrs)
+  years <- data.frame(season_year = yrs,
+                      scenes = as.vector(table(fy)),
+                      scenes_used = as.vector(tapply(ssc$n_kept > 0 & !whole, fy, sum)),
+                      scenes_in_window = as.vector(tapply(ssc$n_kept > 0 & !whole & inwin, fy, sum)),
+                      whole_scene_flags = as.vector(tapply(whole, fy, sum)))
+  if (!is.null(sc$cloud_fraction)) {
+    years$cloud_fraction <- round(as.vector(tapply(sc$cloud_fraction, fy, mean, na.rm = TRUE)), 2)
+  }
+  fl <- sum(whole) / max(1, sum(evaluated))
+  out$site$whole_scene_share <- round(fl, 3)
+  if (fl > 0.2) {
+    add_warn(round(100 * fl), " % of the screened scenes were flagged as a whole (contamination nearly ",
+             "everywhere): check the masks and the thresholds of read_screen()")
+  }
+
+  # --- screening outcomes ------------------------------------------------------------------------
+  if (screening) {
+    sm <- screen_summary(cube)
+    ov <- sm$overall
+    out$screening <- round(c(pass_masks = 1 - ov[["qa_rejected"]] / sum(ov),
+                             kept_of_passed = ov[["kept"]] / sum(ov[names(ov) != "qa_rejected"]),
+                             pixel_tests_of_passed = sum(ov[c("bright", "dark", "other", "overcorrected", "snow_mixed")]) /
+                               sum(ov[names(ov) != "qa_rejected"]),
+                             area_flags_of_passed = sum(ov[c("local_share", "local_blue", "whole_scene")]) /
+                               sum(ov[names(ov) != "qa_rejected"])), 3)
+  }
+
+  # --- clusters ------------------------------------------------------------------------------------
+  pts <- NULL
+  if (has("cluster.tif")) {
+    clr <- terra::rast(file.path(fdir, "cluster.tif"))
+    pts <- terra::spatSample(clr, min(sample, terra::ncell(clr)), method = "regular", cells = TRUE)
+    names(pts) <- c("cell", "cluster")
+    tab <- table(factor(pts$cluster, levels = sort(unique(stats::na.omit(pts$cluster)))))
+    clusters <- data.frame(cluster = as.integer(names(tab)), share = round(as.vector(tab) / nrow(pts), 3))
+    small <- clusters$cluster[clusters$share < 0.01]
+    if (length(small)) {
+      add_warn("Cluster(s) ", paste(small, collapse = ", "), " hold less than 1 % of the pixels; their priors ",
+               "rest on few pixels (consider fewer clusters in cluster_pixels())")
+    }
+    out$clusters <- clusters
+  }
+
+  # --- priors --------------------------------------------------------------------------------------
+  priors <- if (has("priors.rds")) readRDS(file.path(fdir, "priors.rds")) else NULL
+  if (!is.null(priors) && !is.null(priors$timing)) {
+    tv <- priors$settings$timing_vars[1]
+    D <- priors$timing[[tv]]
+    det <- priors$determined[[tv]]
+    info <- priors$info[[tv]]
+    rel <- sweep(info, c(1, 3), apply(info, c(1, 3), stats::median), "/")
+    years$spring_shift <- round(D[1, , 1], 1)
+    years$autumn_shift <- round(D[1, , 2], 1)
+    years$spring_info <- round(rel[1, , 1], 2)
+    years$autumn_info <- round(rel[1, , 2], 2)
+    years$spring_determined <- det[1, , 1]
+    years$autumn_determined <- det[1, , 2]
+    if (dim(D)[3] >= 4) {
+      years$spring_rate <- round(D[1, , 3], 3)
+      years$autumn_rate <- round(D[1, , 4], 3)
+    }
+    if (dim(D)[1] > 1) {
+      years$spring_cluster_sd <- round(apply(D[-1, , 1, drop = FALSE], 2, stats::sd), 1)
+      years$autumn_cluster_sd <- round(apply(D[-1, , 2, drop = FALSE], 2, stats::sd), 1)
+    }
+    sh <- expand.grid(cluster = seq_len(dim(D)[1]) - 1, season_year = yrs, phase = c("spring", "autumn"))
+    sh$shift <- round(as.vector(D[, , 1:2]), 1)
+    sh$determined <- as.vector(det[, , 1:2])
+    if (dim(D)[3] >= 4) sh$rate <- round(as.vector(D[, , 3:4]), 3)
+    out$shifts <- sh
+    if (length(priors$history)) {
+      # largest change of a shift in every pass: landscape spring and autumn (determined phases) and any
+      # cluster
+      conv <- t(vapply(seq_along(priors$history), function(p) {
+        cur <- priors$history[[p]][[tv]]
+        prev <- if (p > 1) priors$history[[p - 1]][[tv]] else 0 * cur
+        dd <- abs(cur - prev)
+        c(landscape_spring = max(dd[1, det[1, , 1], 1], 0), landscape_autumn = max(dd[1, det[1, , 2], 2], 0),
+          clusters = max(dd[-1, , 1:2, drop = FALSE], 0))
+      }, numeric(3)))
+      out$convergence <- data.frame(pass = seq_len(nrow(conv)), round(conv, 2))
+      if (nrow(conv) > 1) {
+        last <- priors$history[[nrow(conv)]][[tv]] - priors$history[[nrow(conv) - 1]][[tv]]
+        l12 <- last[1, , 1:2]
+        mv <- which(abs(l12) > 1 & det[1, , 1:2], arr.ind = TRUE)
+        if (length(mv)) {
+          add_warn("Landscape shifts were still changing in the last pass: ",
+                   paste0(c("spring", "autumn")[mv[, 2]], " ", yrs[mv[, 1]], " (", sprintf("%+.1f", l12[mv]),
+                          " d)", collapse = ", "), "; more passes (cluster_priors(passes = 9)) would settle them")
+        }
+        cm <- apply(abs(last[-1, , 1:2, drop = FALSE]), 1, max)
+        if (any(cm > 3)) {
+          add_warn("Shifts of cluster(s) ", paste(which(cm > 3), collapse = ", "), " changed by up to ",
+                   round(max(cm), 1), " days in the last pass (small or data-poor clusters converge slowly)")
+        }
+      }
+    }
+    und <- c(if (any(!det[1, , 1])) paste("spring", yrs[!det[1, , 1]]),
+             if (any(!det[1, , 2])) paste("autumn", yrs[!det[1, , 2]]))
+    if (length(und)) {
+      add_warn("Undetermined phases (too little data; no shift is estimated): ", paste(und, collapse = ", "))
+    }
+    big <- which(abs(D[1, , 1:2]) > 20 & det[1, , 1:2], arr.ind = TRUE)
+    if (length(big)) {
+      add_warn("Large landscape shifts (> 20 days): ",
+               paste0(c("spring", "autumn")[big[, 2]], " ", yrs[big[, 1]], " (", round(D[1, , 1:2][big], 1), " d)",
+                      collapse = ", "), "; check the data of these phases (pixel_fit())")
+    }
+    # landscape level anomaly of the report variable: mean of its level curve over the season window
+    if (var %in% priors$vars) {
+      sg <- seq(axis$window[1], axis$window[2], by = 2)
+      years$level <- round(vapply(yrs, function(y) mean(prior_at(priors, var, rep(y, length(sg)), sg)[1, ]),
+                                  numeric(1)), 3)
+    }
+  }
+
+  # --- pixel models --------------------------------------------------------------------------------
+  mfile <- paste0("metrics_", var, ".tif")
+  if (has("support.tif")) {
+    sup <- terra::rast(file.path(fdir, "support.tif"))
+    if (is.null(pts)) {
+      pts <- terra::spatSample(sup[[1]], min(sample, terra::ncell(sup)), method = "regular", cells = TRUE)[, 1, drop = FALSE]
+      names(pts) <- "cell"
+    }
+    sv <- terra::extract(sup, pts$cell)
+    years$support_median <- as.vector(apply(sv, 2, stats::median, na.rm = TRUE))
+    years$support_low <- round(as.vector(colMeans(sv < min_support, na.rm = TRUE)), 3)
+    poor <- yrs[years$support_median < min_support]
+    if (length(poor)) {
+      add_warn("Data-poor season-years (median pixel < ", min_support, " kept observations in the season window): ",
+               paste(poor, collapse = ", "), "; their pixel curves rest largely on the cluster priors: ",
+               "use support.tif with any anomaly")
+    }
+    if (!is.null(out$clusters) && !is.null(pts$cluster)) {
+      out$clusters$support <- as.vector(tapply(rowMeans(as.matrix(sv), na.rm = TRUE),
+                                               factor(pts$cluster, levels = out$clusters$cluster), stats::median))
+    }
+  }
+  if (has(mfile)) {
+    mr <- terra::rast(file.path(fdir, mfile))
+    nm <- names(mr)
+    typ <- grep("^typical_", nm, value = TRUE)
+    mets <- sub("^typical_", "", typ)
+    mv <- terra::extract(mr, pts$cell)
+    for (m in intersect(c("peak", "peak_doy", "up_doy", "down_doy", "mean", "amp"), mets)) {
+      an <- vapply(yrs, function(y) {
+        l <- paste0(y, "_", m)
+        if (!l %in% nm) return(NA_real_)
+        stats::median(mv[[l]] - mv[[paste0("typical_", m)]], na.rm = TRUE)
+      }, numeric(1))
+      years[[paste0(m, "_anomaly")]] <- round(an, if (grepl("doy", m)) 1 else 3)
+    }
+    if (!is.null(out$clusters) && !is.null(pts$cluster)) {
+      f <- factor(pts$cluster, levels = out$clusters$cluster)
+      for (m in intersect(c("peak", "peak_doy", "up_doy", "down_doy"), mets)) {
+        out$clusters[[paste0("typical_", m)]] <- round(as.vector(tapply(mv[[paste0("typical_", m)]], f, stats::median,
+                                                                        na.rm = TRUE)), if (grepl("doy", m)) 0 else 3)
+      }
+    }
+  }
+  ufile <- paste0("uncertainty_", var, ".tif")
+  if (has(ufile)) {
+    ur <- terra::rast(file.path(fdir, ufile))
+    uv <- terra::extract(ur, pts$cell)
+    for (q in c("spring_share", "autumn_share", "level_share", "up_doy_se", "down_doy_se", "peak_se")) {
+      val <- vapply(yrs, function(y) {
+        l <- paste0(y, "_", q)
+        if (l %in% names(ur)) stats::median(uv[[l]], na.rm = TRUE) else NA_real_
+      }, numeric(1))
+      if (any(is.finite(val))) years[[q]] <- round(val, if (grepl("share", q) || q == "peak_se") 3 else 1)
+    }
+    for (ph in c("spring", "autumn")) {
+      sh <- years[[paste0(ph, "_share")]]
+      low <- yrs[is.finite(sh) & sh < 0.3]
+      if (length(low)) {
+        add_warn(tools::toTitleCase(ph), " timing of ", paste(low, collapse = ", "), " rests mainly on the cluster ",
+                 "priors (median data share < 0.3): few ", ph, " observations, so pixel-level ", ph,
+                 " anomalies there are weak")
+      }
+    }
+  }
+  if (has("drops.tif")) {
+    dr <- terra::rast(file.path(fdir, "drops.tif"))
+    dv <- terra::extract(dr, pts$cell)
+    years$drop_share <- round(vapply(yrs, function(y) mean(dv[[paste0(y, "_drop_n")]] > 0, na.rm = TRUE), numeric(1)), 4)
+    years$drop_size <- round(vapply(yrs, function(y) stats::median(dv[[paste0(y, "_drop_size")]], na.rm = TRUE),
+                                    numeric(1)), 3)
+    years$drop_doy <- round(vapply(yrs, function(y) stats::median(dv[[paste0(y, "_drop_doy")]], na.rm = TRUE),
+                                   numeric(1)))
+    hi <- which(years$drop_share > 0.01)
+    if (length(hi)) {
+      add_warn("Abrupt drops in more than 1 % of the pixels (possible insect outbreak, frost damage or disturbance): ",
+               paste0(yrs[hi], " (", round(100 * years$drop_share[hi], 1), " %, median start day ",
+                      years$drop_doy[hi], ")", collapse = ", "), "; see drops.tif")
+    }
+  }
+  out$years <- years
+  out$warnings <- warn
+  class(out) <- "ruska_report"
+  if (!is.null(dir)) {
+    dir.create(dir, showWarnings = FALSE, recursive = TRUE)
+    out$plots <- report_plots(cube, out, priors, dir, var)
+  }
+  out
+}
+
+# Internal: longest run (days) of 5-day bins of the year without kept observations (< 1 % of the most
+# observed bin), as in season_axis()
+report_gap <- function(doy, n_kept, bin = 5) {
+  nb <- ceiling(366 / bin)
+  b <- pmin(nb, floor((doy - 1) / bin) + 1)
+  cnt <- as.numeric(tapply(n_kept, factor(b, levels = seq_len(nb)), sum))
+  cnt[is.na(cnt)] <- 0
+  has <- cnt > 0.01 * max(cnt)
+  run <- best <- 0
+  for (i in c(seq_len(nb), seq_len(nb))) {
+    run <- if (has[i]) 0 else min(run + 1, nb)
+    best <- max(best, run)
+  }
+  best * bin
+}
+
+#' @export
+print.ruska_report <- function(x, ...) {
+  cat("ruska site report:", x$site$dir, "\n")
+  cat(" ", x$site$size[["rows"]], "x", x$site$size[["cols"]], "pixels at", x$site$resolution, "m;",
+      x$site$scenes, "scenes", format(x$site$dates[1]), "to", format(x$site$dates[2]), "\n")
+  if (!is.null(x$site$season)) {
+    s <- x$site$season
+    cat("  season-years start on day", s$start_doy, "(unobserved period", s$gap_days, "days); season window days",
+        s$window_doy[1], "-", s$window_doy[2], "\n")
+  }
+  if (!is.null(x$screening)) {
+    cat("  screening: ", round(100 * x$screening[["pass_masks"]]), " % of pixel-dates pass the masks, of which ",
+        round(100 * x$screening[["kept_of_passed"]]), " % are kept\n", sep = "")
+  }
+  if (!is.null(x$years)) {
+    cols <- intersect(c("season_year", "scenes_in_window", "support_median", "spring_shift", "autumn_shift",
+                        "spring_rate", "autumn_rate", "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share"), names(x$years))
+    cat("\n")
+    print(x$years[, cols], row.names = FALSE)
+  }
+  cat("\n")
+  if (length(x$warnings)) {
+    cat("Warnings:\n")
+    for (w in x$warnings) cat(strwrap(w, width = 100, indent = 2, exdent = 4, initial = "- "), sep = "\n")
+  } else {
+    cat("No warnings.\n")
+  }
+  if (!is.null(x$plots)) cat("\nPlots:", paste(basename(x$plots), collapse = ", "), "in", dirname(x$plots[1]), "\n")
+  invisible(x)
+}
+
+# Internal: plots of the site report (base graphics, PNG)
+report_plots <- function(cube, rep, priors, dir, var) {
+  files <- character(0)
+  y <- rep$years
+  fdir <- cube$dir
+  png <- function(name, w = 1600, h = 1000) {
+    f <- file.path(dir, name)
+    grDevices::png(f, width = w, height = h, res = 150)
+    files <<- c(files, f)
+  }
+  # 1. data and shifts per season-year
+  png("years.png", 1600, 1400)
+  op <- graphics::par(mfrow = c(3, 1), mar = c(3, 4.5, 2, 1), las = 1)
+  if (!is.null(y$support_median)) {
+    graphics::barplot(y$support_median, names.arg = y$season_year, col = "grey70", border = NA,
+                      ylab = "kept obs / pixel", main = "Data support in the season window (median pixel)")
+    graphics::abline(h = 5, lty = 2)
+  } else {
+    graphics::barplot(y$scenes_in_window, names.arg = y$season_year, col = "grey70", border = NA,
+                      ylab = "scenes", main = "Scenes with kept observations in the season window")
+  }
+  if (!is.null(rep$shifts)) {
+    for (ph in c("spring", "autumn")) {
+      s <- rep$shifts[rep$shifts$phase == ph, ]
+      rng <- range(c(s$shift, 0), na.rm = TRUE)
+      graphics::plot(NA, xlim = range(y$season_year), ylim = rng, xlab = "", ylab = "shift (days)",
+                     main = paste0(tools::toTitleCase(ph), " shifts: landscape (black) and clusters (grey); ",
+                                   "open = undetermined"))
+      graphics::abline(h = 0, col = "grey80")
+      for (cl in setdiff(unique(s$cluster), 0)) {
+        q <- s[s$cluster == cl, ]
+        graphics::lines(q$season_year, q$shift, col = "grey60")
+      }
+      q <- s[s$cluster == 0, ]
+      graphics::lines(q$season_year, q$shift, lwd = 2)
+      graphics::points(q$season_year, q$shift, pch = ifelse(q$determined, 19, 1), cex = 1.3)
+    }
+  }
+  graphics::par(op)
+  grDevices::dev.off()
+  # 2. drops per season-year
+  if (!is.null(y$drop_share)) {
+    png("drops.png", 1600, 800)
+    op <- graphics::par(mar = c(3, 4.5, 2, 1), las = 1)
+    graphics::barplot(100 * y$drop_share, names.arg = y$season_year, col = "firebrick", border = NA,
+                      ylab = "% of pixels", main = "Pixels with an abrupt drop (1 % = warning level)")
+    graphics::abline(h = 1, lty = 2)
+    graphics::par(op)
+    grDevices::dev.off()
+    worst <- which.max(y$drop_share)
+    if (length(worst) && y$drop_share[worst] > 0.001) {
+      dr <- terra::rast(file.path(fdir, "drops.tif"))
+      png(paste0("drops_", y$season_year[worst], ".png"), 1400, 1200)
+      terra::plot(dr[[paste0(y$season_year[worst], "_drop_size")]],
+                  main = paste("Drop size (", var, " units),", y$season_year[worst]))
+      grDevices::dev.off()
+    }
+  }
+  # 3. maps: clusters and typical curve metrics
+  mfile <- file.path(fdir, paste0("metrics_", var, ".tif"))
+  if (file.exists(file.path(fdir, "cluster.tif"))) {
+    png("maps.png", 1800, 1600)
+    op <- graphics::par(mfrow = c(2, 2))
+    terra::plot(terra::rast(file.path(fdir, "cluster.tif")), type = "classes", main = "Clusters")
+    if (file.exists(mfile)) {
+      mr <- terra::rast(mfile)
+      for (m in intersect(c("typical_peak", "typical_up_doy"), names(mr))) {
+        terra::plot(mr[[m]], main = paste(var, sub("typical_", "typical ", m)))
+      }
+    }
+    if (file.exists(file.path(fdir, "support.tif"))) {
+      terra::plot(terra::app(terra::rast(file.path(fdir, "support.tif")), mean), main = "Mean kept obs / season-year")
+    }
+    graphics::par(op)
+    grDevices::dev.off()
+  }
+  # 4. spring shift maps per season-year
+  if (file.exists(mfile)) {
+    mr <- terra::rast(mfile)
+    l <- grep("_spring_shift$", names(mr), value = TRUE)
+    if (length(l)) {
+      nc <- ceiling(sqrt(length(l)))
+      png(paste0("spring_shift_maps.png"), 2000, 2000 * ceiling(length(l) / nc) / nc)
+      lim <- max(abs(terra::global(mr[[l]], "range", na.rm = TRUE)), 1, na.rm = TRUE)
+      lim <- min(lim, 30)
+      pal <- grDevices::hcl.colors(21, "Blue-Red 3")
+      ttl <- sub("_spring_shift", "", l)
+      if (!is.null(y$spring_determined)) {
+        und <- ttl %in% as.character(y$season_year[!y$spring_determined])
+        ttl[und] <- paste(ttl[und], "(undetermined)")
+      }
+      terra::plot(mr[[l]], range = c(-lim, lim), col = pal, main = ttl, nc = nc,
+                  mar = c(1, 1, 1.5, 3))
+      grDevices::dev.off()
+    }
+  }
+  files
+}

@@ -107,7 +107,17 @@ plot(m[["2022_spring_shift"]])                 # days later (+) or earlier (-) t
 plot(m[["2022_mean"]] - m[["typical_mean"]])   # season-mean NDVI anomaly of 2022
 
 pf <- pixel_fit(cube, cell = 125000)           # one pixel's fitted curves and observations
+
+site_report(cube)                              # data per season-year, convergence, drops, warnings, plots
 ```
+
+`site_report()` is the first thing to look at for a new site. It tabulates every season-year (scenes,
+kept observations per pixel, landscape shifts, level and peak anomalies, share of pixels with abrupt
+drops), the clusters and the convergence of the shifts, writes a few plots (`report/` in the cube
+directory: data and shifts per year, drops, maps of the clusters and typical curves, spring shift maps)
+and lists warnings in plain language: shifts still changing, undetermined phases, data-poor years,
+drops in more than 1 % of the pixels (a possible outbreak or frost event), small clusters, many
+whole-scene flags.
 
 `memmax` (GB per worker, default 2) sets the block size of `cluster_priors()` and `fit_pixels()`; with
 `w` workers plan for about `w * memmax + 4` GB in the session (e.g. 8 workers and `memmax = 3` in a
@@ -165,7 +175,26 @@ plot(log2(mp[["typical_amp"]] / mm[["typical_amp_rel"]]))   # yellow (+) vs red 
 
 In data-rich years the pixel's own data dominate; in data-poor years the cluster prior carries the
 estimate, which is why every pixel-year also gets a data support layer (`support.tif`, kept
-observations within the season window). Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
+observations within the season window) and standard errors (`uncertainty_<index>.tif`). The standard
+errors come from posterior draws of each pixel-year's own shifts and level curve: every draw rebuilds
+the year's curve and its metrics, and their spread is the standard error (e.g. `2022_up_doy_se`). The
+data shares (`2022_spring_share`, `2022_autumn_share`, `2022_level_share`) say how much of the
+pixel-year comes from its own observations rather than its cluster: near 0, the year's anomaly at that
+pixel is essentially the cluster's. The standard errors describe pixel-level precision given the
+cluster's estimates, not errors shared by a whole cluster-year, and they make good weights for trends.
+
+```r
+u <- terra::rast(file.path(cube$dir, "uncertainty_ndvi.tif"))
+plot(u[["2022_up_doy_se"]])                    # standard error of the green-up day in 2022 (days)
+plot(u[["2022_spring_share"]])                 # 0 = cluster prior only, 1 = pixel's own data
+```
+
+Experimental options of `cluster_priors()`: `rates = TRUE` also estimates the *speed* of green-up and
+senescence of every cluster and season-year (a spring rate of 0.1 stretches the green-up by about 10 %
+around its half-way day), and `scene_offsets = TRUE` removes small scene-wide artefacts that the
+screening lets through. Neither improved the Kilpisjarvi results (see their help pages), so both are off
+by default; they may pay off at sites where years differ strongly in the speed of the season or where
+scenes carry strong artefacts. Metrics per season-year: `mean`, `peak`, `peak_doy`, `up_doy`
 and `down_doy` (half-way between the season-edge value and the peak), `spring_shift` and
 `autumn_shift` (days), and the same curve metrics for the typical curve (`typical_*`). The additive
 model of earlier versions remains available with `cluster_priors(timing = FALSE)` and

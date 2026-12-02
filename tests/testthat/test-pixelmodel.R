@@ -189,3 +189,77 @@ test_that("autumn colour curves get one summer minimum and one autumn maximum", 
   m <- terra::rast(file.path(test_cube$dir, "metrics_psri.tif"))
   expect_true(all(c("typical_summer", "typical_amp", "2021_amp", "2022_up_doy", "2022_days") %in% names(m)))
 })
+
+test_that("posterior factors give the exact covariance of the shifts and draws of g", {
+  set.seed(3)
+  k <- 12; n <- 25
+  s <- sort(runif(n, 100, 300)); X <- year_basis(s, k)
+  W <- matrix(runif(n), 1); q <- matrix(rnorm(n), 1); hs <- matrix(as.numeric(s < 200), 1)
+  pen <- ruska:::year_penalty(k, 3, 1); nu <- 1 / 25; s2 <- 0.4
+  u <- ruska:::posterior_year(W, q, hs, X, pen, nu)
+  Q <- cbind(q[1, ] * hs[1, ], q[1, ] * (1 - hs[1, ]))
+  Wd <- W[1, ]
+  H <- rbind(cbind(crossprod(X * Wd, X) + pen, crossprod(X * Wd, Q)),
+             cbind(crossprod(Q * Wd, X), crossprod(Q * Wd, Q) + diag(nu, 2)))
+  Hi <- solve(H)
+  S <- matrix(c(u$s11, u$s12, u$s12, u$s22), 2)
+  expect_equal(solve(S), Hi[k + 1:2, k + 1:2], tolerance = 1e-8)
+  # back-substitution with the banded factor: x = L'^-1 z, so Cov(x) = B^-1
+  z <- matrix(rnorm(k), 1)
+  B <- crossprod(X * Wd, X) + pen
+  expect_equal(drop(ruska:::chol_band_back(u$L, z)), backsolve(chol(B), z[1, ]), tolerance = 1e-8)
+  # without data a shift has its prior variance
+  u0 <- ruska:::posterior_year(W * 0, q, hs, X, pen, nu)
+  expect_equal(u0$s22 / (u0$s11 * u0$s22 - u0$s12^2), 1 / nu)
+})
+
+test_that("pixel models write standard errors and data shares", {
+  ur <- terra::rast(file.path(test_cube$dir, "uncertainty_ndvi.tif"))
+  expect_true(all(c("2021_peak_se", "2021_up_doy_se", "2022_spring_shift_se", "2022_spring_share",
+                    "2021_level_share") %in% names(ur)))
+  u <- terra::values(ur)
+  expect_true(all(u[, grep("_share$", colnames(u))] >= 0 & u[, grep("_share$", colnames(u))] <= 1, na.rm = TRUE))
+  expect_true(median(u[, "2021_peak_se"], na.rm = TRUE) > 0 && median(u[, "2021_peak_se"], na.rm = TRUE) < 0.1)
+  expect_true(all(u[, "2021_spring_shift_se"] <= 5 + 1e-6, na.rm = TRUE))
+  expect_true(all(abs(ruska:::table_eval(ruska:::curve_table(matrix(sin(1:36 / 6), 1)), matrix(c(-5, 100.5, 370), 1)) -
+                        ruska:::cyclic_eval(matrix(sin(1:36 / 6), 1), matrix(c(-5, 100.5, 370), 1), deriv = FALSE)$val) < 1e-3))
+  um <- terra::rast(file.path(test_cube$dir, "uncertainty_mari.tif"))
+  expect_true("2021_amp_se" %in% names(um))
+})
+
+test_that("rates stretch each limb around its half-way day and leave the other limb alone", {
+  s0 <- matrix(c(170, 250, 210), 1)
+  s <- c(150, 170, 190, 230, 250, 270)
+  Dv <- array(0, c(1, 1, 4))
+  Dv[1, 1, 3] <- 0.2
+  hs <- ruska:::spring_weight(s0[, 3], s, 10)
+  sh <- ruska:::cluster_shift(Dv, rep(1, 6), rep(1, 6), hs, s, s0)
+  # spring rate 0.2: -4 d 20 days before the green-up centre, +4 d 20 days after it, ~0 on the autumn limb
+  expect_equal(as.vector(sh)[1:3], c(-4, 0, 4), tolerance = 1e-3)
+  expect_true(all(abs(sh[4:6]) < 0.1))
+  Dv[1, 1, 3] <- 0; Dv[1, 1, 4] <- -0.1
+  sh <- ruska:::cluster_shift(Dv, rep(1, 6), rep(1, 6), hs, s, s0)
+  expect_equal(as.vector(sh)[5:6], c(0, -2), tolerance = 1e-3)
+  expect_true(all(abs(sh[1:3]) < 0.1))
+  # without rates only the shifts
+  D2 <- array(c(5, -3), c(1, 1, 2))
+  expect_equal(as.vector(ruska:::cluster_shift(D2, rep(1, 6), rep(1, 6), hs, s, s0)), as.vector(5 * hs - 3 * (1 - hs)))
+})
+
+test_that("experimental rates and scene offsets run through the priors and the pixel models", {
+  d <- file.path(tempdir(), "ruska_rate_cube")
+  dir.create(d, showWarnings = FALSE)
+  file.copy(list.files(test_cube$dir, full.names = TRUE, pattern = "\\.(tif|rds|csv)$"), d, overwrite = TRUE)
+  cb <- open_cube(d)
+  pr <- suppressMessages(cluster_priors(cb, rates = TRUE, scene_offsets = TRUE, passes = 3, max_cells = 100))
+  expect_equal(dim(pr$timing$ndvi), c(pr$n_clusters + 1, 2, 4))
+  expect_equal(dim(pr$offset$ndvi), c(pr$n_clusters + 1, nrow(cb$scenes)))
+  expect_true(all(abs(pr$timing$ndvi[, , 3:4]) < 1))
+  suppressMessages(fit_pixels(cb, max_cells = 100, n_draws = 5))
+  m <- terra::rast(file.path(d, "metrics_ndvi.tif"))
+  expect_true(all(is.finite(terra::values(m[["2021_up_doy"]])[terra::values(terra::rast(file.path(d, "support.tif"))[["2021_n"]]) > 3])))
+  pf <- pixel_fit(cb, cell = 50)
+  expect_true(all(is.finite(pf$curves$fitted)))
+  r <- site_report(cb, dir = NULL, screening = FALSE, sample = 200)
+  expect_true("spring_rate" %in% names(r$years))
+})

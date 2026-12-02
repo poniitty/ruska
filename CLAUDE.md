@@ -90,7 +90,7 @@ ruska starts from snowman's output files.
   g_y (lambda 100) added nothing. Fixes:
   - `refit_typical()`: shape constraint for greenness indices (`typ_unimodal` = ndvi, nirv, cire): one
     peak in the season window, via an iterated penalty on wrong-signed coefficient differences in season
-    order (Bollaerts, Claeskens & Eilers 2006; monotone B-spline coefficients give a monotone curve; up
+    order (Bollaerts, Eilers & van Mechelen 2006; monotone B-spline coefficients give a monotone curve; up
     to 6 iterations, a penalised difference stays penalised); robust biweight weights (c 4, 2 rounds);
     a stiffer second-difference penalty blunted the limbs instead (toy: error 0.014 -> 0.031 at lambda
     0.3), so smoothness comes from shape and robustness. Per-pixel systems solved with a loop over base
@@ -223,6 +223,55 @@ ruska starts from snowman's output files.
 - Every pixel-year gets a data-support layer, because cloudiness correlates with weather and the
   prior dominates in data-poor years.
 - Validation built in: held-out observations, synthetic contamination and drought injection.
+- Metric uncertainty (agreed 2026-12-02; `fit_pixels(n_draws = 20)`, timing model only): per pixel-year
+  the own shifts and own level curve g_y are drawn from their posterior and the year curve and metrics
+  recomputed; SD over draws = SE (`uncertainty_<var>.tif`: `<year>_<metric>_se`, `_spring_shift_se`,
+  `_autumn_shift_se`, data shares `_spring_share`, `_autumn_share`, `_level_share` = 1 - posterior /
+  prior variance of the own spring shift, autumn shift, season mean of g). Posterior = sigma^2 x inverse
+  of the fit's penalised system (mgcv convention, so the posterior mean is the fitted estimate; sigma^2 =
+  weighted mean square residual of the pixel, standardised units, floor 0.05^2). An earlier version put
+  the data at precision W / sigma^2 against unscaled priors: larger SEs (synthetic spring 1.05 d,
+  coverage 0.99) but inconsistent with the estimates; now spring SE 0.63 d vs RMSE 1.08 (coverage of
+  +-1.96 SE 0.90), autumn 0.74 vs 2.9 (0.55: the autumn error is shared by a type-year, the drought's
+  amplitude drop read as an autumn shift; within-cluster RMSE 1.2). So SEs are conditional on the
+  typical curve, tau, b and the cluster priors: they describe pixel-level precision, not shared
+  cluster-year errors. Draws factorise per year: `posterior_year()` (banded Cholesky of g's block,
+  V = B^-1 C', 2 x 2 Schur complement of the shifts), `chol_band_back()`; the typical curve is tabulated
+  per day (`curve_table()`, `table_eval()`, linear interpolation) instead of evaluating the spline per
+  draw: cost 1.5x the fit without draws (was 3x); Kilpisjarvi subset 12.7 min on 2 workers. Kilpisjarvi
+  (final version): spring shift SE 1.7-2.1 d in normal years (2.4-2.6 in 2015/2016, i.e. sigma ~0.5 of
+  own_sd), spring share 0.36-0.60 (2015 0.01, 2016 0.07); autumn share 0.02-0.30 (autumn timing mostly
+  from the cluster priors); level share 0.25-0.54; up_doy SE 1.2-1.8 d, down_doy 1.9-2.7 d, peak_doy
+  1.7-5.7 d (flat summer tops: prefer up/down_doy); peak SE 0.007-0.009; mARI amp SE 0.07 at median amp
+  0.23, peak_doy SE 3.1 d; PSRI up_doy SE 2.8 d. up_doy SE by support: <= 2 obs 9.9 d, 3-5 2.1, 6-10
+  1.75, 11-20 1.64.
+- Experimental, off by default (2026-12-02), both kept for sites where they may matter:
+  - Scene offsets (`cluster_priors(scene_offsets = TRUE)`): per cluster and scene the transient part of
+    the scene's mean departure from the fit (minus the mean of the cluster's scenes within +-10 d),
+    shrunk by s2 / Var (s2 by the method of moments), added to the level prior at the observations in
+    the pixel models (`prior_obs()`; metrics use the smooth curves). A first version also refitted the
+    level curves and shifts by GLS with a scene random effect (Woodbury: scene stats scaled by
+    1 / (1 + s2 W), timing stats minus c T_a T_b): on a synthetic site with simulated path-radiance /
+    gain errors (`simulate_s2_site(scene_noise = 0.15)`) it made peak RMSE 0.0085 -> 0.0101 and spring
+    shifts 0.66 -> 0.81 d, so it was removed. Transient offsets: no change on that site (offsets vs
+    simulated errors r -0.39 only: most scene departures are not the simulated artefacts); Kilpisjarvi
+    scene hold-out NDVI 0.0376 -> 0.0386, mARI 0.369 -> 0.363; scene noise sd 0.07-0.12 of the NDVI
+    amplitude.
+  - Rates (`cluster_priors(rates = TRUE)`): timing parameters 3-4 per cluster-year, r adds r * (s -
+    limb centre) days, centres = stage-1 NDVI half-way days, spring/autumn split by a sharp (3 d)
+    weight at the peak (`pixel_limbs()`, `rate_terms()`, `cluster_shift()`; with the 10 d shift weight
+    the autumn rate leaked onto the green-up through (s - autumn centre) of -50 d, and spring rates came
+    out at 0.4 of the truth); pixels follow tau * cluster rates; stats generalised to nt parameters
+    (`timing_stat_names()`). Synthetic with `rate_sd = 0.25`: spring rates at ~0.55 of the truth
+    (1 - 1 / r), autumn not recovered; peak RMSE 0.0101 -> 0.0087, mARI up_doy 3.69 -> 3.45 d. No-rate
+    synthetic: spurious +-0.15, metrics about equal (spring shift 0.99 -> 1.14 d). Kilpisjarvi: not
+    converged at pass 6 (rate steps at the 0.1 cap), spring rates up to +0.46 (2018), spring shifts vs
+    snowmelt r 0.84 -> 0.72. If revisited: pixel-level own rates are not modelled; check identifiability
+    against the amplitude level and the gaps at melt-out.
+- `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
+  spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
+  spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
+  autumn landscape shifts still moved at pass 6 (2015 -1.7 d, 2021 +1.3 d; spring <= 0.2 d).
 
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
