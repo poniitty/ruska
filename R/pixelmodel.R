@@ -971,7 +971,11 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
 #' @param lambda,mu Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]).
+#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]). The default `mu` 0.1
+#'   keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 % of a
+#'   heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
+#'   while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
+#'   Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 1).
 #' @param rho Shrinkage of the sensitivity `b` towards 1.
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
@@ -1001,7 +1005,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param workers Number of parallel workers.
 #' @return The cube, invisibly.
 #' @export
-fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
+fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
@@ -1099,6 +1103,16 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
     }, future.seed = TRUE)
     for (i in seq_along(bt)) {
       b <- bt[i]
+      # water pixels and shore mixels (water_mask()) get no metrics
+      wm <- read_water_mask(cube, blocks$row[b], blocks$nrows[b])
+      if (!is.null(wm) && any(wm)) {
+        for (v in vars) {
+          res[[i]]$metrics[[v]][wm, ] <- NA
+          res[[i]]$coef[[v]][wm, ] <- NA
+          if (n_draws > 0) res[[i]]$uncertainty[[v]][wm, ] <- NA
+        }
+        if (detect) res[[i]]$drops[wm, ] <- NA
+      }
       for (v in vars) {
         terra::writeValues(out_m[[v]], res[[i]]$metrics[[v]], blocks$row[b], blocks$nrows[b])
         terra::writeValues(out_f[[v]], res[[i]]$coef[[v]], blocks$row[b], blocks$nrows[b])

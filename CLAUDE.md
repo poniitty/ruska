@@ -293,6 +293,24 @@ ruska starts from snowman's output files.
   - `screen_cube()` memory: 10 000 px x 1027 scenes took 3.3 GB per worker (2 workers OOM in a ~6 GB
     container); blocks now sized by `memmax` (350 B per pixel-scene). A missing screen.rds (screening not
     run or stopped) now gives a clear error (`read_screening()`).
+- Water and shores (2026-12-02, maintainer's request): `water_mask()` (run at the end of `screen_cube()`,
+  or once on an existing cube) writes water.tif: share of clear snow-free observations (SCL 4/5/6)
+  classed water (SCL 6 or snowman p_water >= 50) and a mask (share >= `water_max` 0.5 plus a
+  `water_buffer` 1-px shore ring). Masked pixels get code 20 in `read_screen()` (no kept observations
+  anywhere downstream), no cluster, NA metrics. Varangerbotn subset: lake and pond 314 px + 109 shore
+  px (1.9 %); wet mires and dense vegetation that Sen2Cor sometimes calls water have shares <= 0.2 with
+  peak NDVI 0.7-0.8, so they stay. Existing cubes: water_mask(cube), then cluster_pixels() and the rest.
+- Pixel shrinkage `mu` 1 -> 0.1 (2026-12-02): local damage before the NDVI peak (maintainer: insect
+  damage cuts the peak rather than causing a drop) is not flagged as a drop, so it must come through
+  the pixel's own g_y, which mu = 1 shrank strongly. Synthetic (40 x 40, 2019-2023, 40 % of heath
+  defoliated in 2022 from doy 165, severity 0.5; true 2022 peak anomaly -0.166 vs undamaged +0.023):
+  estimated -0.048 / -0.101 / -0.137 at mu 1 / 0.3 / 0.1 (level share 0.37 / 0.66 / 0.85; drops flagged
+  in 28 / 13 / 0 % of the damaged pixels, which then hid the damage from the curves); undamaged
+  pixel-year peak anomaly RMSE 0.0028 / 0.0031 / 0.0034. Kilpisjarvi scene hold-out (37 scenes, lambda
+  100): NDVI 0.0376 / 0.0371 / 0.0370, mARI 0.369 / 0.371 / 0.373. So 0.1.
+- Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
+  shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
+  draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

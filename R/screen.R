@@ -33,7 +33,7 @@ screen_bands <- c("B02", "B08", "B11")
 
 # Codes of the screening layer
 screen_codes <- c(rejected_qa = 0L, clear = 1L, uncertain_kept = 2L, bright = 11L, dark = 12L,
-                  other = 13L, local = 14L, overcorrected = 15L, snow_mixed = 16L)
+                  other = 13L, local = 14L, overcorrected = 15L, snow_mixed = 16L, water = 20L)
 # Codes counted as contamination signatures in the local and scene statistics
 signature_codes <- c(11L, 12L, 15L)
 
@@ -76,6 +76,9 @@ signature_codes <- c(11L, 12L, 15L)
 #'   `screen_scenes.csv` (share of contamination signatures, mean transient blue residual of the kept
 #'   observations). They are for information: the flags applied are local ([read_screen()]).
 #' @param qa_args List of arguments for [qa_classes()].
+#' @param water_max,water_buffer Water pixels: pixels classed as water in at least `water_max` of their
+#'   clear snow-free observations, and the pixels within `water_buffer` pixels of them (shore mixels),
+#'   are left out of all later stages (see [water_mask()]).
 #' @param memmax Approximate memory (GB) per worker, which sets the block size (default 2): about 350
 #'   bytes per pixel and scene (measured with 600-1000 scenes: 10 000 pixels x 1027 scenes took 3.3 GB).
 #' @param max_cells Pixels per block, overriding `memmax`.
@@ -85,8 +88,8 @@ signature_codes <- c(11L, 12L, 15L)
 #' @export
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
-                        snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), memmax = 2,
-                        max_cells = NULL, workers = 1, force = FALSE) {
+                        snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
+                        water_buffer = 1, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -163,6 +166,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   sc$scene_flag <- enough & ((!is.na(sc$flag_share) & sc$flag_share > scene_max_flag) |
                                (!is.na(sc$mean_tblue) & sc$mean_tblue > scene_blue))
   utils::write.csv(sc, file.path(cube$dir, "screen_scenes.csv"), row.names = FALSE)
+  water_mask(cube, water_max = water_max, buffer = water_buffer)
   saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "screen.rds"))
   message("Screening written: ", ns, " scenes")
   invisible(cube)
@@ -305,7 +309,8 @@ decode_tblue <- function(v) ifelse(v == 0 | is.na(v), NA_real_, (v - 128) / 20)
 #'   signatures, 18 local blue, 19 whole scene (for diagnostics, see [screen_summary()]).
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 #'   2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-#'   rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
+#'   rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed, 20 water
+#'   pixel or shore mixel ([water_mask()]). Observations with codes
 #'   1 and 2 are the ones to use.
 #' @export
 read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300, max_share = 0.5,
@@ -372,7 +377,81 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
     sub[sub == 1L | sub == 2L] <- code_scene
     m[, whole] <- sub
   }
+  # water pixels and shore mixels (water_mask()): nothing is kept
+  wm <- read_water_mask(cube, row, nrows)
+  if (!is.null(wm) && any(wm)) m[wm, ] <- 20L
   m
+}
+
+#' Water pixels
+#'
+#' Marks pixels that are water most of the time, and the shore pixels next to them, so that they are
+#' left out of the phenology: for every pixel the share of its clear, snow-free observations (Sen2Cor
+#' classes vegetation, bare soil and water) that are classed as water (Sen2Cor class 6, or snowman water
+#' probability >= 50 %). Pixels with a share of at least `water_max`, and the pixels within `buffer`
+#' pixels of them (shore mixels, whose signal mixes vegetation and water), get no kept observations in
+#' [read_screen()] (code 20), no cluster and no metrics. Wet mires and dark dense vegetation, which
+#' Sen2Cor sometimes calls water, stay well below the default threshold (Varangerbotn: shares up to 0.2
+#' with peak NDVI 0.7-0.8). [screen_cube()] runs it; on a cube screened before it existed, run it once.
+#'
+#' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
+#' @param water_max Share of clear observations classed as water from which a pixel is water (default 0.5).
+#' @param buffer Shore pixels left out around water pixels, in pixels (default 1).
+#' @param max_cells Pixels read at a time (default 20000).
+#' @return A two-layer SpatRaster (`water_share`, `water_mask`), also written to `water.tif` in the cube
+#'   directory.
+#' @export
+water_mask <- function(cube, water_max = 0.5, buffer = 1, max_cells = 20000) {
+  cube <- open_cube(cube)
+  d <- cube$dir
+  scl <- terra::rast(file.path(d, "SCL.tif"))
+  fpw <- file.path(d, "p_water.tif")
+  pw <- if (file.exists(fpw)) terra::rast(fpw) else NULL
+  blocks <- cube_blocks(cube, max_cells)
+  share <- numeric(cube$meta$nrow * cube$meta$ncol)
+  for (b in seq_len(nrow(blocks))) {
+    s <- terra::values(scl, row = blocks$row[b], nrows = blocks$nrows[b], mat = TRUE)
+    valid <- !is.na(s) & s %in% c(4, 5, 6)
+    wat <- valid & s == 6
+    if (!is.null(pw)) {
+      p <- terra::values(pw, row = blocks$row[b], nrows = blocks$nrows[b], mat = TRUE)
+      wat <- wat | (valid & !is.na(p) & p >= 50)
+    }
+    cells <- blocks$first_cell[b] + seq_len(blocks$ncells[b]) - 1
+    share[cells] <- rowSums(wat) / pmax(rowSums(valid), 1)
+  }
+  out <- terra::rast(scl, nlyrs = 2)
+  names(out) <- c("water_share", "water_mask")
+  m <- matrix(share >= water_max, cube$meta$nrow, cube$meta$ncol, byrow = TRUE)
+  if (buffer > 0 && any(m)) {
+    # grow the mask by `buffer` pixels (queen neighbourhood)
+    g <- m
+    for (i in seq_len(buffer)) {
+      h <- g
+      nr <- nrow(g); nc <- ncol(g)
+      h[-1, ] <- h[-1, ] | g[-nr, ]
+      h[-nr, ] <- h[-nr, ] | g[-1, ]
+      h2 <- h
+      h2[, -1] <- h2[, -1] | h[, -nc]
+      h2[, -nc] <- h2[, -nc] | h[, -1]
+      g <- h2
+    }
+    m <- g
+  }
+  terra::values(out) <- cbind(share, as.vector(t(m)) * 1)
+  terra::writeRaster(out, file.path(d, "water.tif"), overwrite = TRUE, datatype = "FLT4S")
+  n <- sum(m)
+  message("Water: ", sum(share >= water_max), " water pixels and ", n - sum(share >= water_max),
+          " shore pixels left out (", round(100 * n / length(share), 1), " % of the pixels)")
+  invisible(terra::rast(file.path(d, "water.tif")))
+}
+
+# Internal: water mask (TRUE = left out) of whole rows of the cube, NULL without water.tif
+read_water_mask <- function(cube, row, nrows) {
+  f <- file.path(cube$dir, "water.tif")
+  if (!file.exists(f)) return(NULL)
+  v <- terra::values(terra::rast(f, lyrs = 2), row = row, nrows = nrows, mat = FALSE)
+  !is.na(v) & v > 0
 }
 
 # Internal: moving-window sums over a [col, row, scene] array: square windows of half-width r in the
@@ -428,7 +507,10 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri
     f <- do.call(cbind, lapply(vars, function(x) {
       predict_baseline(v[, paste0(x, sprintf("_c%02d", seq_len(k))), drop = FALSE], grid)
     }))
-    list(f = f, ok = !is.na(v[, "n_kept"]) & v[, "n_kept"] >= min_kept & stats::complete.cases(f))
+    ok <- !is.na(v[, "n_kept"]) & v[, "n_kept"] >= min_kept & stats::complete.cases(f)
+    wm <- read_water_mask(cube, row, nrows)
+    if (!is.null(wm)) ok <- ok & !wm
+    list(f = f, ok = ok)
   }
   blocks <- cube_blocks(cube, 50000)
   # pass 1: a random sample of pixels
@@ -489,7 +571,7 @@ screen_summary <- function(cube, ..., max_cells = 50000) {
   cube <- open_cube(cube)
   lab <- c(`0` = "qa_rejected", `11` = "bright", `12` = "dark", `13` = "other", `15` = "overcorrected",
            `16` = "snow_mixed", `17` = "local_share", `18` = "local_blue", `19` = "whole_scene",
-           `1` = "kept", `2` = "kept")
+           `20` = "water", `1` = "kept", `2` = "kept")
   outcomes <- unique(unname(lab))
   month <- as.integer(format(cube$scenes$date, "%m"))
   tab <- matrix(0, 12, length(outcomes), dimnames = list(month = month.abb, outcome = outcomes))

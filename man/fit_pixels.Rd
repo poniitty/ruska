@@ -8,7 +8,7 @@ fit_pixels(
   cube,
   vars = NULL,
   lambda = 100,
-  mu = 1,
+  mu = 0.1,
   rho = 10,
   timing = NULL,
   rho_tau = 10,
@@ -35,7 +35,11 @@ fit_pixels(
 \item{vars}{Variables (default: those of the priors).}
 
 \item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
+\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}). The default \code{mu} 0.1
+keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 \% of a
+heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
+while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
+Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 1).}
 
 \item{rho}{Shrinkage of the sensitivity \code{b} towards 1.}
 

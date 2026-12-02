@@ -95,7 +95,13 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
                              pixel_tests_of_passed = sum(ov[c("bright", "dark", "other", "overcorrected", "snow_mixed")]) /
                                sum(ov[names(ov) != "qa_rejected"]),
                              area_flags_of_passed = sum(ov[c("local_share", "local_blue", "whole_scene")]) /
-                               sum(ov[names(ov) != "qa_rejected"])), 3)
+                               sum(ov[names(ov) != "qa_rejected"]),
+                             water_of_passed = sum(ov[names(ov) == "water"]) / sum(ov[names(ov) != "qa_rejected"])), 3)
+  }
+
+  if (has("water.tif")) {
+    wm <- terra::global(terra::rast(file.path(fdir, "water.tif"), lyrs = 2), "mean", na.rm = TRUE)[1, 1]
+    out$site$water_share <- round(wm, 3)
   }
 
   # --- clusters ------------------------------------------------------------------------------------
@@ -302,6 +308,9 @@ print.ruska_report <- function(x, ...) {
     s <- x$site$season
     cat("  season-years start on day", s$start_doy, "(unobserved period", s$gap_days, "days); season window days",
         s$window_doy[1], "-", s$window_doy[2], "\n")
+  }
+  if (!is.null(x$site$water_share) && x$site$water_share > 0) {
+    cat("  water pixels and shore mixels left out: ", round(100 * x$site$water_share, 1), " % of the pixels\n", sep = "")
   }
   if (!is.null(x$screening)) {
     cat("  screening: ", round(100 * x$screening[["pass_masks"]]), " % of pixel-dates pass the masks, of which ",
