@@ -45,7 +45,8 @@ signatures, 18 local blue, 19 whole scene (for diagnostics, see \code{\link[=scr
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
 2 uncertain and kept, 11 bright (haze, thin cloud), 12 dark (shadow), 13 other departure, 14
-rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed. Observations with codes
+rejected by the local or whole-scene flag, 15 atmospheric over-correction, 16 snow-mixed, 20 water
+pixel or shore mixel (\code{\link[=water_mask]{water_mask()}}). Observations with codes
 1 and 2 are the ones to use.
 }
 \description{

@@ -8,7 +8,7 @@ fit_pixels(
   cube,
   vars = NULL,
   lambda = 100,
-  mu = 1,
+  mu = 0.1,
   rho = 10,
   timing = NULL,
   rho_tau = 10,
@@ -17,6 +17,9 @@ fit_pixels(
   drop_k = 3.5,
   drop_min = 3,
   drop_pre = 2,
+  drop_recover = 20,
+  drop_exclude = FALSE,
+  drop_boost = 10,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -34,7 +37,11 @@ fit_pixels(
 \item{vars}{Variables (default: those of the priors).}
 
 \item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
+\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}). The default \code{mu} 0.1
+keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 \% of a
+heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
+while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
+Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 1).}
 
 \item{rho}{Shrinkage of the sensitivity \code{b} towards 1.}
 
@@ -47,9 +54,23 @@ fit_pixels(
 \item{drop_var, drop_k, drop_min, drop_pre}{Abrupt drops (with timing and \code{robust}): after the first
 fitting round, a run of at least \code{drop_min} kept observations of \code{drop_var} (default NDVI) more than
 \code{drop_k} robust residual scales of the pixel's fit below it, after at least \code{drop_pre} normal observations in the same
-season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
-second round, so the curves describe the undamaged phenology, and the drop is written to
-\code{drops.tif}. NULL \code{drop_var} for none.}
+season-year, is flagged (e.g. defoliation or frost damage) and written to \code{drops.tif}; the curves
+follow it unless \code{drop_exclude}. NULL \code{drop_var} for none.}
+
+\item{drop_recover}{A run of low observations after which the index recovers within this many days
+(two kept observations back near the level before the run) is not a drop but contamination that
+slipped through the screening (default 20; 0 to switch off).}
+
+\item{drop_exclude}{Leave the observations of a detected drop out of the season-year curves, so that
+the curves and metrics describe the undamaged phenology (default FALSE: the curves follow the
+realised dynamics, damage included, and the drop is only recorded in \code{drops.tif}; its observations
+are also exempt from the robust down-weighting, which would otherwise treat them as outliers).}
+
+\item{drop_boost}{In a pixel-year with a drop (and \code{drop_exclude = FALSE}), the data get this many
+times their weight against the smoothness and shrinkage of the pixel's own curve, so that the curve
+follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
+after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
+0.442 / 0.683.}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default

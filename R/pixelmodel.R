@@ -398,7 +398,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
   cube <- open_cube(cube)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   if (!file.exists(file.path(cube$dir, "clusters.rds"))) stop("Run cluster_pixels() first", call. = FALSE)
@@ -442,6 +442,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            start_doy = axis$start_doy,
                            window = axis$window),
               robust = typ_robust)
+  t_start <- Sys.time()
   for (pass in seq_len(passes)) {
     # the shifts need only the timing variables; the others' level curves only the final pass
     pv <- if (timing && pass < passes - 1) timing_vars else vars
@@ -538,8 +539,9 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
       chg_r <- if (nt >= 4) max(sapply(timing_vars, function(v) max(abs((est[[v]]$D - D[[v]])[, , 3:4])))) else NA
       history[[pass]] <- lapply(est, `[[`, "D")
       for (v in vars) D[[v]] <- est[[v]]$D
-      message("  pass ", pass, ": largest change of a cluster shift ", round(chg, 1), " days",
-              if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)))
+      message("  pass ", pass, " of ", passes, ": largest change of a cluster shift ", round(chg, 1), " days",
+              if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)), " (",
+              format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
     }
   }
   priors <- list(axis = axis, k = k, k_level = k_level, vars = vars, n_clusters = ncl, amplitude = amplitude,
@@ -969,7 +971,11 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
 #' @param lambda,mu Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]).
+#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]). The default `mu` 0.1
+#'   keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 % of a
+#'   heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
+#'   while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
+#'   Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 1).
 #' @param rho Shrinkage of the sensitivity `b` towards 1.
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
@@ -979,12 +985,23 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   0.5); the intensity (`amp`) is reported everywhere.
 #' @param n_draws Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 #'   for none; timing model only).
+#' @param drop_exclude Leave the observations of a detected drop out of the season-year curves, so that
+#'   the curves and metrics describe the undamaged phenology (default FALSE: the curves follow the
+#'   realised dynamics, damage included, and the drop is only recorded in `drops.tif`; its observations
+#'   are also exempt from the robust down-weighting, which would otherwise treat them as outliers).
+#' @param drop_boost In a pixel-year with a drop (and `drop_exclude = FALSE`), the data get this many
+#'   times their weight against the smoothness and shrinkage of the pixel's own curve, so that the curve
+#'   follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
+#'   after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
+#'   0.442 / 0.683.
+#' @param drop_recover A run of low observations after which the index recovers within this many days
+#'   (two kept observations back near the level before the run) is not a drop but contamination that
+#'   slipped through the screening (default 20; 0 to switch off).
 #' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
-#'   season-year, is flagged (e.g. defoliation or frost damage). Its observations are left out of the
-#'   second round, so the curves describe the undamaged phenology, and the drop is written to
-#'   `drops.tif`. NULL `drop_var` for none.
+#'   season-year, is flagged (e.g. defoliation or frost damage) and written to `drops.tif`; the curves
+#'   follow it unless `drop_exclude`. NULL `drop_var` for none.
 #' @param uncertain_weight Weight of observations kept as uncertain (default: as in the priors).
 #' @param robust One robust reweighting (default TRUE).
 #' @param step Spacing (days) of the daily grid for the metrics.
@@ -996,15 +1013,16 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param workers Number of parallel workers.
 #' @return The cube, invisibly.
 #' @export
-fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
-                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, colour_min = 0.5,
+fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
+                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
+                       drop_exclude = FALSE, drop_boost = 10, colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
   priors <- readRDS(pf)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   if (is.null(vars)) vars <- priors$vars
   miss <- setdiff(vars, priors$vars)
   if (length(miss)) stop("No priors for: ", paste(miss, collapse = ", "), call. = FALSE)
@@ -1068,7 +1086,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
-                   drop_pre = drop_pre, colour_min = colour_min, n_draws = n_draws,
+                   drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
+                   colour_min = colour_min, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -1077,9 +1096,12 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   on.exit(restore(), add = TRUE)
   nw <- max(1, future::nbrOfWorkers())
   par <- nw > 1
-  message("Pixel models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows")
+  message("Pixel models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw,
+          " at a time")
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
-  for (bt in batches) {
+  t_start <- Sys.time()
+  for (bi in seq_along(batches)) {
+    bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
       if (par) limit_gdal_cache()
       if (timing) {
@@ -1090,6 +1112,16 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
     }, future.seed = TRUE)
     for (i in seq_along(bt)) {
       b <- bt[i]
+      # water pixels and shore mixels (water_mask()) get no metrics
+      wm <- read_water_mask(cube, blocks$row[b], blocks$nrows[b])
+      if (!is.null(wm) && any(wm)) {
+        for (v in vars) {
+          res[[i]]$metrics[[v]][wm, ] <- NA
+          res[[i]]$coef[[v]][wm, ] <- NA
+          if (n_draws > 0) res[[i]]$uncertainty[[v]][wm, ] <- NA
+        }
+        if (detect) res[[i]]$drops[wm, ] <- NA
+      }
       for (v in vars) {
         terra::writeValues(out_m[[v]], res[[i]]$metrics[[v]], blocks$row[b], blocks$nrows[b])
         terra::writeValues(out_f[[v]], res[[i]]$coef[[v]], blocks$row[b], blocks$nrows[b])
@@ -1099,6 +1131,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
       if (detect) terra::writeValues(out_d, res[[i]]$drops, blocks$row[b], blocks$nrows[b])
     }
     rm(res)
+    progress_message("  ", max(bt), " of ", nrow(blocks), " blocks", t_start = t_start, frac = max(bt) / nrow(blocks))
   }
   for (v in vars) {
     terra::writeStop(out_m[[v]])
@@ -1181,7 +1214,7 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
 pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1) {
   cube <- open_cube(cube)
   priors <- readRDS(file.path(cube$dir, "priors.rds"))
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   obs <- pixel_series(cube, x = x, y = y, cell = cell, indices = priors$vars)
   cell <- obs$cell[1]
   axis <- priors$axis
@@ -1290,7 +1323,7 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(10, 30, 100, 3
   priors <- readRDS(file.path(cube$dir, "priors.rds"))
   if (is.null(scenes)) scenes <- priors$settings$exclude_scenes
   if (is.null(timing)) timing <- !is.null(priors$timing)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   axis <- priors$axis
   k <- priors$k
   set.seed(seed)
@@ -1361,4 +1394,17 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(10, 30, 100, 3
   med <- apply(scl, 2, stats::median, na.rm = TRUE)
   out <- cbind(grid, rmse, rel = rowMeans(sweep(rmse, 2, med, "/")))
   out[order(out$rel), , drop = FALSE]
+}
+
+# Internal: progress of a long loop with the time elapsed and an estimate of the time left
+progress_message <- function(..., t_start, frac) {
+  el <- as.numeric(Sys.time() - t_start, units = "mins")
+  left <- if (frac > 0 && frac < 1) paste0(", about ", format_minutes(el / frac - el), " left") else ""
+  message(..., " done (", format_minutes(el), left, ")")
+}
+
+format_minutes <- function(m) {
+  if (m < 1) return(paste0(round(m * 60), " s"))
+  if (m < 90) return(paste0(round(m), " min"))
+  paste0(round(m / 60, 1), " h")
 }

@@ -5,7 +5,7 @@ if (!file.exists(file.path(test_cube$dir, "screen.rds"))) {
 test_that("screening keeps clean observations and rejects missed contamination", {
   codes <- read_screen(test_cube)
   expect_equal(dim(codes), c(16 * 18, nrow(test_cube$scenes)))
-  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L, 15L, 16L)))
+  expect_true(all(codes %in% c(0L, 1L, 2L, 11L, 12L, 13L, 14L, 15L, 16L, 20L)))
   con <- test_truth$contamination
   kept <- tapply(as.vector(codes %in% c(1L, 2L)), as.vector(con), mean)
   expect_gt(unname(kept["0"]), 0.85)               # clean
@@ -56,7 +56,7 @@ test_that("atmospheric over-correction is rejected even when it repeats on conse
   codes <- read_screen(test_cube)
   floor <- b$refl$B02 < 0.005 & qa_classes(b) > 0
   skip_if(sum(floor) < 5, "no over-corrected observations in the small test site")
-  expect_true(all(codes[floor] %in% c(14L, 15L)))
+  expect_true(all(codes[floor] %in% c(14L, 15L, 20L)))
 })
 
 test_that("baselines in pixel series are blank away from kept observations", {

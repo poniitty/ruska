@@ -263,3 +263,18 @@ test_that("experimental rates and scene offsets run through the priors and the p
   r <- site_report(cb, dir = NULL, screening = FALSE, sample = 200)
   expect_true("spring_rate" %in% names(r$years))
 })
+
+test_that("water pixels and their shores are left out", {
+  w <- terra::values(terra::rast(file.path(test_cube$dir, "water.tif")))
+  lake <- test_truth$pixels$type == "lake"
+  skip_if(!any(lake), "no lake on the test site")
+  expect_true(all(w[lake, "water_mask"] == 1))
+  expect_true(median(w[lake, "water_share"]) > 0.8)
+  expect_true(mean(w[!lake, "water_mask"]) < 0.3)
+  cl <- terra::values(terra::rast(file.path(test_cube$dir, "cluster.tif")))[, 1]
+  expect_true(all(is.na(cl[w[, "water_mask"] == 1])))
+  m <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  expect_true(all(is.na(m[w[, "water_mask"] == 1, "2021_peak"])))
+  scr <- read_screen(test_cube)
+  expect_true(all(scr[w[, "water_mask"] == 1, ] == 20L))
+})

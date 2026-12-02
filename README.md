@@ -73,7 +73,7 @@ around clouds and snow, minimum sun elevation) without rebuilding the cube.
 ### 4. Screen the observations and cluster the pixels
 
 ```r
-screen_cube(cube, workers = 8)      # baselines, screening; writes screen.tif and baseline.tif
+screen_cube(cube, workers = 8, memmax = 3)   # baselines, screening, water mask; writes screen.tif, baseline.tif, water.tif, screen.rds
 cl <- cluster_pixels(cube, n_clusters = 12)
 
 ps <- pixel_series(cube, cell = 125000)   # now with the screening code and the baselines
@@ -148,12 +148,14 @@ calibrate_pixel_model(cube, vars = c("ndvi", "mari"), lambda = c(30, 100, 300), 
 cluster_priors(cube, workers = 8)              # then refit the priors with all scenes
 ```
 
-Abrupt drops in greenness, such as moth defoliation, frost damage or grazing, are flagged rather than
-modelled. A drop is a run of observations well below the pixel's fit, starting after the pixel had
-reached normal greenness that season, so a late green-up or a drought that keeps a pixel low from the
-start is not a drop. The drop's observations are left out of the fit, so the curves describe the
-undamaged phenology, and `drops.tif` records the day each drop starts, its size and the number of low
-observations. Cluster level anomalies are estimated robustly, so a damaged patch does not pull down the
+Abrupt drops in greenness, such as moth defoliation, frost damage or grazing, are flagged. A drop is a
+run of observations well below the pixel's fit, starting after the pixel had reached normal greenness
+that season, so a late green-up or a drought that keeps a pixel low from the start is not a drop, and a
+dip the index recovers from within 20 days (hazy scenes that slipped through) is not one either. The
+season-year curves follow the realised dynamics, drops included (the drop's observations are not
+down-weighted as outliers), and `drops.tif` records the day each drop starts, its size and the number
+of low observations. With `fit_pixels(drop_exclude = TRUE)` the curves describe the undamaged phenology
+instead. Cluster level anomalies are estimated robustly, so a damaged patch does not pull down the
 undamaged pixels of its cluster, while a cluster-wide drought still moves the level.
 
 ```r

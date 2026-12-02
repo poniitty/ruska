@@ -20,7 +20,10 @@ screen_cube(
   scene_max_flag = 0.5,
   scene_blue = 1,
   qa_args = list(),
-  max_cells = 10000,
+  water_max = 0.5,
+  water_buffer = 1,
+  memmax = 2,
+  max_cells = NULL,
   workers = 1,
   force = FALSE
 )
@@ -53,8 +56,14 @@ observations). They are for information: the flags applied are local (\code{\lin
 
 \item{qa_args}{List of arguments for \code{\link[=qa_classes]{qa_classes()}}.}
 
-\item{max_cells}{Approximate number of pixels per block (default 10000; memory use per worker is
-roughly \code{max_cells} x scenes x 200 bytes).}
+\item{water_max, water_buffer}{Water pixels: pixels classed as water in at least \code{water_max} of their
+clear snow-free observations, and the pixels within \code{water_buffer} pixels of them (shore mixels),
+are left out of all later stages (see \code{\link[=water_mask]{water_mask()}}).}
+
+\item{memmax}{Approximate memory (GB) per worker, which sets the block size (default 2): about 350
+bytes per pixel and scene (measured with 600-1000 scenes: 10 000 pixels x 1027 scenes took 3.3 GB).}
+
+\item{max_cells}{Pixels per block, overriding \code{memmax}.}
 
 \item{workers}{Number of parallel workers (blocks).}
 

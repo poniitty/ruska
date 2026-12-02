@@ -26,7 +26,9 @@ ruska starts from snowman's output files.
 
 ## Design decisions (agreed with the maintainer)
 
-- Natural landscapes; abrupt changes (clear-cuts, fires) are flagged and excluded, not modelled.
+- Natural landscapes; abrupt changes (defoliation, frost, fires, clear-cuts) are flagged, and the curves
+  follow the realised dynamics (see "Drops stay in the curves"); a permanent change (fire, clear-cut)
+  still breaks the assumption of one typical year per pixel.
 - Works across biomes and hemispheres: no calendar-year assumptions; time is continuous and
   season-years are defined afterwards per landscape (start at the landscape NDVI minimum).
 - No climate data in the phenology model (to avoid circularity in later analyses). Snow is used only
@@ -268,6 +270,59 @@ ruska starts from snowman's output files.
     converged at pass 6 (rate steps at the 0.1 cap), spring rates up to +0.46 (2018), spring shifts vs
     snowmelt r 0.84 -> 0.72. If revisited: pixel-level own rates are not modelled; check identifiability
     against the amplitude level and the gaps at melt-out.
+- New test sites (2026-12-02, releases `varangerbotn` / `Alps` of poniitty/ruska-testdata, assets
+  `varangerbotn_sub.tar`, `alps_sub.tar`: ready cubes, 150 x 150 px; run with 8 clusters, memmax 1.5 x 2
+  workers, n_draws 10):
+  - Varangerbotn (1027 scenes 2015-2026, UTM 35N, 4 orbits): season start day 16, window doy 136-288.
+    E-W elongated features in all baselines and cluster maps (residual scales, NDMI peak, winter snow
+    patterns): looked like striping but are in a native 10 m band too and follow the terrain, most likely
+    raised beach ridges (to be confirmed by the maintainer). Spring shifts 2017 +11.5, 2026 -10.5, others
+    within +-3.5 d. Snowmelt check r 0.56 (melt-out anomalies +-15 d, green-up shifts +-5 d; 2019 melt
+    -15 d but green-up +3 d): melt-out under birch canopy is hard to detect and lowland green-up is
+    temperature-limited, so this check is weaker here. Drops: 1.7 % of pixels in 2020, start doy 226-229,
+    were a run of hazy / cloud-edge scenes (13-17 Aug 2020, blue 0.05-0.10 vs 0.03, partly cloudy 34-58 %)
+    that defeated the transient screening (neighbours hazy too) and the local area flags (share 0.15-0.42)
+    and recovered by late August. Added the recovery test to `detect_drops()` (`fit_pixels(drop_recover =
+    20)`: a run after which two kept observations come back above the run mean + half the depth within
+    20 days is not a drop): 2020 1.7 % -> 0.24 % (0.93 % with 0.7 of the depth). Synthetic defoliation unchanged
+    (166 / 166, false alarms 1.6 % in the drought year). Open: multi-day haze episodes pass the screening
+    and also bias the curves of undamaged pixels.
+  - South Alps (611 scenes, one orbit, year-round data): season start day 74 (unobserved period 65 d),
+    window doy 158-315. Priors converged (last pass 0.9 d). Spring shifts 2022 -15.3 (snow-poor drought
+    year), 2024 +14.1, 2026 -10.7; peak anomaly 2022 -0.027. Snowmelt check r 0.98, RMSE 3.2 d on the 5
+    years with melt-out in > 20 % of pixels (2022 melt -30 d, shift -15). Bare/rocky centre: noisy
+    typical up_doy there.
+  - `screen_cube()` memory: 10 000 px x 1027 scenes took 3.3 GB per worker (2 workers OOM in a ~6 GB
+    container); blocks now sized by `memmax` (350 B per pixel-scene). A missing screen.rds (screening not
+    run or stopped) now gives a clear error (`read_screening()`).
+- Water and shores (2026-12-02, maintainer's request): `water_mask()` (run at the end of `screen_cube()`,
+  or once on an existing cube) writes water.tif: share of clear snow-free observations (SCL 4/5/6)
+  classed water (SCL 6 or snowman p_water >= 50) and a mask (share >= `water_max` 0.5 plus a
+  `water_buffer` 1-px shore ring). Masked pixels get code 20 in `read_screen()` (no kept observations
+  anywhere downstream), no cluster, NA metrics. Varangerbotn subset: lake and pond 314 px + 109 shore
+  px (1.9 %); wet mires and dense vegetation that Sen2Cor sometimes calls water have shares <= 0.2 with
+  peak NDVI 0.7-0.8, so they stay. Existing cubes: water_mask(cube), then cluster_pixels() and the rest.
+- Pixel shrinkage `mu` 1 -> 0.1 (2026-12-02): local damage before the NDVI peak (maintainer: insect
+  damage cuts the peak rather than causing a drop) is not flagged as a drop, so it must come through
+  the pixel's own g_y, which mu = 1 shrank strongly. Synthetic (40 x 40, 2019-2023, 40 % of heath
+  defoliated in 2022 from doy 165, severity 0.5; true 2022 peak anomaly -0.166 vs undamaged +0.023):
+  estimated -0.048 / -0.101 / -0.137 at mu 1 / 0.3 / 0.1 (level share 0.37 / 0.66 / 0.85; drops flagged
+  in 28 / 13 / 0 % of the damaged pixels, which then hid the damage from the curves); undamaged
+  pixel-year peak anomaly RMSE 0.0028 / 0.0031 / 0.0034. Kilpisjarvi scene hold-out (37 scenes, lambda
+  100): NDVI 0.0376 / 0.0371 / 0.0370, mARI 0.369 / 0.371 / 0.373. So 0.1.
+- Drops stay in the curves (maintainer, 2026-12-02: "model the realised index dynamics whatever the reason;
+  record flags, but the effects must stay in the annual curves"; this replaces "flagged and excluded").
+  `fit_pixels(drop_exclude = FALSE)` default: detected drop observations keep full weight in round 2
+  (exempt from the robust biweight, which treated them as outliers) and their pixel-year's data get
+  `drop_boost` 10 x weight against the g_y smoothness/shrinkage (and own-shift priors), so the smooth
+  curve follows the abrupt drop. Synthetic defoliation (s2d, 2023, day 190, just after the peak; true
+  damaged season mean 0.442, peak 0.711; undamaged 0.554 / 0.721): excluded 0.522 / 0.701 (RMSE 0.087),
+  kept boost 1 0.452 / 0.608 (smeared drop lowers the peak), boost 10 0.442 / 0.683 (RMSE 0.007), boost 30
+  0.440 / 0.695. Detection 159 / 166 with mu 0.1 (was 166 at mu 1). `drop_exclude = TRUE` keeps the
+  old undamaged-phenology option. Cluster levels stay robust (a damaged patch must not move its cluster).
+- Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
+  shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
+  draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
