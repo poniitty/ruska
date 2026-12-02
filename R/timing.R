@@ -401,6 +401,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
           e2 <- e2 + e^2
           if (!is.null(drops) && v == drops$var && rd == 1) {
             e_drop <- e
+            val_drop <- yv
             # observations where the pixel's (shifted) typical curve is in the upper half of its seasonal
             # amplitude: a drop must start from normal greenness reached that season
             pk_v <- apply(typ_v %*% t(cyclic_basis(seq(1, 365, 2), ncol(typ_v))), 1, max)
@@ -445,10 +446,11 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
     if (!last && !is.null(drops) && exists("e_drop", inherits = FALSE)) {
       # abrupt drops found after the first round are excluded from the second
       dd <- detect_drops(e_drop, W0 > 0, d$scale[, drops$var], axis, cols, jy, k = drops$k,
-                         min_n = drops$min_n, pre = drops$pre, high = high_drop)
+                         min_n = drops$min_n, pre = drops$pre, high = high_drop, val = val_drop,
+                         recover = if (is.null(drops$recover)) 20 else drops$recover)
       W0[dd$flag] <- 0
       drop_out <- dd[c("doy", "size", "n")]
-      rm(e_drop, high_drop)
+      rm(e_drop, high_drop, val_drop)
     }
     if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
   }
@@ -560,8 +562,13 @@ robust_row_scale <- function(e, keep) {
 # its number of low observations (NA / 0 where none). With `high` (pixel x scene: the typical curve in
 # the upper half of the pixel's seasonal amplitude), only normal observations there count towards `pre`:
 # a drop starts from normal greenness reached that season, while a drought keeps the pixel low from the
-# start and is left to the level anomalies.
-detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2, high = NULL) {
+# start and is left to the level anomalies. With `val` (the index values, pixel x scene), a run after
+# which the index recovers within `recover` days (at least two kept observations back above the run's
+# mean plus half its depth below the two normal observations before it) is not a drop: defoliation or
+# frost damage lasts, whereas a run of hazy or cloud-edge scenes that slipped through the screening
+# does not (seen at Varangerbotn, 13-17 Aug 2020).
+detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2, high = NULL, val = NULL,
+                         recover = 20) {
   npix <- nrow(e)
   ny <- length(jy)
   # residuals relative to each pixel's own robust scale of the fit (the stage-1 scales are inflated by
@@ -580,14 +587,19 @@ detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2,
     j <- j[order(s_all[j])]
     n_norm <- run_len <- run_sum <- best_len <- best_sum <- numeric(npix)
     run_start <- best_start <- best_end <- last_low <- integer(npix)
+    # index values: the last two normal ones (pre-drop level) and the run's sum
+    last1 <- last2 <- run_pre <- best_pre <- run_vsum <- best_vsum <- rep(NA_real_, npix)
     close_run <- function(idx) {
       better <- idx & run_len >= min_n & run_len > best_len
       best_len[better] <<- run_len[better]
       best_sum[better] <<- run_sum[better]
       best_start[better] <<- run_start[better]
       best_end[better] <<- last_low[better]
+      best_pre[better] <<- run_pre[better]
+      best_vsum[better] <<- run_vsum[better]
       run_len[idx] <<- 0
       run_sum[idx] <<- 0
+      run_vsum[idx] <<- 0
     }
     for (t in seq_along(j)) {
       c0 <- j[t]
@@ -599,13 +611,39 @@ detect_drops <- function(e, keep, sc, axis, cols, jy, k = 3, min_n = 3, pre = 2,
       norm_high <- if (is.null(high)) normal else normal & high[, c0]
       start <- low & run_len == 0
       run_start[start] <- t
+      if (!is.null(val)) {
+        run_pre[start] <- (last1[start] + last2[start]) / 2
+        run_vsum[start] <- 0
+        run_vsum[low] <- run_vsum[low] + val[low, c0]
+      }
       run_len[low] <- run_len[low] + 1
       run_sum[low] <- run_sum[low] + ei[low, c0]
       last_low[low] <- t
       close_run(normal & run_len > 0)
       n_norm[norm_high] <- n_norm[norm_high] + 1
+      if (!is.null(val)) {
+        last2[norm_high] <- last1[norm_high]
+        last1[norm_high] <- val[norm_high, c0]
+      }
     }
     close_run(run_len > 0)
+    if (!is.null(val) && recover > 0) {
+      # runs the index recovers from within `recover` days are transient contamination, not drops
+      cand <- which(best_len > 0 & is.finite(best_pre))
+      if (length(cand)) {
+        thr <- best_vsum[cand] / best_len[cand]
+        thr <- thr + 0.5 * (best_pre[cand] - thr)
+        n_rec <- numeric(length(cand))
+        s_end <- s_all[j[best_end[cand]]]
+        for (t in seq_along(j)) {
+          c0 <- j[t]
+          after <- t > best_end[cand] & s_all[c0] <= s_end + recover
+          rec <- after & keep[cand, c0] & val[cand, c0] >= thr
+          n_rec[rec] <- n_rec[rec] + 1
+        }
+        best_len[cand[n_rec >= 2]] <- 0
+      }
+    }
     found <- which(best_len > 0)
     if (!length(found)) next
     out_doy[found, y] <- season_doy(s_all[j[best_start[found]]], axis$start_doy)
@@ -732,7 +770,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
     dset <- if (!is.null(settings$drop_var) && settings$drop_var %in% vars) {
-      list(var = settings$drop_var, k = settings$drop_k, min_n = settings$drop_min, pre = settings$drop_pre)
+      list(var = settings$drop_var, k = settings$drop_k, min_n = settings$drop_min, pre = settings$drop_pre,
+           recover = settings$drop_recover)
     }
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,

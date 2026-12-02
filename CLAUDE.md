@@ -268,6 +268,31 @@ ruska starts from snowman's output files.
     converged at pass 6 (rate steps at the 0.1 cap), spring rates up to +0.46 (2018), spring shifts vs
     snowmelt r 0.84 -> 0.72. If revisited: pixel-level own rates are not modelled; check identifiability
     against the amplitude level and the gaps at melt-out.
+- New test sites (2026-12-02, releases `varangerbotn` / `Alps` of poniitty/ruska-testdata, assets
+  `varangerbotn_sub.tar`, `alps_sub.tar`: ready cubes, 150 x 150 px; run with 8 clusters, memmax 1.5 x 2
+  workers, n_draws 10):
+  - Varangerbotn (1027 scenes 2015-2026, UTM 35N, 4 orbits): season start day 16, window doy 136-288.
+    E-W elongated features in all baselines and cluster maps (residual scales, NDMI peak, winter snow
+    patterns): looked like striping but are in a native 10 m band too and follow the terrain, most likely
+    raised beach ridges (to be confirmed by the maintainer). Spring shifts 2017 +11.5, 2026 -10.5, others
+    within +-3.5 d. Snowmelt check r 0.56 (melt-out anomalies +-15 d, green-up shifts +-5 d; 2019 melt
+    -15 d but green-up +3 d): melt-out under birch canopy is hard to detect and lowland green-up is
+    temperature-limited, so this check is weaker here. Drops: 1.7 % of pixels in 2020, start doy 226-229,
+    were a run of hazy / cloud-edge scenes (13-17 Aug 2020, blue 0.05-0.10 vs 0.03, partly cloudy 34-58 %)
+    that defeated the transient screening (neighbours hazy too) and the local area flags (share 0.15-0.42)
+    and recovered by late August. Added the recovery test to `detect_drops()` (`fit_pixels(drop_recover =
+    20)`: a run after which two kept observations come back above the run mean + half the depth within
+    20 days is not a drop): 2020 1.7 % -> 0.24 % (0.93 % with 0.7 of the depth). Synthetic defoliation unchanged
+    (166 / 166, false alarms 1.6 % in the drought year). Open: multi-day haze episodes pass the screening
+    and also bias the curves of undamaged pixels.
+  - South Alps (611 scenes, one orbit, year-round data): season start day 74 (unobserved period 65 d),
+    window doy 158-315. Priors converged (last pass 0.9 d). Spring shifts 2022 -15.3 (snow-poor drought
+    year), 2024 +14.1, 2026 -10.7; peak anomaly 2022 -0.027. Snowmelt check r 0.98, RMSE 3.2 d on the 5
+    years with melt-out in > 20 % of pixels (2022 melt -30 d, shift -15). Bare/rocky centre: noisy
+    typical up_doy there.
+  - `screen_cube()` memory: 10 000 px x 1027 scenes took 3.3 GB per worker (2 workers OOM in a ~6 GB
+    container); blocks now sized by `memmax` (350 B per pixel-scene). A missing screen.rds (screening not
+    run or stopped) now gives a clear error (`read_screening()`).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

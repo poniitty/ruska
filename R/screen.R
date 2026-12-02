@@ -76,16 +76,17 @@ signature_codes <- c(11L, 12L, 15L)
 #'   `screen_scenes.csv` (share of contamination signatures, mean transient blue residual of the kept
 #'   observations). They are for information: the flags applied are local ([read_screen()]).
 #' @param qa_args List of arguments for [qa_classes()].
-#' @param max_cells Approximate number of pixels per block (default 10000; memory use per worker is
-#'   roughly `max_cells` x scenes x 200 bytes).
+#' @param memmax Approximate memory (GB) per worker, which sets the block size (default 2): about 350
+#'   bytes per pixel and scene (measured with 600-1000 scenes: 10 000 pixels x 1027 scenes took 3.3 GB).
+#' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers (blocks).
 #' @param force Screen again even if the screening exists.
 #' @return The cube, invisibly.
 #' @export
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
-                        snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), max_cells = 10000,
-                        workers = 1, force = FALSE) {
+                        snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), memmax = 2,
+                        max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -121,6 +122,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   terra::writeStart(bas, file.path(cube$dir, "baseline.tif"), overwrite = TRUE, datatype = "FLT4S",
                     gdal = wopt)
 
+  if (is.null(max_cells)) max_cells <- max(cube$meta$ncol, floor((memmax - 0.3) * 1e9 / (350 * ns)))
   blocks <- cube_blocks(cube, max_cells)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
@@ -409,7 +411,7 @@ box_sum3 <- function(a, r) {
 cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri", "mari"), n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1) {
   cube <- open_cube(cube)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   sc <- utils::read.csv(file.path(cube$dir, "screen_scenes.csv"))
@@ -495,4 +497,15 @@ screen_summary <- function(cube, ..., max_cells = 50000) {
     tab <- tab + unclass(t)
   }
   list(overall = colSums(tab), by_month = tab)
+}
+
+# Internal: the screening settings of a cube, with a clear message when the screening has not finished
+read_screening <- function(cube) {
+  f <- file.path(cube$dir, "screen.rds")
+  if (!file.exists(f)) {
+    stop("The cube has no finished screening (", f, " is missing): run screen_cube() first. It writes ",
+         "screen.rds as its last step, so a run that stopped early (e.g. out of memory: lower memmax or use ",
+         "fewer workers) leaves none.", call. = FALSE)
+  }
+  readRDS(f)
 }

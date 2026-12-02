@@ -73,7 +73,7 @@ around clouds and snow, minimum sun elevation) without rebuilding the cube.
 ### 4. Screen the observations and cluster the pixels
 
 ```r
-screen_cube(cube, workers = 8)      # baselines, screening; writes screen.tif and baseline.tif
+screen_cube(cube, workers = 8, memmax = 3)   # baselines, screening; writes screen.tif, baseline.tif, screen.rds
 cl <- cluster_pixels(cube, n_clusters = 12)
 
 ps <- pixel_series(cube, cell = 125000)   # now with the screening code and the baselines

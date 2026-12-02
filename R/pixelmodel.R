@@ -398,7 +398,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
   cube <- open_cube(cube)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   if (!file.exists(file.path(cube$dir, "clusters.rds"))) stop("Run cluster_pixels() first", call. = FALSE)
@@ -979,6 +979,9 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   0.5); the intensity (`amp`) is reported everywhere.
 #' @param n_draws Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 #'   for none; timing model only).
+#' @param drop_recover A run of low observations after which the index recovers within this many days
+#'   (two kept observations back near the level before the run) is not a drop but contamination that
+#'   slipped through the screening (default 20; 0 to switch off).
 #' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
@@ -997,14 +1000,15 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @return The cube, invisibly.
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
-                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, colour_min = 0.5,
+                       own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
+                       colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
   priors <- readRDS(pf)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   if (is.null(vars)) vars <- priors$vars
   miss <- setdiff(vars, priors$vars)
   if (length(miss)) stop("No priors for: ", paste(miss, collapse = ", "), call. = FALSE)
@@ -1068,7 +1072,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
-                   drop_pre = drop_pre, colour_min = colour_min, n_draws = n_draws,
+                   drop_pre = drop_pre, drop_recover = drop_recover, colour_min = colour_min, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -1181,7 +1185,7 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
 pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1) {
   cube <- open_cube(cube)
   priors <- readRDS(file.path(cube$dir, "priors.rds"))
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   obs <- pixel_series(cube, x = x, y = y, cell = cell, indices = priors$vars)
   cell <- obs$cell[1]
   axis <- priors$axis
@@ -1290,7 +1294,7 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(10, 30, 100, 3
   priors <- readRDS(file.path(cube$dir, "priors.rds"))
   if (is.null(scenes)) scenes <- priors$settings$exclude_scenes
   if (is.null(timing)) timing <- !is.null(priors$timing)
-  ss <- readRDS(file.path(cube$dir, "screen.rds"))
+  ss <- read_screening(cube)
   axis <- priors$axis
   k <- priors$k
   set.seed(seed)
