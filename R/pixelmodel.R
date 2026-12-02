@@ -824,7 +824,20 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' observations per pixel-year in the window, e.g. `2021_n`); with drop detection `drops.tif` (per
 #' season-year the day of year a drop starts, its mean departure from the fit in index units and its
 #' number of low observations, e.g. `2021_drop_doy`, `2021_drop_size`, `2021_drop_n`; NA / 0 without a
-#' drop).
+#' drop); and with timing and `n_draws > 0` `uncertainty_<var>.tif`, per season-year the standard error
+#' of every metric (e.g. `2021_peak_se`, `2021_up_doy_se`, `2021_spring_shift_se`) and the data shares
+#' `2021_spring_share`, `2021_autumn_share` and `2021_level_share`.
+#'
+#' Uncertainty: the pixel's own shifts and own level curve of a season-year are drawn `n_draws` times
+#' from their posterior (data with the precision of the pixel's residual variance, priors with their own
+#' precisions), the year curve is rebuilt from every draw and its metrics recomputed; the standard
+#' deviation over the draws is the metric's standard error. It is conditional on the typical curve, the
+#' sensitivities and the cluster priors, so it describes how well the pixel's own data pin down that
+#' season-year relative to its typical year and its cluster; the standard error of an anomaly (year
+#' minus typical) is about that of the year metric, as the typical curve rests on all years. A data share
+#' is 1 - posterior variance / prior variance of the own spring shift, own autumn shift or the season
+#' mean of the own level curve: near 0 the season-year of the pixel rests on its cluster's prior, near 1
+#' on its own observations. In a season-year without data a shift's standard error is `own_sd`.
 #'
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
@@ -837,6 +850,8 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param colour_min Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 #'   reported only where the colour intensity exceeds this many residual scales of the index (default
 #'   0.5); the intensity (`amp`) is reported everywhere.
+#' @param n_draws Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
+#'   for none; timing model only).
 #' @param drop_var,drop_k,drop_min,drop_pre Abrupt drops (with timing and `robust`): after the first
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
@@ -856,7 +871,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, colour_min = 0.5,
-                       uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
+                       n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
@@ -911,6 +926,13 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   out_f <- lapply(vars, function(v) open_out(paste0("fit_", v, ".tif"), fnames))
   names(out_m) <- names(out_f) <- vars
   out_s <- open_out("support.tif", paste0(years, "_n"))
+  if (!timing) n_draws <- 0
+  out_u <- if (n_draws > 0) {
+    o <- lapply(vars, function(v) {
+      open_out(paste0("uncertainty_", v, ".tif"), as.vector(t(outer(years, uncertainty_names(v), paste, sep = "_"))))
+    })
+    stats::setNames(o, vars)
+  }
   detect <- timing && robust && !is.null(drop_var) && drop_var %in% vars
   out_d <- if (detect) {
     open_out("drops.tif", as.vector(t(outer(years, c("drop_doy", "drop_size", "drop_n"), paste, sep = "_"))))
@@ -919,7 +941,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
-                   drop_pre = drop_pre, colour_min = colour_min,
+                   drop_pre = drop_pre, colour_min = colour_min, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -944,6 +966,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
       for (v in vars) {
         terra::writeValues(out_m[[v]], res[[i]]$metrics[[v]], blocks$row[b], blocks$nrows[b])
         terra::writeValues(out_f[[v]], res[[i]]$coef[[v]], blocks$row[b], blocks$nrows[b])
+        if (n_draws > 0) terra::writeValues(out_u[[v]], res[[i]]$uncertainty[[v]], blocks$row[b], blocks$nrows[b])
       }
       terra::writeValues(out_s, res[[i]]$support, blocks$row[b], blocks$nrows[b])
       if (detect) terra::writeValues(out_d, res[[i]]$drops, blocks$row[b], blocks$nrows[b])
@@ -953,6 +976,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 1, rho = 10, timing
   for (v in vars) {
     terra::writeStop(out_m[[v]])
     terra::writeStop(out_f[[v]])
+    if (n_draws > 0) terra::writeStop(out_u[[v]])
   }
   terra::writeStop(out_s)
   if (detect) terra::writeStop(out_d)

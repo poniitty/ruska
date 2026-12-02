@@ -189,3 +189,38 @@ test_that("autumn colour curves get one summer minimum and one autumn maximum", 
   m <- terra::rast(file.path(test_cube$dir, "metrics_psri.tif"))
   expect_true(all(c("typical_summer", "typical_amp", "2021_amp", "2022_up_doy", "2022_days") %in% names(m)))
 })
+
+test_that("posterior factors give the exact covariance of the shifts and draws of g", {
+  set.seed(3)
+  k <- 12; n <- 25
+  s <- sort(runif(n, 100, 300)); X <- year_basis(s, k)
+  W <- matrix(runif(n), 1); q <- matrix(rnorm(n), 1); hs <- matrix(as.numeric(s < 200), 1)
+  pen <- ruska:::year_penalty(k, 3, 1); nu <- 1 / 25; s2 <- 0.4
+  u <- ruska:::posterior_year(W, q, hs, X, pen, nu, s2)
+  Q <- cbind(q[1, ] * hs[1, ], q[1, ] * (1 - hs[1, ]))
+  Wd <- W[1, ] / s2
+  H <- rbind(cbind(crossprod(X * Wd, X) + pen, crossprod(X * Wd, Q)),
+             cbind(crossprod(Q * Wd, X), crossprod(Q * Wd, Q) + diag(nu, 2)))
+  Hi <- solve(H)
+  S <- matrix(c(u$s11, u$s12, u$s12, u$s22), 2)
+  expect_equal(solve(S), Hi[k + 1:2, k + 1:2], tolerance = 1e-8)
+  # back-substitution with the banded factor: x = L'^-1 z, so Cov(x) = B^-1
+  z <- matrix(rnorm(k), 1)
+  B <- crossprod(X * Wd, X) + pen
+  expect_equal(drop(ruska:::chol_band_back(u$L, z)), backsolve(chol(B), z[1, ]), tolerance = 1e-8)
+  # without data a shift has its prior variance
+  u0 <- ruska:::posterior_year(W * 0, q, hs, X, pen, nu, s2)
+  expect_equal(u0$s22 / (u0$s11 * u0$s22 - u0$s12^2), 1 / nu)
+})
+
+test_that("pixel models write standard errors and data shares", {
+  ur <- terra::rast(file.path(test_cube$dir, "uncertainty_ndvi.tif"))
+  expect_true(all(c("2021_peak_se", "2021_up_doy_se", "2022_spring_shift_se", "2022_spring_share",
+                    "2021_level_share") %in% names(ur)))
+  u <- terra::values(ur)
+  expect_true(all(u[, grep("_share$", colnames(u))] >= 0 & u[, grep("_share$", colnames(u))] <= 1, na.rm = TRUE))
+  expect_true(median(u[, "2021_peak_se"], na.rm = TRUE) > 0 && median(u[, "2021_peak_se"], na.rm = TRUE) < 0.1)
+  expect_true(all(u[, "2021_spring_shift_se"] <= 5 + 1e-6, na.rm = TRUE))
+  um <- terra::rast(file.path(test_cube$dir, "uncertainty_mari.tif"))
+  expect_true("2021_amp_se" %in% names(um))
+})

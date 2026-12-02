@@ -207,9 +207,16 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # (Gauss-Newton); g and the own shifts of a season-year are solved jointly (bordered banded system).
 # Returns per variable: typ (pixel x k_b), tau, b, dsp and dau (pixel x year), g (list year -> pixel x
 # k) and, with keep_pred, the predictions (pixel x scene, index units); and the final weights.
+# With `post` (a function(v, p, U)), after the last round it is called for every variable with its
+# parameters p and a function U(y) returning the posterior factors of season-year y (see
+# posterior_year()); its results are returned in `post`. NDVI is fitted first, so that `post` can use
+# NDVI's curves for the other variables.
 pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
-                          n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL) {
+                          n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL,
+                          post = NULL) {
   vars <- names(d$z)
+  vars <- c(intersect("ndvi", vars), setdiff(vars, "ndvi"))
+  post_out <- list()
   if (is.null(typ)) typ <- list(lambda = ss$lambda, kappa = ss$kappa, shape = NULL, robust = NA)
   npix <- d$npix
   cols <- d$cols
@@ -365,6 +372,29 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         rm(ev, own, pv)
       }
       p$typ <- typ_v
+      if (last && !is.null(post)) {
+        # posterior of the season-year parameters (own level curve and own shifts) at the final shifts
+        ev <- cyclic_eval(typ_v, doy - sh)
+        if (amp) {
+          P <- Afr * (ev$val - fl) / sc
+          P[!is.finite(P)] <- 0
+        }
+        own <- matrix(0, npix, nc)
+        for (y in seq_len(ny)) {
+          j <- jy[[y]]
+          if (length(j) && !is.null(p$g[[y]])) own[, j] <- p$g[[y]] %*% t(Xy[[y]])
+        }
+        e <- (yv - ev$val - sc * (p$b * P + own)) / sc
+        e[!is.finite(e)] <- 0
+        qd <- -ev$der / sc
+        qd[!is.finite(qd)] <- 0
+        rm(ev, own)
+        s2 <- posterior_sigma2(e, W)
+        U <- function(y) posterior_year(W[, jy[[y]], drop = FALSE], qd[, jy[[y]], drop = FALSE],
+                                        hs[, jy[[y]], drop = FALSE], Xy[[y]], pen, nu, s2)
+        post_out[[v]] <- post(v, p, U)
+        rm(e, qd, U)
+      }
       par[[v]] <- p
       rm(yv, Tc, P, Afr, zw, q, Tq)
     }
@@ -378,7 +408,70 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
     }
     if (!last) W <- W0 * biweight(sqrt(e2 / length(vars)), 4)
   }
-  list(par = par, w = W, pred = pred, drops = if (exists("drop_out", inherits = FALSE)) drop_out else NULL)
+  list(par = par, w = W, pred = pred, drops = if (exists("drop_out", inherits = FALSE)) drop_out else NULL,
+       post = post_out)
+}
+
+# Internal: residual variance of every pixel's fit (standardised units): weighted mean square of the
+# residuals over its kept observations (an observation of weight w has variance sigma^2 / w), floored
+# at 0.05^2 so that a near-perfect fit does not give vanishing uncertainty
+posterior_sigma2 <- function(e, W) {
+  n <- rowSums(W > 0)
+  s2 <- rowSums(W * e^2) / pmax(n, 1)
+  s2[n < 3 | !is.finite(s2)] <- 1
+  pmax(s2, 0.05^2)
+}
+
+# Internal: posterior factors of the parameters of one season-year of every pixel: the own level curve
+# g (k coefficients) and the own spring and autumn shifts. The data enter with precision W / sigma^2 (the
+# residual variance of the pixel's fit), the priors with their own precisions (`pen` for g, nu = 1 /
+# own_sd^2 for the shifts), so a season-year without data has exactly the prior uncertainty. Returns the
+# banded Cholesky factor L of g's block, V = B^-1 C' (pixel x k, one per shift; C the cross-products of g
+# and the shifts) and the Schur complement of the shifts (s11, s12, s22): Cov(shifts) = S^-1, and g given
+# the shifts has covariance B^-1 and mean -V (shifts).
+posterior_year <- function(W, q, hs, X, pen, nu, s2) {
+  if (!ncol(W)) return(NULL)
+  Wj <- W / s2
+  L <- chol_band_many(band_system(Wj, X, pen))
+  Q1 <- q * hs
+  Q2 <- q - Q1
+  WQ1 <- Wj * Q1
+  WQ2 <- Wj * Q2
+  C1 <- WQ1 %*% X
+  C2 <- WQ2 %*% X
+  V <- chol_band_solve(L, list(C1, C2))
+  list(L = L, V1 = V[[1]], V2 = V[[2]],
+       s11 = rowSums(WQ1 * Q1) + nu - rowSums(C1 * V[[1]]),
+       s12 = rowSums(WQ1 * Q2) - rowSums(C1 * V[[2]]),
+       s22 = rowSums(WQ2 * Q2) + nu - rowSums(C2 * V[[2]]))
+}
+
+# Internal: solves L' x = z for banded lower factors L (band storage as in band_system()); with z
+# standard normal, x has covariance (L L')^-1
+chol_band_back <- function(L, z) {
+  d <- dim(L)
+  k <- d[2]
+  bw <- d[3] - 1
+  x <- matrix(0, d[1], k)
+  for (i in k:1) {
+    s <- z[, i]
+    for (m in seq_len(min(bw, k - i))) s <- s - L[, i + m, m + 1] * x[, i + m]
+    x[, i] <- s / L[, i, 1]
+  }
+  x
+}
+
+# Internal: standard deviation over the third dimension (draws) of an array, NA where fewer than half of
+# the draws are defined
+sd_draws <- function(a) {
+  dm <- dim(a)
+  m <- matrix(a, dm[1] * dm[2], dm[3])
+  n <- rowSums(!is.na(m))
+  mu <- rowSums(m, na.rm = TRUE) / pmax(n, 1)
+  v <- rowSums((m - mu)^2, na.rm = TRUE) / pmax(n - 1, 1)
+  out <- sqrt(v)
+  out[n < dm[3] / 2] <- NA
+  matrix(out, dm[1], dm[2])
 }
 
 # Internal: robust noise scale of every row's kept entries (columns in time order), from the differences
@@ -550,6 +643,21 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   Xg <- year_basis(sg, k)
   support <- matrix(0, npix, ny)
   fit <- NULL
+  hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
+  Dg <- matrix(doy_g, npix, length(sg), byrow = TRUE)
+  # metric uncertainty (posterior draws), computed inside the fit while each variable's posterior factors
+  # are at hand; NDVI comes first and gives the colour indices their mid-summer reference
+  n_draws <- if (is.null(settings$n_draws)) 0 else settings$n_draws
+  unc_ref <- NULL
+  post_fun <- if (n_draws > 0) {
+    pk_fb <- pixel_peak(season_coef(d$bv, ss), axis)
+    function(v, p, U) {
+      r <- metric_uncertainty(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen,
+                              if (is.null(unc_ref)) rep(list(pk_fb), ny) else unc_ref)
+      if (v == "ndvi") unc_ref <<- r$ref
+      r$out
+    }
+  }
   if (length(d$cols)) {
     cols <- d$cols
     sy <- axis$season_year[cols]
@@ -560,12 +668,10 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     }
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
-                         width = settings$width, drops = dset)
+                         width = settings$width, drops = dset, post = post_fun)
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
-  hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
-  Dg <- matrix(doy_g, npix, length(sg), byrow = TRUE)
   metrics <- coef <- list()
   # reference for the colour metrics: the day of each curve's NDVI peak (mid-summer); NDVI is computed
   # first, the stage-1 NDVI peak is the fallback
@@ -623,5 +729,98 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       drops[, 3 * (y - 1) + 3] <- fit$drops$n[, y]
     }
   }
-  list(metrics = metrics, coef = coef, support = support, drops = drops)
+  unc <- NULL
+  if (n_draws > 0) {
+    unc <- lapply(vars, function(v) {
+      if (!is.null(fit) && !is.null(fit$post[[v]])) return(fit$post[[v]])
+      matrix(NA_real_, npix, ny * length(uncertainty_names(v)))
+    })
+    names(unc) <- vars
+  }
+  list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc)
+}
+
+# Internal: per season-year layer names of the uncertainty output of a variable (with timing)
+uncertainty_names <- function(v) {
+  mets <- if (is_colour_index(v)) {
+    c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+  } else {
+    c("mean", "peak", "peak_doy", "up_doy", "down_doy")
+  }
+  c(paste0(mets, "_se"), "spring_shift_se", "autumn_shift_se", "spring_share", "autumn_share", "level_share")
+}
+
+# Internal: uncertainty of the season-year metrics of one variable in a block. For every season-year,
+# draws of the pixel's own parameters (own shifts and own level curve) from their posterior given the
+# typical curve, the sensitivities and the cluster priors (U(y), see posterior_year()) give draws of the
+# year curve and its metrics; their standard deviation is the metric's standard error. Days of year are
+# taken on the season-day scale (no jump at the turn of the year). Also the shifts' standard errors and
+# the data shares: 1 - posterior variance / prior variance of the own spring shift, own autumn shift and
+# the season mean of the own level curve (0: the year rests on the cluster prior, 1: on the pixel's own
+# data). Returns `out` (pixel x (season-year x uncertainty_names(v))) and, for NDVI, `ref` (the season
+# day of every year curve's peak, the colour indices' mid-summer).
+metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen, ref = NULL) {
+  axis <- priors$axis
+  years <- axis$years
+  ny <- length(years)
+  npix <- d$npix
+  k <- ncol(Xg)
+  nd <- settings$n_draws
+  nu <- 1 / settings$own_sd^2
+  sc <- d$bv[, paste0(v, "_scale")]
+  colour <- is_colour_index(v)
+  amp <- v %in% priors$amplitude
+  fl <- if (amp) curve_floor(p$typ) else NULL
+  nm <- uncertainty_names(v)
+  nmet <- length(nm) - 5
+  out <- matrix(NA_real_, npix, ny * length(nm))
+  ref_out <- if (v == "ndvi") vector("list", ny) else NULL
+  met <- function(cv, r) {
+    if (colour) colour_metrics(cv, sg, axis$start_doy, r, min_amp = settings$colour_min * sc)
+    else curve_metrics(cv, sg, axis$start_doy)
+  }
+  doy_col <- grepl("doy", nm[seq_len(nmet)])
+  a <- colMeans(Xg)
+  prior_level <- drop(crossprod(a, solve(pen, a)))
+  for (y in seq_len(ny)) {
+    u <- U(y)
+    if (is.null(u) || is.null(p$g[[y]])) next
+    Dc <- priors$timing[[v]][d$cl + 1, y, , drop = FALSE]
+    Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
+    curve <- function(g, dsp, dau) {
+      sh <- (p$tau * Dc[, 1, 1] + dsp) * hs_g + (p$tau * Dc[, 1, 2] + dau) * (1 - hs_g)
+      sv <- cyclic_eval(p$typ, Dg - sh, deriv = FALSE)$val
+      sv + p$b * Ag * (if (amp) sv - fl else 1) + sc * (g %*% t(Xg))
+    }
+    r_y <- if (colour && !is.null(ref)) ref[[y]] else rep(NA_real_, npix)
+    if (v == "ndvi") ref_out[[y]] <- curve_peak_s(curve(p$g[[y]], p$dsp[, y], p$dau[, y]), sg)
+    det <- u$s11 * u$s22 - u$s12^2
+    det[!(det > 0)] <- NA
+    var_sp <- u$s22 / det
+    var_au <- u$s11 / det
+    # season mean of the own level curve: a'g, Var = a'B^-1 a + (V'a)' S^-1 (V'a)
+    Ba <- chol_band_solve(u$L, matrix(a, npix, k, byrow = TRUE))
+    va1 <- drop(u$V1 %*% a)
+    va2 <- drop(u$V2 %*% a)
+    var_lev <- drop(Ba %*% a) + (va1^2 * u$s22 - 2 * va1 * va2 * u$s12 + va2^2 * u$s11) / det
+    R11 <- sqrt(pmax(u$s11, 1e-12))
+    R12 <- u$s12 / R11
+    R22 <- sqrt(pmax(u$s22 - R12^2, 1e-12))
+    draws <- array(NA_real_, c(npix, nmet, nd))
+    for (r in seq_len(nd)) {
+      x2b <- stats::rnorm(npix) / R22
+      x2a <- (stats::rnorm(npix) - R12 * x2b) / R11
+      x1 <- chol_band_back(u$L, matrix(stats::rnorm(npix * k), npix, k)) - u$V1 * x2a - u$V2 * x2b
+      m <- met(curve(p$g[[y]] + x1, p$dsp[, y] + x2a, p$dau[, y] + x2b), r_y)
+      # days of year on the season-day scale
+      m[, doy_col] <- (m[, doy_col] - axis$start_doy) %% 365
+      draws[, , r] <- m
+    }
+    off <- (y - 1) * length(nm)
+    out[, off + seq_len(nmet)] <- sd_draws(draws)
+    out[, off + nmet + 1:5] <- cbind(sqrt(var_sp), sqrt(var_au), pmin(pmax(1 - var_sp * nu, 0), 1),
+                                     pmin(pmax(1 - var_au * nu, 0), 1),
+                                     pmin(pmax(1 - var_lev / prior_level, 0), 1))
+  }
+  list(out = out, ref = ref_out)
 }

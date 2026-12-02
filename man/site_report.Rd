@@ -30,8 +30,8 @@ are flagged as data-poor (default 5).}
 }
 \value{
 A \code{ruska_report} (list): \code{site} (key facts), \code{years} (one row per season-year), \code{clusters}
-(one row per cluster), \code{shifts} (cluster shifts per season-year), \code{convergence} (largest change of a
-cluster shift per pass), \code{screening} (outcome shares) and \code{warnings}. Printing it shows the key facts
+(one row per cluster), \code{shifts} (cluster shifts per season-year), \code{convergence} (largest change of the
+landscape's spring and autumn shifts and of any cluster's shift in every pass), \code{screening} (outcome shares) and \code{warnings}. Printing it shows the key facts
 and the warnings; the plots are written to \code{dir}.
 }
 \description{
@@ -45,7 +45,8 @@ Works with what has been run so far: the scene and screening tables need \code{\
 cluster and prior tables \code{\link[=cluster_pixels]{cluster_pixels()}} and \code{\link[=cluster_priors]{cluster_priors()}}, the year tables and most plots
 \code{\link[=fit_pixels]{fit_pixels()}}.
 
-Warnings are raised for: shifts that had not converged (largest change in the last pass > 1 day);
+Warnings are raised for: landscape shifts still changing by more than 1 day (cluster shifts by more
+than 3 days) in the last pass;
 undetermined spring or autumn phases; landscape shifts beyond 20 days; season-years whose median
 pixel has fewer than \code{min_support} kept observations (their anomalies rest largely on the priors);
 season-years in which more than 1 \% of the pixels have an abrupt drop (possible insect outbreak,
