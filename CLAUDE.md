@@ -238,10 +238,13 @@ ruska starts from snowman's output files.
   cluster-year errors. Draws factorise per year: `posterior_year()` (banded Cholesky of g's block,
   V = B^-1 C', 2 x 2 Schur complement of the shifts), `chol_band_back()`; the typical curve is tabulated
   per day (`curve_table()`, `table_eval()`, linear interpolation) instead of evaluating the spline per
-  draw: cost 1.5x the fit without draws (was 3x). Kilpisjarvi (sigma-scaled version): spring shift SE
-  2.4-3.2 d in normal years, spring share 0.6-0.8 (2015 0.02, 2016 0.18); autumn share 0.14-0.53 (autumn
-  timing mostly from the cluster priors); peak_doy SE 3-9 d (flat summer tops: prefer up/down_doy, SE
-  1.7-2.3 / 3-5 d); peak SE ~0.01; mARI amp SE 0.10 at median amp 0.23.
+  draw: cost 1.5x the fit without draws (was 3x); Kilpisjarvi subset 12.7 min on 2 workers. Kilpisjarvi
+  (final version): spring shift SE 1.7-2.1 d in normal years (2.4-2.6 in 2015/2016, i.e. sigma ~0.5 of
+  own_sd), spring share 0.36-0.60 (2015 0.01, 2016 0.07); autumn share 0.02-0.30 (autumn timing mostly
+  from the cluster priors); level share 0.25-0.54; up_doy SE 1.2-1.8 d, down_doy 1.9-2.7 d, peak_doy
+  1.7-5.7 d (flat summer tops: prefer up/down_doy); peak SE 0.007-0.009; mARI amp SE 0.07 at median amp
+  0.23, peak_doy SE 3.1 d; PSRI up_doy SE 2.8 d. up_doy SE by support: <= 2 obs 9.9 d, 3-5 2.1, 6-10
+  1.75, 11-20 1.64.
 - Experimental, off by default (2026-12-02), both kept for sites where they may matter:
   - Scene offsets (`cluster_priors(scene_offsets = TRUE)`): per cluster and scene the transient part of
     the scene's mean departure from the fit (minus the mean of the cluster's scenes within +-10 d),
