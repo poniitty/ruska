@@ -382,7 +382,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
-                           scene_offsets = TRUE, exclude_scenes = NULL,
+                           scene_offsets = TRUE, scene_gls = FALSE, exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
@@ -448,15 +448,16 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
     est <- lapply(vars, function(v) {
       if (!v %in% pv) return(list())
       prior_solve(st[[v]], axis, ncl, k_level, lambda, mu, timing && v %in% timing_vars, timing_sd, min_n,
-                  cluster_scenes, timing_scenes, scene_var = svar[[v]])
+                  cluster_scenes, timing_scenes, scene_var = if (scene_gls) svar[[v]] else NULL)
     })
     names(est) <- vars
     if (scene_offsets) {
       # scene noise from this pass's scene departures, used in the next; the offsets of the latest pass
       if (is.null(offsets)) offsets <- list()
       for (v in pv) {
-        offsets[[v]] <- scene_offsets(est[[v]], svar[[v]], min_n)
-        svar[[v]] <- scene_noise_var(est[[v]], min_n)
+        so <- scene_transient(est[[v]], as.numeric(cube$scenes$date), min_n)
+        offsets[[v]] <- so$offset
+        svar[[v]] <- so$var
       }
       if (robust_level) prev_off <- offsets
     }
@@ -712,6 +713,44 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
     }
   }
   list(coef = cf, D = D, info = info, res = res, W = st$W, N = st$N)
+}
+
+# Internal: scene offsets from the transient part of the scenes' mean departures from the fit: a
+# scene's departure minus the mean departure of the cluster's other scenes within +-`window` days. A
+# scene-wide artefact is independent from scene to scene, whereas a misfit of the smooth level curve or
+# the shifts persists over neighbouring scenes and is left out. Per cluster the artefact variance s2
+# comes from the transients by the method of moments (their median square / 0.455 minus their sampling
+# variance, divided by 1 + 1/m for the m neighbours); the offset is the best prediction of the scene's
+# artefact, transient * s2 / Var(transient). Scenes without a transient get the landscape's offset (or
+# none). Returns `offset` (cluster x scene, level units) and `var` (s2 per cluster).
+scene_transient <- function(est, t, min_n, window = 10) {
+  nr <- nrow(est$res)
+  ns <- ncol(est$res)
+  off <- matrix(NA_real_, nr, ns)
+  s2 <- numeric(nr)
+  for (i in seq_len(nr)) {
+    ok <- which(is.finite(est$res[i, ]) & est$N[i, ] >= min_n & est$W[i, ] > 0)
+    if (length(ok) < 10) next
+    r <- est$res[i, ok]
+    sv <- 1 / est$W[i, ok]
+    tt <- t[ok]
+    tr <- vt <- m <- rep(NA_real_, length(ok))
+    for (a in seq_along(ok)) {
+      nb <- which(abs(tt - tt[a]) <= window)
+      nb <- nb[nb != a]
+      if (length(nb) < 2) next
+      tr[a] <- r[a] - mean(r[nb])
+      vt[a] <- sv[a] + sum(sv[nb]) / length(nb)^2
+      m[a] <- length(nb)
+    }
+    g <- is.finite(tr)
+    if (sum(g) < 10) next
+    s2[i] <- max(0, (stats::median(tr[g]^2) / 0.455 - stats::median(vt[g])) / (1 + 1 / stats::median(m[g])))
+    off[i, ok[g]] <- tr[g] * s2[i] / (s2[i] * (1 + 1 / m[g]) + vt[g])
+  }
+  off[1, is.na(off[1, ])] <- 0
+  for (i in seq_len(nr)[-1]) off[i, is.na(off[i, ])] <- off[1, is.na(off[i, ])]
+  list(offset = off, var = s2)
 }
 
 # Internal: scene noise variance of every cluster (level units) from the scenes' mean departures from

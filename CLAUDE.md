@@ -223,6 +223,29 @@ ruska starts from snowman's output files.
 - Every pixel-year gets a data-support layer, because cloudiness correlates with weather and the
   prior dominates in data-poor years.
 - Validation built in: held-out observations, synthetic contamination and drought injection.
+- Metric uncertainty (agreed 2026-12-02; `fit_pixels(n_draws = 20)`, timing model only): per pixel-year
+  the own shifts and own level curve g_y are drawn from their posterior and the year curve and metrics
+  recomputed; SD over draws = SE (`uncertainty_<var>.tif`: `<year>_<metric>_se`, `_spring_shift_se`,
+  `_autumn_shift_se`, data shares `_spring_share`, `_autumn_share`, `_level_share` = 1 - posterior /
+  prior variance of the own spring shift, autumn shift, season mean of g). Posterior = sigma^2 x inverse
+  of the fit's penalised system (mgcv convention, so the posterior mean is the fitted estimate; sigma^2 =
+  weighted mean square residual of the pixel, standardised units, floor 0.05^2). An earlier version put
+  the data at precision W / sigma^2 against unscaled priors: larger SEs (synthetic spring 1.05 d,
+  coverage 0.99) but inconsistent with the estimates; now spring SE 0.63 d vs RMSE 1.08 (coverage of
+  +-1.96 SE 0.90), autumn 0.74 vs 2.9 (0.55: the autumn error is shared by a type-year, the drought's
+  amplitude drop read as an autumn shift; within-cluster RMSE 1.2). So SEs are conditional on the
+  typical curve, tau, b and the cluster priors: they describe pixel-level precision, not shared
+  cluster-year errors. Draws factorise per year: `posterior_year()` (banded Cholesky of g's block,
+  V = B^-1 C', 2 x 2 Schur complement of the shifts), `chol_band_back()`; the typical curve is tabulated
+  per day (`curve_table()`, `table_eval()`, linear interpolation) instead of evaluating the spline per
+  draw: cost 1.5x the fit without draws (was 3x). Kilpisjarvi (sigma-scaled version): spring shift SE
+  2.4-3.2 d in normal years, spring share 0.6-0.8 (2015 0.02, 2016 0.18); autumn share 0.14-0.53 (autumn
+  timing mostly from the cluster priors); peak_doy SE 3-9 d (flat summer tops: prefer up/down_doy, SE
+  1.7-2.3 / 3-5 d); peak SE ~0.01; mARI amp SE 0.10 at median amp 0.23.
+- `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
+  spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
+  spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
+  autumn landscape shifts still moved at pass 6 (2015 -1.7 d, 2021 +1.3 d; spring <= 0.2 d).
 
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense

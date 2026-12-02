@@ -14,8 +14,10 @@
 #' undetermined spring or autumn phases; landscape shifts beyond 20 days; season-years whose median
 #' pixel has fewer than `min_support` kept observations (their anomalies rest largely on the priors);
 #' season-years in which more than 1 % of the pixels have an abrupt drop (possible insect outbreak,
-#' frost damage or disturbance); small clusters (< 1 % of the pixels); many whole-scene flags; and a
-#' short unobserved period (the start of the season-years is then less clear).
+#' frost damage or disturbance); small clusters (< 1 % of the pixels); many whole-scene flags; a
+#' short unobserved period (the start of the season-years is then less clear); and, with uncertainty
+#' layers ([fit_pixels()]), season-years whose spring or autumn timing rests mainly on the cluster
+#' priors (median data share < 0.3).
 #'
 #' @param cube A processed `ruska_cube` (see [open_cube()]) or its directory.
 #' @param dir Directory for the plots (default `report` in the cube directory); NULL for no plots.
@@ -223,6 +225,27 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
       }
     }
   }
+  ufile <- paste0("uncertainty_", var, ".tif")
+  if (has(ufile)) {
+    ur <- terra::rast(file.path(fdir, ufile))
+    uv <- terra::extract(ur, pts$cell)
+    for (q in c("spring_share", "autumn_share", "level_share", "up_doy_se", "down_doy_se", "peak_se")) {
+      val <- vapply(yrs, function(y) {
+        l <- paste0(y, "_", q)
+        if (l %in% names(ur)) stats::median(uv[[l]], na.rm = TRUE) else NA_real_
+      }, numeric(1))
+      if (any(is.finite(val))) years[[q]] <- round(val, if (grepl("share", q) || q == "peak_se") 3 else 1)
+    }
+    for (ph in c("spring", "autumn")) {
+      sh <- years[[paste0(ph, "_share")]]
+      low <- yrs[is.finite(sh) & sh < 0.3]
+      if (length(low)) {
+        add_warn(tools::toTitleCase(ph), " timing of ", paste(low, collapse = ", "), " rests mainly on the cluster ",
+                 "priors (median data share < 0.3): few ", ph, " observations, so pixel-level ", ph,
+                 " anomalies there are weak")
+      }
+    }
+  }
   if (has("drops.tif")) {
     dr <- terra::rast(file.path(fdir, "drops.tif"))
     dv <- terra::extract(dr, pts$cell)
@@ -280,7 +303,7 @@ print.ruska_report <- function(x, ...) {
   }
   if (!is.null(x$years)) {
     cols <- intersect(c("season_year", "scenes_in_window", "support_median", "spring_shift", "autumn_shift",
-                        "level", "peak_anomaly", "drop_share"), names(x$years))
+                        "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share"), names(x$years))
     cat("\n")
     print(x$years[, cols], row.names = FALSE)
   }
