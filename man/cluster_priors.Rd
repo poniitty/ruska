@@ -144,7 +144,11 @@ NULL for all): cluster averages need far fewer pixels than the landscape has.}
 
 \item{uncertain_weight}{Weight of observations kept as uncertain by the screening (default 0.5).}
 
-\item{screen_args}{List of arguments for \code{\link[=read_screen]{read_screen()}} (area-flag thresholds).}
+\item{screen_args}{List of arguments for \code{\link[=read_screen]{read_screen()}} (area-flag thresholds), and
+\code{low_sun_blue}: sun elevation (degrees, default 20; 0 switches it off) below which observations with
+blue above red (B02 > B04) are dropped. With a low sun Sen2Cor often leaves blue too high over
+snow-free ground; PSRI then falls 2-3 residual scales below normal (Varanger, late autumn) and the
+colour curves dive at the end of the season.}
 
 \item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).}
 

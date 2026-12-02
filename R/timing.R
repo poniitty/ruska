@@ -280,20 +280,27 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
     s0 <- p$tau * Tc + p$dsp[, yi, drop = FALSE] * hs + p$dau[, yi, drop = FALSE] * (1 - hs)
     s0
   }
+  # `pen`: one penalty matrix for all variables, or a list of them by variable; the factors of the
+  # season-year systems are computed once per distinct penalty
+  pg <- pen_groups(pen, vars)
+  pens <- pg$pens
+  upen <- pg$upen
+  pgrp <- pg$group
   if (!robust) rounds <- 1
   pred <- NULL
   for (rd in seq_len(rounds)) {
     last <- rd == rounds
-    L <- lapply(seq_len(ny), function(y) {
+    Lg <- lapply(upen, function(pn) lapply(seq_len(ny), function(y) {
       if (!length(jy[[y]])) return(NULL)
-      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pen))
-    })
+      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pn))
+    }))
     e2 <- if (!last) matrix(0, npix, nc) else NULL
     if (last && keep_pred) {
       pred <- lapply(vars, function(v) matrix(NA_real_, npix, nc))
       names(pred) <- vars
     }
     for (v in vars) {
+      L <- Lg[[pgrp[[v]]]]
       sc <- d$scale[, v]
       cf1 <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
       yv <- d$z[[v]] * sc + cf1 %*% t(Xb)
@@ -433,7 +440,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         s2 <- posterior_sigma2(e, W)
         U <- function(y) {
           u <- posterior_year(W[, jy[[y]], drop = FALSE], qd[, jy[[y]], drop = FALSE],
-                              hs[, jy[[y]], drop = FALSE], Xy[[y]], pen, nu)
+                              hs[, jy[[y]], drop = FALSE], Xy[[y]], pens[[v]], nu)
           if (!is.null(u)) u$s2 <- s2
           u
         }
@@ -779,7 +786,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   post_fun <- if (n_draws > 0) {
     pk_fb <- pixel_peak(season_coef(d$bv, ss), axis)
     function(v, p, U) {
-      r <- metric_uncertainty(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, pen, shift_grid,
+      r <- metric_uncertainty(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, if (is.list(pen)) pen[[v]] else pen,
+                              shift_grid,
                               if (is.null(unc_ref)) rep(list(pk_fb), ny) else unc_ref)
       if (v == "ndvi") unc_ref <<- r$ref
       r$out

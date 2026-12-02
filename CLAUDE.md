@@ -184,8 +184,8 @@ ruska starts from snowman's output files.
   (mARI) better than the timing model; most of that was the leak.
 - Stage 4 pixel model (`fit_pixels()`, timing): y = typ(doy - shift) + b * A_c(s) + scale * g_y(s) + e,
   shift = tau * D_c + d_sp * h + d_au * (1 - h); tau shrunk to 1 (rho_tau 10), own shifts to 0 (own_sd 5 d),
-  b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda, default 100) and
-  shrunk (mu, default 1); with amplitude levels the level term is b * a_c(s) * (typ - winter level);
+  b to 1 (rho 10), g_y (own season-year anomaly, B-spline k = 48) smoothed (lambda, default 100; PSRI 3, mARI and ARI 10) and
+  shrunk (mu, default 0.1); with amplitude levels the level term is b * a_c(s) * (typ - winter level);
   g_y and the own shifts of a year solved jointly (bordered banded system: Schur complement on the 2
   shift columns), (tau, b) per pixel; 2 rounds (refit typical, 2 GN steps, robust reweighting between),
   uncertain observations weight 0.5. The additive model (`timing = FALSE`, priors without timing) is
@@ -320,6 +320,43 @@ ruska starts from snowman's output files.
   kept boost 1 0.452 / 0.608 (smeared drop lowers the peak), boost 10 0.442 / 0.683 (RMSE 0.007), boost 30
   0.440 / 0.695. Detection 159 / 166 with mu 0.1 (was 166 at mu 1). `drop_exclude = TRUE` keeps the
   old undamaged-phenology option. Cluster levels stay robust (a damaged patch must not move its cluster).
+- Colour-index fit (maintainer, 2026-12-02: a Varanger PSRI season-year curve missed plentiful spring and
+  autumn-peak observations; "needs to be improved a lot"). Diagnosis on Varanger rows 60-65 and 110-115
+  (scene hold-out: 10 % of the scenes, all pixels): mu and the robust weights were not the cause (PSRI
+  residual RMSE 0.032 / 0.031 / 0.030 at mu 1 / 0.1 / 0.01). Two causes:
+  - g_y penalty: lambda 100 (tuned on NDVI) in units of observation precision; PSRI's stage-1 scale is
+    large (0.048), so a short autumn bump was far too costly. Share of pixel-years with a phase mean
+    residual > 0.03: spring 10 % -> 2 %, autumn 235-265 7 % -> 2 % at lambda 3. Held-out PSRI 0.0399
+    (100), 0.0389 (10), 0.0389 (3), 0.0394 (1); mARI 0.601 (100), 0.603 (10), 0.608 (3); NDVI 0.0420 (100),
+    0.0418 (30, 10). Per-variable lambda/mu (`year_penalties()`, named vectors; `pen_groups()` computes the
+    banded factors once per distinct penalty). Default `fit_pixels(lambda = c(100, psri = 3, mari = 10,
+    ari = 10))`. NDVI stays 100: at 30 the round-1 fit absorbed part of abrupt drops (synthetic
+    defoliation detected 117 instead of 159 / 166; curves equally good: damaged 2023 mean 0.444 vs 0.442
+    truth).
+  - Low-sun colour artefact: late in the season (sun < ~18 deg) kept observations often have blue > red
+    over snow-free ground (NDSI < 0, NDVI normal: z ~0), PSRI 2-3 residual scales low (to -0.6); they
+    pulled the typical curves below the summer minimum after the autumn peak (curves diving to -0.2 at
+    the window end). In summer blue > red is common over dense canopy (10 % of July-August observations,
+    harmless). `pm_block_data()` drops observations with sun < `screen_args$low_sun_blue` (default 20)
+    and B02 > B04 for all indices (stages 3-4; 1.2 % of kept observations at Varanger). With both
+    changes: held-out PSRI 0.0399 -> 0.0364, late-season (> doy 265) misfit share 17 % -> 5 %, spring 10 %
+    -> 1.6 %; NDVI unchanged (0.0419), mARI 0.601 -> 0.604.
+  - Rejected: no first-order (kappa) penalty inside the season window of the typical curve (fit better,
+    held-out PSRI worse: 0.0418 vs 0.0400); no robust weights in the typical curve (held-out worse).
+  - Synthetic (smooth colour truths, so less smoothing can only add noise): NDVI metrics equal or slightly
+    better; PSRI peak / amp RMSE +8 % (0.0129 -> 0.0139), mARI amp +10 %, colour timing unchanged.
+- Utsjoki subset (release `Utsjoki`, asset `Utsjoki_sub.tar`, 1072 scenes 2015-2026, 150 x 150 px; Macaria
+  fusca outbreak on Betula nana reported 2021-2023; run 2026-12-03 with the model before the colour-fit
+  changes, 8 clusters, n_draws 10): water 7.6 %; priors not converged at pass 6 (clusters 4, 6, 8 up to
+  9.6 d; use passes 9). Peak NDVI anomaly relative to the pixel's median of 2017-2020 and 2024-2026:
+  landscape median 2019 -0.058, 2021 -0.032, 2022 -0.052, 2023 -0.066, 2024 +0.017; pixels < -0.08 and
+  < -3 SE: 22 % (2019), 14 % (2022), 37 % (2023), 0 % (2024). 2019 hit all clusters alike (birch-forest
+  clusters -0.07..-0.08); 2022-2023 concentrate in clusters 4 and 8 (typical peak NDVI 0.58 / 0.64,
+  heath; 2023 -0.080 / -0.103, 26 % strongly low in both years) while the greenest clusters lost
+  -0.02..-0.04. Within those clusters pixel anomalies of 2022 and 2023 correlate (r 0.69-0.74), also with
+  2019 (0.54-0.80), not with 2024 (0.1). Example pixels: flattened NDVI curves (peak ~0.55 vs 0.65-0.72)
+  and PSRI without its summer minimum in 2023 (browning); full recovery, even above typical, in 2024. No
+  drops flagged (damage before the peak), as expected: the signal is in the season-year curves.
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.

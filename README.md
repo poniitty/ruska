@@ -101,6 +101,8 @@ it in blocks.
 cluster_priors(cube, workers = 8)              # cluster timing shifts and level anomalies per season-year
 calibrate_pixel_model(cube, vars = c("ndvi", "mari"))   # optional: held-out check of lambda and mu
 fit_pixels(cube, workers = 8)                  # writes metrics_<index>.tif, fit_<index>.tif, support.tif
+# smoothness of each pixel's own season-year curves by index: the default lets the colour indices
+# follow their sharp autumn peaks; e.g. fit_pixels(cube, lambda = c(100, psri = 1, mari = 3))
 
 m <- terra::rast(file.path(cube$dir, "metrics_ndvi.tif"))
 plot(m[["2022_spring_shift"]])                 # days later (+) or earlier (-) than typical in spring 2022
