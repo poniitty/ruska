@@ -128,13 +128,15 @@ of every metric (e.g. \verb{2021_peak_se}, \verb{2021_up_doy_se}, \verb{2021_spr
 \verb{2021_spring_share}, \verb{2021_autumn_share} and \verb{2021_level_share}.
 
 Uncertainty: the pixel's own shifts and own level curve of a season-year are drawn \code{n_draws} times
-from their posterior (data with the precision of the pixel's residual variance, priors with their own
-precisions), the year curve is rebuilt from every draw and its metrics recomputed; the standard
-deviation over the draws is the metric's standard error. It is conditional on the typical curve, the
+from their posterior (as in penalised regression generally: the residual variance of the pixel's fit
+times the inverse of the penalised system, so that the posterior mean is the fitted estimate), the
+year curve is rebuilt from every draw and its metrics recomputed; the standard deviation over the
+draws is the metric's standard error. It is conditional on the typical curve, the
 sensitivities and the cluster priors, so it describes how well the pixel's own data pin down that
 season-year relative to its typical year and its cluster; the standard error of an anomaly (year
 minus typical) is about that of the year metric, as the typical curve rests on all years. A data share
 is 1 - posterior variance / prior variance of the own spring shift, own autumn shift or the season
 mean of the own level curve: near 0 the season-year of the pixel rests on its cluster's prior, near 1
-on its own observations. In a season-year without data a shift's standard error is \code{own_sd}.
+on its own observations. In a season-year without data a shift's standard error is \code{own_sd} times the
+pixel's residual scale (relative to its stage-1 scale, typically 0.5-0.8).
 }

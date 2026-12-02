@@ -240,9 +240,9 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
 
 # Internal: a function returning the standardised prior anomalies of a variable for the pixels of a
 # block (pixel x scene, NA as 0)
-pm_prior_fun <- function(d, priors, sy, s) {
+pm_prior_fun <- function(d, priors, cols) {
   function(v) {
-    P <- prior_at(priors, v, sy, s)[d$cl + 1, , drop = FALSE] / d$scale[, v]
+    P <- prior_obs(priors, v, cols)[d$cl + 1, , drop = FALSE] / d$scale[, v]
     P[!is.finite(P)] <- 0
     P
   }
@@ -344,6 +344,15 @@ limit_gdal_cache <- function(mb = 256) {
 #'   cluster level (biweight on the pixel's robust residual scale), so that damaged patches (e.g.
 #'   defoliated birch, a minority of their cluster) do not pull the level of the whole cluster, while
 #'   cluster-wide anomalies such as a drought still move it (default TRUE).
+#' @param scene_offsets Treat every scene as having a small common error in every cluster (subtle
+#'   scene-wide artefacts of the atmospheric correction, haze or illumination that the screening lets
+#'   through; default TRUE). From the second pass of a variable on, the level curves and shifts are
+#'   fitted by generalised least squares with such a scene error, whose variance is estimated from the
+#'   scenes' mean departures in the previous pass: a scene then counts as one observation of the cluster
+#'   however many pixels it has, rather than as thousands of independent ones. The predicted error of
+#'   every scene and cluster (`offset`) is subtracted in the pixel models, so a scene-wide artefact
+#'   neither bends the pixels' own curves nor counts as data about their year; the curves and metrics
+#'   contain no offsets.
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
@@ -362,7 +371,9 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param workers Number of parallel workers.
 #' @return The priors (invisibly), also saved as `priors.rds` in the cube directory: `coef` (level
 #'   curves: cluster x season-year x basis coefficients per variable), `timing` (shifts in days: cluster
-#'   x season-year x spring/autumn per variable; cluster 0 first) and the settings.
+#'   x season-year x spring/autumn per variable; cluster 0 first), with scene offsets `offset` (cluster x
+#'   scene, in the units of the level curves) and `scene_var` (scene error variance per cluster), and the
+#'   settings.
 #' @export
 cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24, lambda = 3, mu = 0.01,
                            timing = TRUE,
@@ -371,7 +382,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
-                           exclude_scenes = NULL,
+                           scene_offsets = TRUE, exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
                            workers = 1) {
@@ -402,6 +413,11 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   names(D) <- vars
   history <- list()
   prev_coef <- NULL
+  prev_off <- NULL
+  # scene noise variance per variable and cluster (0 in the first pass of a variable: plain weights)
+  svar <- lapply(vars, function(v) rep(0, ncl + 1))
+  names(svar) <- vars
+  offsets <- NULL
   timing_vars <- intersect(timing_vars, vars)
   if (timing && !length(timing_vars)) timing_vars <- vars[1]
   # the typical curves, refitted on aligned observations: one smooth season (shape-constrained for the
@@ -419,7 +435,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
       if (par) limit_gdal_cache()
       prior_block_stats(cube, blocks$row[b], blocks$nrows[b], pv, ss, axis, ncl, D, timing, width,
                         uncertain_weight, screen_args, typ, amplitude, exclude_scenes,
-                        prev = prev_coef, k_level = k_level)
+                        prev = prev_coef, k_level = k_level, prev_off = prev_off)
     }, future.seed = TRUE)
     st <- lapply(pv, function(v) {
       nm <- names(parts[[1]][[v]])
@@ -432,9 +448,18 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
     est <- lapply(vars, function(v) {
       if (!v %in% pv) return(list())
       prior_solve(st[[v]], axis, ncl, k_level, lambda, mu, timing && v %in% timing_vars, timing_sd, min_n,
-                  cluster_scenes, timing_scenes)
+                  cluster_scenes, timing_scenes, scene_var = svar[[v]])
     })
     names(est) <- vars
+    if (scene_offsets) {
+      # scene noise from this pass's scene departures, used in the next; the offsets of the latest pass
+      if (is.null(offsets)) offsets <- list()
+      for (v in pv) {
+        offsets[[v]] <- scene_offsets(est[[v]], svar[[v]], min_n)
+        svar[[v]] <- scene_noise_var(est[[v]], min_n)
+      }
+      if (robust_level) prev_off <- offsets
+    }
     if (robust_level) {
       if (is.null(prev_coef)) prev_coef <- list()
       for (v in pv) prev_coef[[v]] <- est[[v]]$coef
@@ -496,11 +521,12 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   }
   priors <- list(axis = axis, k = k, k_level = k_level, vars = vars, n_clusters = ncl, amplitude = amplitude,
                  coef = lapply(est, `[[`, "coef"), timing = if (timing) D else NULL,
+                 offset = offsets, scene_var = if (scene_offsets) svar else NULL,
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
                  info = if (timing) lapply(est, `[[`, "info") else NULL, history = history,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
-                                 typ = typ, exclude_scenes = exclude_scenes,
+                                 typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
                                  timing_scenes = timing_scenes,
                                  cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
@@ -515,7 +541,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
 # two timing columns (spring, autumn)
 prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, width, uncertain_weight,
                               screen_args, typ, amplitude = character(0), exclude = NULL, clip = 6,
-                              prev = NULL, k_level = NULL, robust_c = 4) {
+                              prev = NULL, k_level = NULL, robust_c = 4, prev_off = NULL) {
   ns <- nrow(cube$scenes)
   d <- pm_block_data(cube, row, nrows, vars, ss, uncertain_weight, screen_args)
   if (length(exclude) && length(d$cols)) d$w[, d$cols %in% exclude] <- 0
@@ -583,6 +609,7 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
         jj <- which(yi == y)
         lev[, jj] <- (matrix(prev[[v]][, y, ], ncl + 1) %*% t(Xl[jj, , drop = FALSE]))[d$cl + 1, , drop = FALSE]
       }
+      if (!is.null(prev_off[[v]])) lev <- lev + prev_off[[v]][d$cl + 1, cols, drop = FALSE]
       rr <- e0 - lev * u / sc
       rr[!is.finite(rr)] <- 0
       rs <- robust_row_scale(rr, d$w > 0)
@@ -610,14 +637,26 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
 
 # Internal: level curves and shifts of every cluster and season-year from the summed statistics
 prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, cluster_scenes = 3,
-                        timing_scenes = 1) {
+                        timing_scenes = 1, scene_var = NULL) {
   ny <- length(axis$years)
+  ns <- ncol(st$N)
   cf <- array(0, c(ncl + 1, ny, k))
   D <- array(0, c(ncl + 1, ny, 2))
   info <- array(0, c(ncl + 1, ny, 2))
+  res <- matrix(NA_real_, ncl + 1, ns)
   pen <- year_penalty(k, lambda, mu)
+  if (is.null(scene_var)) scene_var <- rep(0, ncl + 1)
+  # scene noise: every scene of a cluster has a common error o_t (variance scene_var, in level units) on
+  # top of its pixels' independent errors. Generalised least squares with this random effect (Woodbury:
+  # a'S^-1 b = sum(pw a b) - c_t sum(pw u a) sum(pw u b), c_t = s2 / (1 + s2 W_t)) scales a scene's
+  # level statistics by f_t = 1 / (1 + s2 W_t), so a scene counts once however many pixels it has, and
+  # corrects the timing statistics for the part a scene-wide error could explain
+  T_adj <- function(i, j, a, Ta, Tb, cc) sum(st[[a]][i, j]) - sum(cc * st[[Ta]][i, j] * st[[Tb]][i, j])
   for (c0 in c(0, seq_len(ncl))) {
     i <- c0 + 1
+    s2 <- scene_var[i]
+    cc_all <- s2 / (1 + s2 * st$W[i, ])
+    ff_all <- 1 / (1 + s2 * st$W[i, ])
     for (yi in seq_len(ny)) {
       j <- which(axis$season_year == axis$years[yi] & st$N[i, ] >= min_n & st$W[i, ] > 1e-12)
       if (length(j) < 3) {
@@ -628,19 +667,23 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
         next
       }
       X <- year_basis(axis$s[j], k)
-      sw <- st$W[i, j]
+      ff <- ff_all[j]
+      cc <- cc_all[j]
+      sw <- st$W[i, j] * ff
       # penalty relative to the mean weight of a scene, as for a curve through scene means
       A <- crossprod(X * sw, X) + sum(sw) / k * pen
-      rhs <- crossprod(X, st$R[i, j])
+      rhs <- crossprod(X, st$R[i, j] * ff)
       if (timing) {
-        Tm <- cbind(st$T1[i, j], st$T2[i, j])
-        Att <- matrix(c(sum(st$T11[i, j]), sum(st$T12[i, j]), sum(st$T12[i, j]), sum(st$T22[i, j])), 2)
+        Tm <- cbind(st$T1[i, j], st$T2[i, j]) * ff
+        a12 <- T_adj(i, j, "T12", "T1", "T2", cc)
+        Att <- matrix(c(T_adj(i, j, "T11", "T1", "T1", cc), a12, a12, T_adj(i, j, "T22", "T2", "T2", cc)), 2)
         # priors in scenes' worth of the cluster's average timing information (precision-weighted sums
         # over thousands of correlated pixels overstate the information, so a prior in days would vanish):
         # the landscape around no shift (`timing_scenes`), a cluster around the landscape's shift of the
         # season-year (`cluster_scenes`), so that data-poor years stay near no shift or the landscape
-        use <- st$N[i, ] >= min_n & st$W[i, ] > 0
-        per_scene <- c(sum(st$T11[i, use]), sum(st$T22[i, use])) / max(1, sum(use))
+        use <- which(st$N[i, ] >= min_n & st$W[i, ] > 0)
+        per_scene <- c(T_adj(i, use, "T11", "T1", "T1", cc_all[use]),
+                       T_adj(i, use, "T22", "T2", "T2", cc_all[use])) / max(1, length(use))
         if (c0 == 0) {
           pD <- timing_scenes * per_scene + 1 / timing_sd^2
           m0 <- c(0, 0)
@@ -650,10 +693,15 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
         }
         Att <- Att + diag(pD)
         A <- rbind(cbind(A, crossprod(X, Tm)), cbind(crossprod(Tm, X), Att))
-        rhs <- c(rhs, sum(st$T1R[i, j]) + pD[1] * m0[1], sum(st$T2R[i, j]) + pD[2] * m0[2])
+        rhs <- c(rhs, T_adj(i, j, "T1R", "T1", "R", cc) + pD[1] * m0[1],
+                 T_adj(i, j, "T2R", "T2", "R", cc) + pD[2] * m0[2])
       }
       sol <- solve(A, rhs)
       cf[i, yi, ] <- sol[seq_len(k)]
+      # mean departure of every scene from the fit, in level units (for the scene noise and offsets)
+      fitted <- st$W[i, j] * drop(X %*% sol[seq_len(k)])
+      if (timing) fitted <- fitted + st$T1[i, j] * sol[k + 1] + st$T2[i, j] * sol[k + 2]
+      res[i, j] <- (st$R[i, j] - fitted) / st$W[i, j]
       if (timing) {
         D[i, yi, ] <- sol[k + 1:2]
         # information on the shifts: summed scene means of the squared slopes (independent of how many
@@ -663,13 +711,44 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
       }
     }
   }
-  list(coef = cf, D = D, info = info)
+  list(coef = cf, D = D, info = info, res = res, W = st$W, N = st$N)
+}
+
+# Internal: scene noise variance of every cluster (level units) from the scenes' mean departures from
+# the fit: robust method of moments, median(res^2) / 0.455 minus the median sampling variance 1 / W
+scene_noise_var <- function(est, min_n) {
+  vapply(seq_len(nrow(est$res)), function(i) {
+    ok <- is.finite(est$res[i, ]) & est$N[i, ] >= min_n & est$W[i, ] > 0
+    if (sum(ok) < 10) return(0)
+    max(0, stats::median(est$res[i, ok]^2) / 0.455 - stats::median(1 / est$W[i, ok]))
+  }, numeric(1))
+}
+
+# Internal: scene offsets (cluster x scene, level units): the best prediction of each scene's common
+# error, the scene's mean departure shrunk by s2 W / (1 + s2 W); scenes a cluster has (almost) no
+# observations in get the landscape's offset, scenes without data none
+scene_offsets <- function(est, scene_var, min_n) {
+  off <- est$res * (scene_var * est$W) / (1 + scene_var * est$W)
+  off[!is.finite(off) | est$N < min_n] <- NA
+  off[1, is.na(off[1, ])] <- 0
+  for (i in seq_len(nrow(off))[-1]) off[i, is.na(off[i, ])] <- off[1, is.na(off[i, ])]
+  off
 }
 
 # Internal: the winter level of typical curves (coefficients, pixel x k): their minimum over the year
 curve_floor <- function(cf) {
   g <- seq(1, 365, by = 3)
   apply(cf %*% t(cyclic_basis(g, ncol(cf))), 1, min)
+}
+
+# Internal: prior anomalies of every cluster (rows, cluster 0 first) at the observations of the cube's
+# scenes `cols`: the smooth level curves plus the scene offsets (scene-wide artefacts), if any. The
+# metrics use the smooth curves only (prior_at()).
+prior_obs <- function(priors, v, cols) {
+  ax <- priors$axis
+  A <- prior_at(priors, v, ax$season_year[cols], ax$s[cols])
+  if (!is.null(priors$offset[[v]])) A <- A + priors$offset[[v]][, cols, drop = FALSE]
+  A
 }
 
 # Internal: prior anomalies of every cluster (rows, cluster 0 first) at given scenes or days
@@ -829,15 +908,17 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' `2021_spring_share`, `2021_autumn_share` and `2021_level_share`.
 #'
 #' Uncertainty: the pixel's own shifts and own level curve of a season-year are drawn `n_draws` times
-#' from their posterior (data with the precision of the pixel's residual variance, priors with their own
-#' precisions), the year curve is rebuilt from every draw and its metrics recomputed; the standard
-#' deviation over the draws is the metric's standard error. It is conditional on the typical curve, the
+#' from their posterior (as in penalised regression generally: the residual variance of the pixel's fit
+#' times the inverse of the penalised system, so that the posterior mean is the fitted estimate), the
+#' year curve is rebuilt from every draw and its metrics recomputed; the standard deviation over the
+#' draws is the metric's standard error. It is conditional on the typical curve, the
 #' sensitivities and the cluster priors, so it describes how well the pixel's own data pin down that
 #' season-year relative to its typical year and its cluster; the standard error of an anomaly (year
 #' minus typical) is about that of the year metric, as the typical curve rests on all years. A data share
 #' is 1 - posterior variance / prior variance of the own spring shift, own autumn shift or the season
 #' mean of the own level curve: near 0 the season-year of the pixel rests on its cluster's prior, near 1
-#' on its own observations. In a season-year without data a shift's standard error is `own_sd`.
+#' on its own observations. In a season-year without data a shift's standard error is `own_sd` times the
+#' pixel's residual scale (relative to its stage-1 scale, typically 0.5-0.8).
 #'
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
@@ -1004,7 +1085,7 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     sy <- axis$season_year[cols]
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
-    fit <- pm_fit_core(d$z, pm_prior_fun(d, priors, sy, axis$s[cols]), d$w, Xy, jy, pen, settings$rho,
+    fit <- pm_fit_core(d$z, pm_prior_fun(d, priors, cols), d$w, Xy, jy, pen, settings$rho,
                        robust = settings$robust)
     d$z <- NULL
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
@@ -1174,7 +1255,7 @@ calibrate_pixel_model <- function(cube, vars = "ndvi", lambda = c(10, 30, 100, 3
     sy <- axis$season_year[cols]
     jy <- lapply(axis$years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
-    Pfun <- pm_prior_fun(d, priors, sy, axis$s[cols])
+    Pfun <- pm_prior_fun(d, priors, cols)
     ho <- if (length(scenes)) {
       d$w > 0 & matrix(cols %in% scenes, nrow(d$w), length(cols), byrow = TRUE)
     } else {

@@ -26,6 +26,7 @@ cluster_priors(
   typ_robust = 4,
   level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
   robust_level = TRUE,
+  scene_offsets = TRUE,
   exclude_scenes = NULL,
   min_n = 20,
   max_pixels = 1e+05,
@@ -106,6 +107,16 @@ cluster level (biweight on the pixel's robust residual scale), so that damaged p
 defoliated birch, a minority of their cluster) do not pull the level of the whole cluster, while
 cluster-wide anomalies such as a drought still move it (default TRUE).}
 
+\item{scene_offsets}{Treat every scene as having a small common error in every cluster (subtle
+scene-wide artefacts of the atmospheric correction, haze or illumination that the screening lets
+through; default TRUE). From the second pass of a variable on, the level curves and shifts are
+fitted by generalised least squares with such a scene error, whose variance is estimated from the
+scenes' mean departures in the previous pass: a scene then counts as one observation of the cluster
+however many pixels it has, rather than as thousands of independent ones. The predicted error of
+every scene and cluster (\code{offset}) is subtracted in the pixel models, so a scene-wide artefact
+neither bends the pixels' own curves nor counts as data about their year; the curves and metrics
+contain no offsets.}
+
 \item{exclude_scenes}{Scenes (row numbers of the cube's scene table) to leave out, for validation with
 whole held-out scenes (see \code{\link[=holdout_scenes]{holdout_scenes()}} and \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}).}
 
@@ -128,7 +139,9 @@ NULL for all): cluster averages need far fewer pixels than the landscape has.}
 \value{
 The priors (invisibly), also saved as \code{priors.rds} in the cube directory: \code{coef} (level
 curves: cluster x season-year x basis coefficients per variable), \code{timing} (shifts in days: cluster
-x season-year x spring/autumn per variable; cluster 0 first) and the settings.
+x season-year x spring/autumn per variable; cluster 0 first), with scene offsets \code{offset} (cluster x
+scene, in the units of the level curves) and \code{scene_var} (scene error variance per cluster), and the
+settings.
 }
 \description{
 Stage 3 of the workflow. For every cluster of \code{\link[=cluster_pixels]{cluster_pixels()}} (and for the whole landscape, as

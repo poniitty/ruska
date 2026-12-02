@@ -259,7 +259,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       yv[W0 == 0] <- 0
       Tc <- priors$timing[[v]][cbind(cl1, y1, 1)] * hs + priors$timing[[v]][cbind(cl1, y1, 2)] * (1 - hs)
       dim(Tc) <- dim(hs)
-      Afr <- prior_at(priors, v, axis$season_year[cols], axis$s[cols])[d$cl + 1, , drop = FALSE]
+      Afr <- prior_obs(priors, v, cols)[d$cl + 1, , drop = FALSE]
       amp <- v %in% priors$amplitude
       P <- Afr / sc
       P[!is.finite(P)] <- 0
@@ -390,8 +390,12 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         qd[!is.finite(qd)] <- 0
         rm(ev, own)
         s2 <- posterior_sigma2(e, W)
-        U <- function(y) posterior_year(W[, jy[[y]], drop = FALSE], qd[, jy[[y]], drop = FALSE],
-                                        hs[, jy[[y]], drop = FALSE], Xy[[y]], pen, nu, s2)
+        U <- function(y) {
+          u <- posterior_year(W[, jy[[y]], drop = FALSE], qd[, jy[[y]], drop = FALSE],
+                              hs[, jy[[y]], drop = FALSE], Xy[[y]], pen, nu)
+          if (!is.null(u)) u$s2 <- s2
+          u
+        }
         post_out[[v]] <- post(v, p, U)
         rm(e, qd, U)
       }
@@ -414,7 +418,8 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
 
 # Internal: residual variance of every pixel's fit (standardised units): weighted mean square of the
 # residuals over its kept observations (an observation of weight w has variance sigma^2 / w), floored
-# at 0.05^2 so that a near-perfect fit does not give vanishing uncertainty
+# at 0.05^2 so that a near-perfect fit does not give vanishing uncertainty; 1 (the stage-1 scale) for
+# pixels with fewer than 3 observations
 posterior_sigma2 <- function(e, W) {
   n <- rowSums(W > 0)
   s2 <- rowSums(W * e^2) / pmax(n, 1)
@@ -423,15 +428,16 @@ posterior_sigma2 <- function(e, W) {
 }
 
 # Internal: posterior factors of the parameters of one season-year of every pixel: the own level curve
-# g (k coefficients) and the own spring and autumn shifts. The data enter with precision W / sigma^2 (the
-# residual variance of the pixel's fit), the priors with their own precisions (`pen` for g, nu = 1 /
-# own_sd^2 for the shifts), so a season-year without data has exactly the prior uncertainty. Returns the
-# banded Cholesky factor L of g's block, V = B^-1 C' (pixel x k, one per shift; C the cross-products of g
-# and the shifts) and the Schur complement of the shifts (s11, s12, s22): Cov(shifts) = S^-1, and g given
-# the shifts has covariance B^-1 and mean -V (shifts).
-posterior_year <- function(W, q, hs, X, pen, nu, s2) {
+# g (k coefficients) and the own spring and autumn shifts, from the same penalised system as the fit
+# (data with weights W, priors with precisions `pen` for g and nu = 1 / own_sd^2 for the shifts). As in
+# penalised regression generally (e.g. mgcv), the posterior covariance is sigma^2 times the inverse of
+# this system, sigma^2 the residual variance of the pixel's fit: the posterior whose mean is the fitted
+# estimate. Returns the banded Cholesky factor L of g's block, V = B^-1 C' (pixel x k, one per shift; C
+# the cross-products of g and the shifts) and the Schur complement of the shifts (s11, s12, s22):
+# Cov(shifts) = sigma^2 S^-1, and g given the shifts has covariance sigma^2 B^-1 and mean -V (shifts).
+posterior_year <- function(W, q, hs, X, pen, nu) {
   if (!ncol(W)) return(NULL)
-  Wj <- W / s2
+  Wj <- W
   L <- chol_band_many(band_system(Wj, X, pen))
   Q1 <- q * hs
   Q2 <- q - Q1
@@ -459,6 +465,23 @@ chol_band_back <- function(L, z) {
     x[, i] <- s / L[, i, 1]
   }
   x
+}
+
+# Internal: cyclic curves (coefficients, pixel x k) tabulated on days 1-367 of the year
+curve_table <- function(cf, period = 365.25) {
+  cf %*% t(cyclic_basis(1:367, ncol(cf), period))
+}
+
+# Internal: tabulated curves (curve_table()) at fractional days of year D (pixel x points), by linear
+# interpolation between days
+table_eval <- function(tab, D, period = 365.25) {
+  D <- ((D - 1) %% period) + 1
+  i0 <- floor(D)
+  f <- D - i0
+  r <- rep(seq_len(nrow(tab)), ncol(D))
+  v <- tab[cbind(r, as.vector(i0))] * (1 - f) + tab[cbind(r, as.vector(i0) + 1)] * f
+  dim(v) <- dim(D)
+  v
 }
 
 # Internal: standard deviation over the third dimension (draws) of an array, NA where fewer than half of
@@ -780,6 +803,9 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
     else curve_metrics(cv, sg, axis$start_doy)
   }
   doy_col <- grepl("doy", nm[seq_len(nmet)])
+  # the typical curve tabulated on every day of the year once, then interpolated at the shifted days of
+  # every draw (much cheaper than evaluating the spline basis at npix x days positions per draw)
+  tab <- curve_table(p$typ)
   a <- colMeans(Xg)
   prior_level <- drop(crossprod(a, solve(pen, a)))
   for (y in seq_len(ny)) {
@@ -789,16 +815,18 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
     Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
     curve <- function(g, dsp, dau) {
       sh <- (p$tau * Dc[, 1, 1] + dsp) * hs_g + (p$tau * Dc[, 1, 2] + dau) * (1 - hs_g)
-      sv <- cyclic_eval(p$typ, Dg - sh, deriv = FALSE)$val
+      sv <- table_eval(tab, Dg - sh)
       sv + p$b * Ag * (if (amp) sv - fl else 1) + sc * (g %*% t(Xg))
     }
     r_y <- if (colour && !is.null(ref)) ref[[y]] else rep(NA_real_, npix)
     if (v == "ndvi") ref_out[[y]] <- curve_peak_s(curve(p$g[[y]], p$dsp[, y], p$dau[, y]), sg)
+    sig <- sqrt(u$s2)
     det <- u$s11 * u$s22 - u$s12^2
     det[!(det > 0)] <- NA
+    # relative variances (in units of sigma^2; the prior's relative variance of a shift is 1 / nu)
     var_sp <- u$s22 / det
     var_au <- u$s11 / det
-    # season mean of the own level curve: a'g, Var = a'B^-1 a + (V'a)' S^-1 (V'a)
+    # season mean of the own level curve: a'g, Var / sigma^2 = a'B^-1 a + (V'a)' S^-1 (V'a)
     Ba <- chol_band_solve(u$L, matrix(a, npix, k, byrow = TRUE))
     va1 <- drop(u$V1 %*% a)
     va2 <- drop(u$V2 %*% a)
@@ -810,7 +838,9 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
     for (r in seq_len(nd)) {
       x2b <- stats::rnorm(npix) / R22
       x2a <- (stats::rnorm(npix) - R12 * x2b) / R11
-      x1 <- chol_band_back(u$L, matrix(stats::rnorm(npix * k), npix, k)) - u$V1 * x2a - u$V2 * x2b
+      x1 <- (chol_band_back(u$L, matrix(stats::rnorm(npix * k), npix, k)) - u$V1 * x2a - u$V2 * x2b) * sig
+      x2a <- x2a * sig
+      x2b <- x2b * sig
       m <- met(curve(p$g[[y]] + x1, p$dsp[, y] + x2a, p$dau[, y] + x2b), r_y)
       # days of year on the season-day scale
       m[, doy_col] <- (m[, doy_col] - axis$start_doy) %% 365
@@ -818,7 +848,7 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
     }
     off <- (y - 1) * length(nm)
     out[, off + seq_len(nmet)] <- sd_draws(draws)
-    out[, off + nmet + 1:5] <- cbind(sqrt(var_sp), sqrt(var_au), pmin(pmax(1 - var_sp * nu, 0), 1),
+    out[, off + nmet + 1:5] <- cbind(sig * sqrt(var_sp), sig * sqrt(var_au), pmin(pmax(1 - var_sp * nu, 0), 1),
                                      pmin(pmax(1 - var_au * nu, 0), 1),
                                      pmin(pmax(1 - var_lev / prior_level, 0), 1))
   }

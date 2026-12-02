@@ -196,9 +196,9 @@ test_that("posterior factors give the exact covariance of the shifts and draws o
   s <- sort(runif(n, 100, 300)); X <- year_basis(s, k)
   W <- matrix(runif(n), 1); q <- matrix(rnorm(n), 1); hs <- matrix(as.numeric(s < 200), 1)
   pen <- ruska:::year_penalty(k, 3, 1); nu <- 1 / 25; s2 <- 0.4
-  u <- ruska:::posterior_year(W, q, hs, X, pen, nu, s2)
+  u <- ruska:::posterior_year(W, q, hs, X, pen, nu)
   Q <- cbind(q[1, ] * hs[1, ], q[1, ] * (1 - hs[1, ]))
-  Wd <- W[1, ] / s2
+  Wd <- W[1, ]
   H <- rbind(cbind(crossprod(X * Wd, X) + pen, crossprod(X * Wd, Q)),
              cbind(crossprod(Q * Wd, X), crossprod(Q * Wd, Q) + diag(nu, 2)))
   Hi <- solve(H)
@@ -209,7 +209,7 @@ test_that("posterior factors give the exact covariance of the shifts and draws o
   B <- crossprod(X * Wd, X) + pen
   expect_equal(drop(ruska:::chol_band_back(u$L, z)), backsolve(chol(B), z[1, ]), tolerance = 1e-8)
   # without data a shift has its prior variance
-  u0 <- ruska:::posterior_year(W * 0, q, hs, X, pen, nu, s2)
+  u0 <- ruska:::posterior_year(W * 0, q, hs, X, pen, nu)
   expect_equal(u0$s22 / (u0$s11 * u0$s22 - u0$s12^2), 1 / nu)
 })
 
@@ -221,6 +221,8 @@ test_that("pixel models write standard errors and data shares", {
   expect_true(all(u[, grep("_share$", colnames(u))] >= 0 & u[, grep("_share$", colnames(u))] <= 1, na.rm = TRUE))
   expect_true(median(u[, "2021_peak_se"], na.rm = TRUE) > 0 && median(u[, "2021_peak_se"], na.rm = TRUE) < 0.1)
   expect_true(all(u[, "2021_spring_shift_se"] <= 5 + 1e-6, na.rm = TRUE))
+  expect_true(all(abs(ruska:::table_eval(ruska:::curve_table(matrix(sin(1:36 / 6), 1)), matrix(c(-5, 100.5, 370), 1)) -
+                        ruska:::cyclic_eval(matrix(sin(1:36 / 6), 1), matrix(c(-5, 100.5, 370), 1), deriv = FALSE)$val) < 1e-3))
   um <- terra::rast(file.path(test_cube$dir, "uncertainty_mari.tif"))
   expect_true("2021_amp_se" %in% names(um))
 })
