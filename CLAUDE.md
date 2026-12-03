@@ -393,6 +393,16 @@ ruska starts from snowman's output files.
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.
+- Speed (2026-12-03, profiled on a Varanger block, 900 px x 1027 scenes, 20 draws; same machine): 79 s -> 59 s,
+  results identical (NDVI/NIRv/NDMI/mARI metrics to 1e-10; 2e-5 of PSRI values differ, by float order).
+  `table_eval()` / `cyclic_eval()` use linear indices and wrap only out-of-period positions (`%%` and
+  two-column matrix indices were the cost; beware a 2-column index matrix being read as matrix
+  indexing); `bspline4()` without `^`; `refit_typical()` sums the 10 distinct basis products per pixel and
+  knot interval with one rowsum() instead of a 16-fold sparseMatrix (7.8 -> ~2 s); `box_sum3()` builds the
+  integral image with loops over one dimension and returns only the block's rows, so `read_screen()` of
+  6 rows with a 300 m halo takes 4.5 s instead of 12.3 s (3 of 924 000 codes changed, float order of the
+  tblue sums). Left: `%*%` and banded solves (~25 %), cube reads (~10 %, tiled cube), and the priors
+  re-read every block in every pass (caching the final screening codes as a raster would save that).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

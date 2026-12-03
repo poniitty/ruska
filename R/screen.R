@@ -363,24 +363,27 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
       mj <- m[, js, drop = FALSE]
       dd <- c(nc, nh, length(js))                         # cells are in row order: [col, row, scene]
       kept <- mj == 1L | mj == 2L
-      s_ev <- box_sum3(array(mj > 0L, dd), r_px)
-      s_sig <- box_sum3(array(mj %in% signature_codes, dd), r_px)
+      # flags only for the block's rows (the halo rows are read for the windows only)
+      s_ev <- box_sum3(array(mj > 0L, dd), r_px, keep_rows)
+      s_sig <- box_sum3(array(mj %in% signature_codes, dd), r_px, keep_rows)
       f_share <- s_ev >= min_eval & s_sig > max_share * s_ev
       rm(s_ev, s_sig)
-      dim(f_share) <- dim(mj)
+      dim(f_share) <- c(length(keep_cells), length(js))
       f_blue <- FALSE
       if (use_blue) {
         tb <- decode_tblue(terra::values(terra::rast(ftb, lyrs = js), row = r0, nrows = nh, mat = TRUE))
         tb[!kept | is.na(tb)] <- 0
-        s_k <- box_sum3(array(kept, dd), r_px)
-        s_tb <- box_sum3(array(tb, dd), r_px)
+        s_k <- box_sum3(array(kept, dd), r_px, keep_rows)
+        s_tb <- box_sum3(array(tb, dd), r_px, keep_rows)
         f_blue <- s_k >= min_eval & s_tb > local_blue * s_k
-        dim(f_blue) <- dim(mj)
+        dim(f_blue) <- c(length(keep_cells), length(js))
         rm(tb, s_k, s_tb)
       }
-      mj[kept & f_blue] <- code_blue
-      mj[kept & f_share] <- code_share
-      m[, js] <- mj
+      mk <- mj[keep_cells, , drop = FALSE]
+      kk <- kept[keep_cells, , drop = FALSE]
+      mk[kk & f_blue] <- code_blue
+      mk[kk & f_share] <- code_share
+      m[keep_cells, js] <- mk
     }
   }
   m <- m[keep_cells, , drop = FALSE]
@@ -473,19 +476,25 @@ read_water_mask <- function(cube, row, nrows) {
 
 # Internal: moving-window sums over a [col, row, scene] array: square windows of half-width r in the
 # first two dimensions, truncated at the edges (integral images, so the cost does not depend on r)
-box_sum3 <- function(a, r) {
+box_sum3 <- function(a, r, rows = NULL) {
   d <- dim(a)
+  if (is.null(rows)) rows <- seq_len(d[2])
   storage.mode(a) <- "double"
-  I <- a                                                 # cumulative sums over columns, then rows
-  if (d[1] > 1) I <- array(apply(I, c(2, 3), cumsum), d)
-  if (d[2] > 1) I <- aperm(array(apply(I, c(1, 3), cumsum), d[c(2, 1, 3)]), c(2, 1, 3))
-  P <- array(0, d + c(1, 1, 0))                          # zero-padded integral image
-  P[-1, -1, ] <- I
-  c1 <- pmax(1, seq_len(d[1]) - r)
-  c2 <- pmin(d[1], seq_len(d[1]) + r) + 1
-  r1 <- pmax(1, seq_len(d[2]) - r)
-  r2 <- pmin(d[2], seq_len(d[2]) + r) + 1
-  P[c2, r2, , drop = FALSE] - P[c1, r2, , drop = FALSE] - P[c2, r1, , drop = FALSE] + P[c1, r1, , drop = FALSE]
+  # window sums over the second dimension at the requested rows only, from cumulative sums (loops over
+  # one dimension, each step vectorised over the other two: much faster than apply(cumsum))
+  if (d[2] > 1) for (j in 2:d[2]) a[, j, ] <- a[, j - 1, ] + a[, j, ]
+  lo <- rows - r - 1
+  S <- a[, pmin(d[2], rows + r), , drop = FALSE]
+  sub <- which(lo >= 1)
+  if (length(sub)) S[, sub, ] <- S[, sub, , drop = FALSE] - a[, lo[sub], , drop = FALSE]
+  rm(a)
+  # then over the first dimension, on the smaller array
+  if (d[1] > 1) for (i in 2:d[1]) S[i, , ] <- S[i - 1, , ] + S[i, , ]
+  lo <- seq_len(d[1]) - r - 1
+  out <- S[pmin(d[1], seq_len(d[1]) + r), , , drop = FALSE]
+  sub <- which(lo >= 1)
+  if (length(sub)) out[sub, , ] <- out[sub, , , drop = FALSE] - S[lo[sub], , , drop = FALSE]
+  out
 }
 
 #' Cluster pixels by their seasonal course
