@@ -23,6 +23,8 @@ screen_cube(
   water_max = 0.5,
   water_buffer = 1,
   passes = 2,
+  keep_steps = TRUE,
+  step_window = 30,
   memmax = 2,
   max_cells = NULL,
   workers = 1,
@@ -64,6 +66,13 @@ are left out of all later stages (see \code{\link[=water_mask]{water_mask()}}).}
 \item{passes}{Passes of the transient tests (default 2): flagged observations are left out of the
 neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide
 itself. 1 gives the single pass of earlier versions.}
+
+\item{keep_steps}{Keep persistent land-surface changes (fire scars, harvests) that the transient
+tests flag as dark: an observation is kept when the next two or more observations within
+\code{step_window} days stay at least half as dark in NIR and its NDMI is lower than in the trusted
+observations of the preceding \code{step_window} days (default \code{TRUE}).}
+
+\item{step_window}{Days before and after an observation used by \code{keep_steps} (default 30).}
 
 \item{memmax}{Approximate memory (GB) per worker, which sets the block size (default 2): about 350
 bytes per pixel and scene (measured with 600-1000 scenes: 10 000 pixels x 1027 scenes took 3.3 GB).}

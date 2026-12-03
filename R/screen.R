@@ -70,6 +70,11 @@ signature_codes <- c(11L, 12L, 15L)
 #'   (default 0.6).
 #' @param min_blue Observations with blue (B02) reflectance below this are rejected as atmospheric
 #'   over-correction (default 0.005; land surfaces have blue reflectance of about 0.01 or more).
+#' @param keep_steps Keep persistent land-surface changes (fire scars, harvests) that the transient
+#'   tests flag as dark: an observation is kept when the next two or more observations within
+#'   `step_window` days stay at least half as dark in NIR and its NDMI is lower than in the trusted
+#'   observations of the preceding `step_window` days (default `TRUE`).
+#' @param step_window Days before and after an observation used by `keep_steps` (default 30).
 #' @param snow_edge Bright observations within this distance (pixels) of snow are coded snow-mixed
 #'   (16) rather than bright (11), and do not count as atmospheric contamination (default 3).
 #' @param scene_max_flag,scene_blue Thresholds of the site-wide scene statistics in
@@ -92,7 +97,7 @@ signature_codes <- c(11L, 12L, 15L)
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
-                        water_buffer = 1, passes = 2, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
+                        water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -107,7 +112,8 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
                    uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
                    scene_max_flag = scene_max_flag,
-                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes)
+                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes,
+                   keep_steps = keep_steps, step_window = step_window)
 
   ns <- nrow(cube$scenes)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
@@ -255,6 +261,40 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
     flag_prev <- bright | dark | other | overcorr
   }
   ev <- cls_c > 0L
+  # land-surface steps (fire scars, harvests): a darkening that persists in the following observations
+  # and lowers NIR more than SWIR (NDMI down, unlike a shadow, which darkens both) is a change of the
+  # surface, not of the atmosphere, and is kept. At GoldenGate and Lesotho 62-78 % of the first
+  # observations after a burn were coded dark before this rule
+  if (isTRUE(settings$keep_steps)) {
+    flagged <- (dark | other | overcorr) & !bright & ev
+    if (any(flagged)) {
+      sw <- if (is.null(settings$step_window)) 30 else settings$step_window
+      dd <- outer(dates, dates, "-")                       # [i, j] = date_i - date_j
+      aft <- (dd > 0 & dd <= sw) * 1
+      bef <- (dd < 0 & dd >= -sw) * 1
+      vo <- ev * 1
+      n_aft <- vo %*% aft
+      persist <- n_aft >= 2
+      # the following observations stay at least half as dark in NIR (a scar fades as it regrows; a
+      # shadow or a cloud edge does not repeat)
+      z0 <- zs$B08
+      okz <- is.finite(z0)
+      z0[!okz] <- 0
+      za <- ((vo * okz * z0) %*% aft) / ((vo * okz) %*% aft)
+      persist <- persist & is.finite(za) & zs$B08 < 0 & za < 0.5 * zs$B08
+      ndmi <- (Y$B08 - Y$B11) / (Y$B08 + Y$B11)
+      okn <- is.finite(ndmi)
+      wb <- wn * okn
+      n0 <- ndmi
+      n0[!okn] <- 0
+      nb <- ((wb * n0) %*% bef) / (wb %*% bef)
+      step <- flagged & persist & is.finite(nb) & (ndmi - nb) < -0.05
+      step[is.na(step)] <- FALSE
+      dark[step] <- FALSE
+      other[step] <- FALSE
+      overcorr[step] <- FALSE
+    }
+  }
   cc <- matrix(0L, npix, length(cols))
   cc[ev] <- cls_c[ev]
   cc[ev & other] <- 13L
