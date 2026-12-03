@@ -493,7 +493,10 @@ ruska starts from snowman's output files.
     fire); natural pixels NDVI flat (0.0572), NIRv/NDMI/PSRI best at 1 (grid edge). Example general pixel:
     the season-year curves follow 0.8 peaks the timing model had flattened.
   - Ampelonas, all clusters general: general NDVI 0.1 best (0.0851), 0.3 0.0859, 1 0.0891, 100 0.1077; at 0.1
-    the year curves wiggle through data gaps, hence `tune_smoothing(tol_general = 0.02)` (-> 0.3).
+    the year curves wiggle through data gaps, hence `tune_smoothing(tol_general = 0.02)` (-> NDVI 0.3,
+    NIRv 0.1, NDMI/PSRI 0.3, mARI 3). Example pixel 4883: typical curve 12 -> 6 turning points per year, year
+    curves 11 -> 10 (they follow observations that scatter by +-0.1 within weeks; whether that is crop
+    dynamics or noise is open; a stiffer lambda by hand is the fallback).
   - Low sun at polar sites (kept NDVI, Sep-Nov, minus the same pixel's 8 Aug-2 Sep median, by sun elevation,
     4 x 5 rows): Kilpisjarvi -0.07..-0.13, Varanger -0.05..-0.19, Utsjoki -0.04..-0.07 (falling as the
     sun sinks: senescence dominates; no late rise in the landscape medians); Oulanka (evergreen) +0.002..
