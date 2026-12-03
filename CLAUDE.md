@@ -503,6 +503,16 @@ ruska starts from snowman's output files.
     +0.005 at 15-25 deg, -0.03 at 10-15 deg where 98 % of observations have blue > red and are dropped by
     the low-sun rule. Monthly medians Oulanka Aug 0.735, Sep 0.735, Oct 0.751: the October "peak" is a
     plateau + 0.016.
+  - Mode sensitivity (Serengeti, mixed fit vs all clusters seasonal, same smoothing): clusters seasonal in
+    both fits barely change (median |diff| peak 0.003, up_doy 2 d: only through the landscape priors).
+    Clusters that switch: season mean robust (median |diff| 0.007, pixel-year anomalies r 0.92), peak 0.048
+    (p90 0.14; anomalies r 0.47), up_doy 14 d, down_doy 6 d, peak_doy 12 d (anomalies r 0.23-0.58; up_doy and
+    peak_doy jump between the short- and long-rains peaks, anomaly SD 64-138 d in both fits). 55 % of their
+    pixel-years have 2+ peaks in the flexible fit vs 4 % in the seasonal one (one-peak shape constraint);
+    in-sample NDVI residual RMSE 0.021 flexible vs 0.052 seasonal (seasonal-in-both clusters 0.049 vs 0.048).
+    Cluster 1 (steps 0.35, general) vs cluster 2 (0.34, seasonal) shows the threshold's arbitrariness: cluster
+    1 peak diff 0.029, up_doy 10 d. So the mode should be chosen by fit (held-out error per cluster), and
+    timing metrics for two rainy seasons need per-peak definitions.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening
