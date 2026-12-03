@@ -19,3 +19,14 @@ test_that("detect_steps finds persistent drops and ignores single dark scenes an
   expect_equal(st$doy[1, 1], as.integer(format(as.Date(dates[k], origin = "1970-01-01"), "%j")))
   expect_gt(st$size[1, 1], 0.15)
 })
+
+test_that("peak_metrics counts peaks and finds the trough between them", {
+  sg <- seq(1, 361, by = 2)
+  one <- 0.2 + 0.5 * exp(-((sg - 180) / 40)^2)
+  two <- 0.2 + 0.5 * exp(-((sg - 100) / 25)^2) + 0.35 * exp(-((sg - 260) / 25)^2)
+  m <- ruska:::peak_metrics(rbind(one, two), sg, start_doy = 1)
+  expect_equal(unname(m[, "n_peaks"]), c(1, 2))
+  expect_true(is.na(m[1, "peak2"]))
+  expect_equal(unname(m[2, "peak2_doy"]), 260, tolerance = 0.01)
+  expect_true(m[2, "trough_doy"] > 120 && m[2, "trough_doy"] < 240)
+})

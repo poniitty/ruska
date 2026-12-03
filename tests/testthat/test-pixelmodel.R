@@ -27,6 +27,12 @@ test_that("without a winter gap season-years start at the landscape's lowest gre
   expect_true(axg$start_doy < 140 || axg$start_doy > 280)
 })
 
+test_that("diagnose_site suggests the natural mode for the synthetic tundra site", {
+  x <- diagnose_site(test_cube, n_rows = 5, save = FALSE)
+  expect_equal(x$mode, "natural")
+  expect_true(all(c("cluster", "pixels", "snr", "multi", "steps", "mode") %in% names(x$clusters)))
+})
+
 test_that("the season-year basis is a partition of unity and the banded solver is exact", {
   X <- year_basis(seq(1, 366, by = 5), 20)
   expect_equal(rowSums(X), rep(1, nrow(X)))

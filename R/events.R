@@ -75,3 +75,81 @@ block_steps <- function(cube, row, nrows, ss, axis, settings) {
   for (y in seq_len(ny)) out[, 3 * (y - 1) + 1:3] <- cbind(st$doy[, y], st$size[, y], st$n[, y])
   out
 }
+
+#' Diagnose a site: which model mode suits its clusters
+#'
+#' Run after [screen_cube()] and [cluster_pixels()]. Describes every cluster from the stage-1 baselines
+#' and a sample of observations, and suggests the model mode:
+#'
+#' * `"natural"`: the timing model (`cluster_priors(timing = TRUE)`, [fit_pixels()] with timing): one
+#'   season per year whose timing and greenness vary between years, as in tundra, alpine and boreal
+#'   landscapes and in most natural vegetation with one growing season;
+#' * `"general"`: the additive model (`cluster_priors(timing = FALSE)`, `fit_pixels(timing = FALSE,
+#'   drop_var = c("ndvi", "ndmi"))`), which follows curves of any shape (several green-ups a year,
+#'   harvests, fires, erratic rain pulses) less precisely, with multi-peak metrics.
+#'
+#' A cluster is "general" when its typical curve has two or more peaks in at least `max_multi` of its
+#' pixels, when abrupt surface changes (steps, as in `events.tif`) occur in at least `max_steps` of its
+#' pixel-years, or when its seasonal amplitude is less than `min_snr` residual scales (no season to time).
+#' The site's suggestion is "natural" when at least `min_natural` of the pixels are in natural clusters.
+#'
+#' @param cube A screened and clustered `ruska_cube`.
+#' @param n_rows Rows sampled (evenly spaced) for the observation-based statistics (default 15).
+#' @param max_multi,max_steps,min_snr,min_natural Thresholds (defaults 0.3, 0.35, 3, 0.7). Steps in
+#'   35 % of the pixel-years separate annual harvests (cropland: 34-62 %) from fire-prone natural
+#'   grassland (GoldenGate, fires every 1-4 years: 2-30 %), whose single season the timing model fits
+#'   (the fire scars are flagged in `events.tif` and stay in the curves).
+#' @param save Save as `diagnosis.rds` in the cube directory (default `TRUE`).
+#' @return A list: `clusters` (a data frame per cluster: pixels, median amplitude, amplitude in
+#'   residual scales, share of pixels with several peaks, share of pixel-years with steps, kept
+#'   observations per pixel-year, suggested mode and reasons), `mode` (site suggestion), `share_natural`.
+#' @export
+diagnose_site <- function(cube, n_rows = 15, max_multi = 0.3, max_steps = 0.35, min_snr = 3, min_natural = 0.7,
+                          save = TRUE) {
+  cube <- open_cube(cube)
+  ss <- read_screening(cube)
+  if (!file.exists(file.path(cube$dir, "cluster.tif"))) stop("Run cluster_pixels() first", call. = FALSE)
+  axis <- season_axis(cube)
+  nr <- cube$meta$nrow
+  rows <- unique(round(seq(1, nr, length.out = min(nr, n_rows))))
+  sg <- seq(axis$window[1], axis$window[2], by = 2)
+  Xg <- cyclic_basis(season_doy(sg, axis$start_doy), ss$k)
+  st <- NULL
+  for (r in rows) {
+    d <- pm_block_data(cube, r, 1, "ndmi", ss, 0.5)
+    cf <- season_coef(d$bv, ss)
+    cv <- cf %*% t(Xg)
+    pkm <- peak_metrics(cv, sg, axis$start_doy)
+    amp <- apply(cv, 1, function(x) diff(range(x)))
+    snr <- amp / d$bv[, if ("ndvi" %in% ss$fit_vars) "ndvi_scale" else paste0(ss$fit_vars[1], "_scale")]
+    steps <- matrix(0, d$npix, length(axis$years))
+    kept <- rep(0, d$npix)
+    if (length(d$cols)) {
+      nir <- read_cube(cube, row = r, nrows = 1, bands = "B08", qa = FALSE)$refl$B08[, d$cols, drop = FALSE]
+      s <- detect_steps(d$z$ndmi * d$scale[, "ndmi"], d$w > 0, as.numeric(cube$scenes$date[d$cols]), axis,
+                        d$cols, nir = nir)
+      steps <- s$n > 0
+      kept <- rowSums(d$w > 0)
+    }
+    st <- rbind(st, data.frame(cl = d$cl, amp = amp, snr = snr, multi = pkm[, "n_peaks"] >= 2,
+                               steps = rowMeans(steps), kept = kept / length(axis$years)))
+  }
+  st <- st[st$cl > 0 & is.finite(st$amp), ]
+  cl <- do.call(rbind, lapply(split(st, st$cl), function(x) {
+    data.frame(cluster = x$cl[1], pixels = nrow(x), amp = stats::median(x$amp), snr = stats::median(x$snr),
+               multi = mean(x$multi, na.rm = TRUE), steps = mean(x$steps), kept = stats::median(x$kept))
+  }))
+  why <- character(nrow(cl))
+  why[cl$multi >= max_multi] <- paste0(why[cl$multi >= max_multi], "several peaks; ")
+  why[cl$steps >= max_steps] <- paste0(why[cl$steps >= max_steps], "frequent abrupt changes; ")
+  why[cl$snr < min_snr] <- paste0(why[cl$snr < min_snr], "weak seasonality; ")
+  cl$mode <- ifelse(nzchar(why), "general", "natural")
+  cl$reason <- sub("; $", "", why)
+  sh <- sum(cl$pixels[cl$mode == "natural"]) / sum(cl$pixels)
+  out <- list(clusters = cl, mode = if (sh >= min_natural) "natural" else "general", share_natural = sh,
+              axis_rule = axis$rule,
+              settings = list(max_multi = max_multi, max_steps = max_steps, min_snr = min_snr,
+                              min_natural = min_natural), created = Sys.time())
+  if (save) saveRDS(out, file.path(cube$dir, "diagnosis.rds"))
+  out
+}
