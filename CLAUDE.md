@@ -393,11 +393,84 @@ ruska starts from snowman's output files.
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.
+- Speed (2026-12-03, profiled on a Varanger block, 900 px x 1027 scenes, 20 draws; same machine): 79 s -> 59 s,
+  results identical (NDVI/NIRv/NDMI/mARI metrics to 1e-10; 2e-5 of PSRI values differ, by float order).
+  `table_eval()` / `cyclic_eval()` use linear indices and wrap only out-of-period positions (`%%` and
+  two-column matrix indices were the cost; beware a 2-column index matrix being read as matrix
+  indexing); `bspline4()` without `^`; `refit_typical()` sums the 10 distinct basis products per pixel and
+  knot interval with one rowsum() instead of a 16-fold sparseMatrix (7.8 -> ~2 s); `box_sum3()` builds the
+  integral image with loops over one dimension and returns only the block's rows, so `read_screen()` of
+  6 rows with a 300 m halo takes 4.5 s instead of 12.3 s (3 of 924 000 codes changed, float order of the
+  tblue sums). Left: `%*%` and banded solves (~25 %), cube reads (~10 %, tiled cube), and the priors
+  re-read every block in every pass (caching the final screening codes as a raster would save that).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
   autumn landscape shifts still moved at pass 6 (2015 -1.7 d, 2021 +1.3 d; spring <= 0.2 d).
 
+- Global test sites (2026-12-03, release `global` of poniitty/ruska-testdata, 9 cubes of 100 x 100 px:
+  Ambanizana (Madagascar rainforest), Ampelonas (Greek cropland), GoldenGate (South African grassland, fires),
+  GreenMountain (Vermont deciduous), Lesotho (afroalpine grassland), Oulanka (boreal conifer/mire),
+  Palermo (Mediterranean grass/shrub), Saguaro (Sonoran dryland), Serengeti (savanna). Maintainer: no
+  vegetated surface is excluded; a natural/tundra mode (the timing model) plus a general mode that follows
+  any curve shape (multiple peaks, harvests, burns), less precisely; trend work later uses natural areas.
+  - Clear (SCL 4/5) share of pixel-dates: Ambanizana 0.31 (~7.5 kept obs per pixel-year, all months),
+    Oulanka 0.40 (none Dec-Jan), GreenMountain 0.57, others 0.72-0.89 (Palermo 72 kept obs per pixel-year).
+    SCL marks 6.6 % of Ambanizana pixel-dates snow (false; lowland tropics).
+  - Season axis: at 7 sites there is no observation gap; the old rule then took the 5-day bin with the
+    fewest kept observations (the cloudy wet season, i.e. the green peak, in the tropics) and could
+    return day 368. Now `season_axis(min_gap = 30)`: gap centre if the gap is >= 30 d, else the minimum
+    of the median stage-1 NDVI baseline (`greenness_minimum()`); `axis$rule`. Starts: Ambanizana 341,
+    Ampelonas 235, GoldenGate 245, GreenMountain 92, Lesotho 245, Palermo 186 (winter-green season inside
+    one season-year), Saguaro 183, Serengeti 232; northern sites unchanged (gap).
+  - Priors with the new axis: Palermo converged (pass 8, 1154 scenes; 2 workers x memmax 1.5 crashed a
+    worker, 1 worker x 2.5 ran); Serengeti did not converge in 12 passes (landscape spring shifts -38..+34 d,
+    steps capped at 10 d: rain-driven green-up varies by more than a month, beyond the linearised shift).
+  - Crude decomposition of pixel-year departures from the stage-1 baseline (NDVI, in-window, weighted LS
+    on -base' (shift) and base - floor (amplitude)): SD of the landscape-year median shift 9-12 d at
+    Serengeti, GoldenGate, Lesotho, Saguaro vs 5.6-5.9 d at Kilpisjarvi, Varanger, Utsjoki; 2.5-3.6 d at
+    Ambanizana, Ampelonas, GreenMountain; amplitude factor SD 0.44 at Saguaro (pulses), 0.03 GreenMountain.
+    R2 values did not separate the regimes (noise and blurred baselines dominate), so the site diagnosis
+    needs fitted typical curves, not stage-1 baselines.
+  - Fire scars were screened out: 62-78 % of the first observations after a burn (NBR drop >= 0.25, the
+    next two also low) were coded dark at GoldenGate / Lesotho. `screen_cube(keep_steps = TRUE,
+    step_window = 30)`: a flagged dark/other/over-corrected observation is kept when the following
+    observations within 30 d stay at least half as dark in NIR and its NDMI is below the trusted preceding
+    ones (a shadow darkens NIR and SWIR alike); kept first post-burn observations GoldenGate 14 -> 88 %,
+    Lesotho 23 -> 92 % (incl. uncertain: SCL calls fresh scars "dark area"); Varanger +0.15 % kept.
+    Requiring the same departure in the next scenes (|z - z_after| < 1.5) kept only 21 %: scars fade fast.
+  - False snow (SCL 11) in the tropics costs no kept data (snow pixels are cloud anyway; neighbours only
+    get code 16 instead of 11), so no rule. Oulanka (evergreen conifer): kept NDVI rises from 0.67 (May)
+    to 0.75 (October) as the sun sinks, NIR and SWIR fall: an illumination effect, not phenology; the
+    typical curve peaks in October. Open: sun-angle effects in evergreen canopies.
+  - `cluster_priors(init_range = 60)`: before pass 1 a 3-d grid search per cluster-year and phase
+    against the stage-1 baselines (`prior_block_grid()`, `init_shifts()`: parabola refinement, landscape
+    value where the weight < 0.2 of the median, centred). Serengeti: 12 passes, last change 6.5 -> 1.5 d;
+    landscape spring shifts vs an empirical green-up date (landscape median NDVI crossing) r 0.60 -> 0.86
+    (2021: -38 -> -9 d, 2024: -37 -> -19 d). Kilpisjarvi: spring shifts unchanged, autumn within 2 d (2015
+    -9.4 -> -11.6), converged.
+  - General mode = the additive model (`cluster_priors(timing = FALSE)`, `fit_pixels(timing = FALSE,
+    drop_var = c("ndvi", "ndmi"))`): stage-1 baselines as typical curves (no shape constraint),
+    metrics + `peak_metrics()` (n_peaks: local maxima over +-14 d with prominence >= 25 % of the
+    amplitude; peak2, peak2_doy; trough, trough_doy between the two highest peaks), drops in each drop
+    variable without the normal-greenness condition (flagged only). Ampelonas typical n_peaks 1 / 2 / 3+:
+    62 / 28 / 10 %. Not done: drop_boost and tune_smoothing() for the additive model.
+  - `fit_pixels(events = TRUE)` (both modes): events.tif, per season-year step_doy, step_size, step_n from
+    `detect_steps()` on the NDMI departure from the stage-1 baseline (raw NDMI flagged the fast dry-season
+    drying in Serengeti every year): step >= max(0.08, 4 x robust scale of successive differences) below
+    the median of the 3 previous kept observations (within 60 d), the next 2 (within 30 d) at least half
+    as low, NIR down >= 15 % (and staying >= 7.5 % down; drying after a rain pulse lowers NDMI through
+    SWIR). Share of pixels with a step per season-year (3 x 3 rows): GoldenGate burn years 37-76 %, others
+    0-2 % (row 50 NBR: burns Aug 2016, Jul 2018, Aug 2020, Sep 2023, Aug 2024); Lesotho 2017 / 2023 31-34 %;
+    Ampelonas 42-75 % every year (harvests); Serengeti 51-87 % every year at doy 70-190 (grazing by the
+    migration or burning; not verified).
+  - `diagnose_site()` (after clusters; diagnosis.rds): per cluster amplitude / residual scale (snr), share
+    of pixels whose baseline has >= 2 peaks, share of pixel-years with steps, kept obs per pixel-year;
+    "general" if multi >= 0.3, steps >= 0.35 or snr < 3; site "natural" if >= 70 % of pixels are in natural
+    clusters. Natural: GreenMountain, Lesotho, Oulanka, Palermo (0.73), GoldenGate (steps 0.02-0.30),
+    Kilpisjarvi, Varanger, Utsjoki (0.79), Alps (0.83); general: Ambanizana (snr 2.1-2.9, wiggly
+    baselines), Ampelonas (steps 0.34-0.62), Saguaro (snr 2.3-2.8), Serengeti (steps 0.24-0.53). The mode is
+    a suggestion per site; a per-cluster mode inside one fit is not implemented.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening

@@ -70,6 +70,11 @@ signature_codes <- c(11L, 12L, 15L)
 #'   (default 0.6).
 #' @param min_blue Observations with blue (B02) reflectance below this are rejected as atmospheric
 #'   over-correction (default 0.005; land surfaces have blue reflectance of about 0.01 or more).
+#' @param keep_steps Keep persistent land-surface changes (fire scars, harvests) that the transient
+#'   tests flag as dark: an observation is kept when the next two or more observations within
+#'   `step_window` days stay at least half as dark in NIR and its NDMI is lower than in the trusted
+#'   observations of the preceding `step_window` days (default `TRUE`).
+#' @param step_window Days before and after an observation used by `keep_steps` (default 30).
 #' @param snow_edge Bright observations within this distance (pixels) of snow are coded snow-mixed
 #'   (16) rather than bright (11), and do not count as atmospheric contamination (default 3).
 #' @param scene_max_flag,scene_blue Thresholds of the site-wide scene statistics in
@@ -92,7 +97,7 @@ signature_codes <- c(11L, 12L, 15L)
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
-                        water_buffer = 1, passes = 2, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
+                        water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -107,7 +112,8 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
                    uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
                    scene_max_flag = scene_max_flag,
-                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes)
+                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes,
+                   keep_steps = keep_steps, step_window = step_window)
 
   ns <- nrow(cube$scenes)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
@@ -255,6 +261,40 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
     flag_prev <- bright | dark | other | overcorr
   }
   ev <- cls_c > 0L
+  # land-surface steps (fire scars, harvests): a darkening that persists in the following observations
+  # and lowers NIR more than SWIR (NDMI down, unlike a shadow, which darkens both) is a change of the
+  # surface, not of the atmosphere, and is kept. At GoldenGate and Lesotho 62-78 % of the first
+  # observations after a burn were coded dark before this rule
+  if (isTRUE(settings$keep_steps)) {
+    flagged <- (dark | other | overcorr) & !bright & ev
+    if (any(flagged)) {
+      sw <- if (is.null(settings$step_window)) 30 else settings$step_window
+      dd <- outer(dates, dates, "-")                       # [i, j] = date_i - date_j
+      aft <- (dd > 0 & dd <= sw) * 1
+      bef <- (dd < 0 & dd >= -sw) * 1
+      vo <- ev * 1
+      n_aft <- vo %*% aft
+      persist <- n_aft >= 2
+      # the following observations stay at least half as dark in NIR (a scar fades as it regrows; a
+      # shadow or a cloud edge does not repeat)
+      z0 <- zs$B08
+      okz <- is.finite(z0)
+      z0[!okz] <- 0
+      za <- ((vo * okz * z0) %*% aft) / ((vo * okz) %*% aft)
+      persist <- persist & is.finite(za) & zs$B08 < 0 & za < 0.5 * zs$B08
+      ndmi <- (Y$B08 - Y$B11) / (Y$B08 + Y$B11)
+      okn <- is.finite(ndmi)
+      wb <- wn * okn
+      n0 <- ndmi
+      n0[!okn] <- 0
+      nb <- ((wb * n0) %*% bef) / (wb %*% bef)
+      step <- flagged & persist & is.finite(nb) & (ndmi - nb) < -0.05
+      step[is.na(step)] <- FALSE
+      dark[step] <- FALSE
+      other[step] <- FALSE
+      overcorr[step] <- FALSE
+    }
+  }
   cc <- matrix(0L, npix, length(cols))
   cc[ev] <- cls_c[ev]
   cc[ev & other] <- 13L
@@ -363,24 +403,27 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
       mj <- m[, js, drop = FALSE]
       dd <- c(nc, nh, length(js))                         # cells are in row order: [col, row, scene]
       kept <- mj == 1L | mj == 2L
-      s_ev <- box_sum3(array(mj > 0L, dd), r_px)
-      s_sig <- box_sum3(array(mj %in% signature_codes, dd), r_px)
+      # flags only for the block's rows (the halo rows are read for the windows only)
+      s_ev <- box_sum3(array(mj > 0L, dd), r_px, keep_rows)
+      s_sig <- box_sum3(array(mj %in% signature_codes, dd), r_px, keep_rows)
       f_share <- s_ev >= min_eval & s_sig > max_share * s_ev
       rm(s_ev, s_sig)
-      dim(f_share) <- dim(mj)
+      dim(f_share) <- c(length(keep_cells), length(js))
       f_blue <- FALSE
       if (use_blue) {
         tb <- decode_tblue(terra::values(terra::rast(ftb, lyrs = js), row = r0, nrows = nh, mat = TRUE))
         tb[!kept | is.na(tb)] <- 0
-        s_k <- box_sum3(array(kept, dd), r_px)
-        s_tb <- box_sum3(array(tb, dd), r_px)
+        s_k <- box_sum3(array(kept, dd), r_px, keep_rows)
+        s_tb <- box_sum3(array(tb, dd), r_px, keep_rows)
         f_blue <- s_k >= min_eval & s_tb > local_blue * s_k
-        dim(f_blue) <- dim(mj)
+        dim(f_blue) <- c(length(keep_cells), length(js))
         rm(tb, s_k, s_tb)
       }
-      mj[kept & f_blue] <- code_blue
-      mj[kept & f_share] <- code_share
-      m[, js] <- mj
+      mk <- mj[keep_cells, , drop = FALSE]
+      kk <- kept[keep_cells, , drop = FALSE]
+      mk[kk & f_blue] <- code_blue
+      mk[kk & f_share] <- code_share
+      m[keep_cells, js] <- mk
     }
   }
   m <- m[keep_cells, , drop = FALSE]
@@ -473,19 +516,25 @@ read_water_mask <- function(cube, row, nrows) {
 
 # Internal: moving-window sums over a [col, row, scene] array: square windows of half-width r in the
 # first two dimensions, truncated at the edges (integral images, so the cost does not depend on r)
-box_sum3 <- function(a, r) {
+box_sum3 <- function(a, r, rows = NULL) {
   d <- dim(a)
+  if (is.null(rows)) rows <- seq_len(d[2])
   storage.mode(a) <- "double"
-  I <- a                                                 # cumulative sums over columns, then rows
-  if (d[1] > 1) I <- array(apply(I, c(2, 3), cumsum), d)
-  if (d[2] > 1) I <- aperm(array(apply(I, c(1, 3), cumsum), d[c(2, 1, 3)]), c(2, 1, 3))
-  P <- array(0, d + c(1, 1, 0))                          # zero-padded integral image
-  P[-1, -1, ] <- I
-  c1 <- pmax(1, seq_len(d[1]) - r)
-  c2 <- pmin(d[1], seq_len(d[1]) + r) + 1
-  r1 <- pmax(1, seq_len(d[2]) - r)
-  r2 <- pmin(d[2], seq_len(d[2]) + r) + 1
-  P[c2, r2, , drop = FALSE] - P[c1, r2, , drop = FALSE] - P[c2, r1, , drop = FALSE] + P[c1, r1, , drop = FALSE]
+  # window sums over the second dimension at the requested rows only, from cumulative sums (loops over
+  # one dimension, each step vectorised over the other two: much faster than apply(cumsum))
+  if (d[2] > 1) for (j in 2:d[2]) a[, j, ] <- a[, j - 1, ] + a[, j, ]
+  lo <- rows - r - 1
+  S <- a[, pmin(d[2], rows + r), , drop = FALSE]
+  sub <- which(lo >= 1)
+  if (length(sub)) S[, sub, ] <- S[, sub, , drop = FALSE] - a[, lo[sub], , drop = FALSE]
+  rm(a)
+  # then over the first dimension, on the smaller array
+  if (d[1] > 1) for (i in 2:d[1]) S[i, , ] <- S[i - 1, , ] + S[i, , ]
+  lo <- seq_len(d[1]) - r - 1
+  out <- S[pmin(d[1], seq_len(d[1]) + r), , , drop = FALSE]
+  sub <- which(lo >= 1)
+  if (length(sub)) out[sub, , ] <- out[sub, , , drop = FALSE] - S[lo[sub], , , drop = FALSE]
+  out
 }
 
 #' Cluster pixels by their seasonal course

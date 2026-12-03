@@ -20,6 +20,7 @@ cluster_priors(
   cluster_scenes = 3,
   min_info = 0.2,
   max_step = 10,
+  init_range = 60,
   max_rate_step = 0.1,
   passes = 12,
   tol = 1,
@@ -94,6 +95,11 @@ season-year whose data start in summer) get the landscape's shift, or none for t
 are left out when the shifts are centred.}
 
 \item{max_step}{Largest change (days) of a shift in one pass, so that the linearisation stays valid.}
+
+\item{init_range}{Before the first pass, the spring and autumn shifts of every cluster and
+season-year are searched on a grid of +-\code{init_range} days (steps of 3 d) against the stage-1
+baselines, so that large shifts (rain-driven green-up in savannas varies by more than a month) do
+not have to be reached in capped linearised steps. 0 starts from zero shifts.}
 
 \item{max_rate_step}{Largest change of a rate in one pass (default 0.1).}
 

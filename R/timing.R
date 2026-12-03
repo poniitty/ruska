@@ -6,31 +6,50 @@
 # i0 and i0 + 1 (for the knots i0 - 1, i0, i0 + 1, i0 + 2), and their derivatives (per knot spacing)
 bspline4 <- function(f) {
   g <- 1 - f
-  list(g^3 / 6, 2 / 3 - f^2 + f^3 / 2, 2 / 3 - g^2 + g^3 / 2, f^3 / 6)
+  f2 <- f * f
+  g2 <- g * g
+  f3 <- f2 * f
+  g3 <- g2 * g
+  list(g3 / 6, 2 / 3 - f2 + f3 / 2, 2 / 3 - g2 + g3 / 2, f3 / 6)
 }
 bspline4_deriv <- function(f) {
   g <- 1 - f
-  list(-g^2 / 2, -2 * f + 1.5 * f^2, 2 * g - 1.5 * g^2, f^2 / 2)
+  f2 <- f * f
+  g2 <- g * g
+  list(-g2 / 2, -2 * f + 1.5 * f2, 2 * g - 1.5 * g2, f2 / 2)
 }
 
 # Internal: values and derivatives (per day) of periodic cubic B-spline curves (coefficients cf, pixel
 # x k, as in cyclic_basis()) at days of year D (pixel x n matrix; each pixel at its own days)
 cyclic_eval <- function(cf, D, period = 365.25, deriv = TRUE) {
   k <- ncol(cf)
+  n <- nrow(cf)
   h <- period / k
-  x <- (D / h) %% k
-  i0 <- floor(x)
-  f <- x - i0
-  rows <- as.vector(row(D))
+  x <- D / h
+  # wrap only the positions outside one period (%% on every element is slow)
+  out <- which(x < 0 | x >= k)
+  if (length(out)) x[out] <- x[out] %% k
+  i0 <- as.vector(floor(x))
+  f <- as.vector(x) - i0
+  # linear indices into cf (column-major; the pixel index recycles over the columns of D)
+  base <- seq_len(n) - n
   val <- der <- 0
   BB <- bspline4(f)
   dBB <- if (deriv) bspline4_deriv(f) else NULL
   for (o in -1:2) {
-    m <- ((i0 + o) %% k) + 1
-    cm <- cf[cbind(rows, as.vector(m))]
+    m <- i0 + o
+    if (o < 0) {
+      w <- which(m < 0)
+      m[w] <- m[w] + k
+    } else if (o > 0) {
+      w <- which(m >= k)
+      m[w] <- m[w] - k
+    }
+    cm <- cf[base + n * (m + 1)]
     val <- val + cm * BB[[o + 2]]
-    if (deriv) der <- der + cm * dBB[[o + 2]] / h
+    if (deriv) der <- der + cm * dBB[[o + 2]]
   }
+  if (deriv) der <- der / h
   dim(val) <- dim(D)
   if (deriv) dim(der) <- dim(D)
   list(val = val, der = if (deriv) der else NULL)
@@ -165,11 +184,21 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
     in_win <- which(s_knot[ord] >= shape$window[1] & s_knot[ord] <= shape$window[2])
     sw_shape <- if (is.null(shape$weight)) 1e3 else shape$weight
   }
+  if (k < 4) stop("refit_typical() needs at least 4 basis functions", call. = FALSE)
+  pq <- which(upper.tri(diag(4), diag = TRUE), arr.ind = TRUE)
+  pq_col <- matrix(0L, 4, 4)
+  pq_col[pq] <- seq_len(nrow(pq))
+  pq_col[pq[, 2:1]] <- seq_len(nrow(pq))
   out <- lapply(names(Y), function(v) {
     x <- (A[[v]][on] / h) %% k
     i0 <- floor(x)
     f <- x - i0
     B <- bspline4(f)
+    # groups of observations by pixel and knot interval (sorted, as rowsum() returns them)
+    key <- rows + npix * i0
+    uk <- sort(unique(key))
+    kr <- ((uk - 1) %% npix) + 1
+    ki <- (uk - kr) / npix
     M <- lapply(-1:2, function(o) ((i0 + o) %% k) + 1)
     yv <- Y[[v]][on]
     yv[is.na(yv)] <- 0
@@ -185,13 +214,24 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
         # the data part of the systems: rebuilt only when the robust weights change
         sw <- rowsum_px(wv, rows, npix)
         G0 <- outer(lambda * pmax(sw, 1) / k, as.vector(S)) + outer(rep(1e-8, npix), as.vector(diag(k)))
-        # one sparse sum over all 16 products of the 4 non-zero basis functions (duplicates are added)
-        jj <- unlist(lapply(1:4, function(p) lapply(1:4, function(q) (M[[p]] - 1) * k + M[[q]])))
-        xx <- unlist(lapply(1:4, function(p) lapply(1:4, function(q) wv * B[[p]] * B[[q]])))
-        G0 <- G0 + as.matrix(Matrix::sparseMatrix(i = rep(rows, 16), j = jj, x = xx, dims = c(npix, k * k)))
-        rm(jj, xx)
-        rhs <- as.matrix(Matrix::sparseMatrix(i = rep(rows, 4), j = unlist(M),
-                                              x = unlist(lapply(1:4, function(p) wv * B[[p]] * yv)), dims = c(npix, k)))
+        # the 10 distinct products of the 4 non-zero basis functions (and the 4 right-hand sides) summed
+        # per pixel and knot interval in one rowsum(), then added into the pixel's k x k system; for a
+        # fixed pair of basis offsets, different intervals of a pixel go to different cells, so every
+        # scatter below has distinct targets
+        gs <- rowsum(cbind(do.call(cbind, lapply(seq_len(nrow(pq)), function(i) wv * B[[pq[i, 1]]] * B[[pq[i, 2]]])),
+                           do.call(cbind, lapply(1:4, function(p) wv * B[[p]] * yv))), key)
+        rhs <- matrix(0, npix, k)
+        for (p in 1:4) {
+          mp <- ((ki + p - 2) %% k)
+          for (q in 1:4) {
+            mq <- ((ki + q - 2) %% k)
+            ix <- kr + npix * (mp * k + mq)
+            G0[ix] <- G0[ix] + gs[, pq_col[p, q]]
+          }
+          ix <- kr + npix * mp
+          rhs[ix] <- rhs[ix] + gs[, nrow(pq) + p]
+        }
+        rm(gs)
         w_changed <- FALSE
       }
       G <- if (is.null(V)) G0 else G0 + (sw_shape * pmax(sw, 1) / k) * (V %*% DD)
@@ -545,11 +585,16 @@ curve_table <- function(cf, period = 365.25) {
 # Internal: tabulated curves (curve_table()) at fractional days of year D (pixel x points), by linear
 # interpolation between days
 table_eval <- function(tab, D, period = 365.25) {
-  D <- ((D - 1) %% period) + 1
-  i0 <- floor(D)
-  f <- D - i0
-  r <- rep(seq_len(nrow(tab)), ncol(D))
-  v <- tab[cbind(r, as.vector(i0))] * (1 - f) + tab[cbind(r, as.vector(i0) + 1)] * f
+  n <- nrow(tab)
+  D <- D - 1
+  out <- which(D < 0 | D >= period)
+  if (length(out)) D[out] <- D[out] %% period
+  i0 <- as.vector(floor(D))
+  f <- as.vector(D) - i0
+  # linear index of day i0 + 1 (pixel index recycled over the columns of D)
+  li <- seq_len(n) + n * i0
+  v <- tab[li]
+  v <- v + (tab[li + n] - v) * f
   dim(v) <- dim(D)
   v
 }

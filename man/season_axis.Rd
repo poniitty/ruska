@@ -4,20 +4,26 @@
 \alias{season_axis}
 \title{Season-years of a screened cube}
 \usage{
-season_axis(cube)
+season_axis(cube, min_gap = 30)
 }
 \arguments{
 \item{cube}{A screened \code{ruska_cube} (see \code{\link[=screen_cube]{screen_cube()}}).}
+
+\item{min_gap}{Shortest period without observations (days) that defines the start (default 30).}
 }
 \value{
-A list: \code{start_doy} (day of year on which season-years start), \code{season_year} and \code{s} (the
-season-year and the day within it, 1-366, of every scene), \code{window} (days within the season-year
-covering 96 \% of the kept observations of the landscape, used for the metrics) and \code{years}.
+A list: \code{start_doy} (day of year on which season-years start), \code{rule} ("gap" or
+"greenness"), \code{season_year} and \code{s} (the season-year and the day within it, 1-366, of every
+scene), \code{window} (days within the season-year covering 96 \% of the kept observations of the
+landscape, used for the metrics) and \code{years}.
 }
 \description{
-Defines the season-years of a landscape from the timing of its kept observations: each season-year
-starts in the middle of the longest period of the year without kept observations (5-day bins with
-less than 1 \% of the busiest bin), e.g. mid-winter in snowy landscapes, so that no growing season is
-cut in two (also in the Southern Hemisphere). A season-year is labelled with the calendar year in
-which it starts.
+Defines the season-years of a landscape so that no growing season is cut in two (in either
+hemisphere). Where the year has a long period without kept observations (at least \code{min_gap} days of
+5-day bins with less than 1 \% of the busiest bin; the snowy or polar-night winter), each season-year
+starts in its middle. Elsewhere (observations all year: tropics, drylands, Mediterranean climates)
+it starts on the day of the landscape's lowest greenness: the minimum of the median stage-1 NDVI
+baseline over the pixels (the gap rule alone would put the start at the cloudiest time of the year,
+which in the tropics is the green peak). A season-year is labelled with the calendar year in which
+it starts.
 }
