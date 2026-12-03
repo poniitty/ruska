@@ -96,6 +96,42 @@ year_penalty <- function(k, lambda, mu) {
   lambda * crossprod(D) + mu * diag(k)
 }
 
+# Internal: the season-year penalty of every variable. `lambda` and `mu` are single values or named
+# vectors, e.g. c(100, psri = 10): the unnamed element is the default of the variables not named. Returns
+# one matrix when all variables share it, else a list by variable.
+year_penalties <- function(k, lambda, mu, vars) {
+  val <- function(x, v) {
+    if (is.null(names(x))) return(x[[1]])
+    if (v %in% names(x)) return(x[[v]])
+    u <- x[names(x) == ""]
+    if (!length(u)) stop("No default (unnamed) value in c(", paste(names(x), x, sep = " = ", collapse = ", "),
+                         ") for ", v, call. = FALSE)
+    u[[1]]
+  }
+  pens <- lapply(vars, function(v) year_penalty(k, val(lambda, v), val(mu, v)))
+  names(pens) <- vars
+  if (all(vapply(pens, identical, logical(1), pens[[1]]))) pens[[1]] else pens
+}
+
+# Internal: distinct penalties of the variables (pen: one matrix or a list by variable), so that the
+# factors of the season-year systems are computed once per distinct penalty
+pen_groups <- function(pen, vars) {
+  pens <- if (is.list(pen)) pen[vars] else rep(list(pen), length(vars))
+  names(pens) <- vars
+  upen <- list()
+  group <- integer(length(vars))
+  for (i in seq_along(vars)) {
+    m <- which(vapply(upen, identical, logical(1), pens[[i]]))
+    if (!length(m)) {
+      upen <- c(upen, list(pens[[i]]))
+      m <- length(upen)
+    }
+    group[i] <- m
+  }
+  names(group) <- vars
+  list(pens = pens, upen = upen, group = group)
+}
+
 # Internal: X'WX of every pixel for a banded basis (cubic B-splines overlap with 3 neighbours), as
 # rows of length k^2
 wcross_banded <- function(W, X, band = 3) {
@@ -200,7 +236,17 @@ chol_band_solve_multi <- function(L, b) {
 # Internal: the data of a block for stages 3-4: observation weights from the screening, standardised
 # residuals from the baselines (z, NA as 0 with weight 0), residual scales, baseline coefficients and
 # clusters. Built one variable at a time to keep memory low.
+#
+# Low-sun colour artefact: with the sun low (late autumn in the north), Sen2Cor often leaves blue above
+# red (B02 > B04) where the surface is not snowy (NDSI < 0) and NDVI is normal; PSRI ((red - blue) / B06)
+# then falls 2-3 residual scales below the pixel's baseline (Varanger, sun < 18 deg: a third of the kept
+# late-season observations), and the curves of the colour indices dive at the end of the season. Such
+# observations get weight 0 for every index (`screen_args$low_sun_blue`, sun elevation in degrees,
+# default 20; 0 to switch off). In summer, blue above red is common over dense canopy (red ~0.02) and
+# harmless, hence the sun condition.
 pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_args = list()) {
+  low_sun_blue <- if (is.null(screen_args$low_sun_blue)) 20 else screen_args$low_sun_blue
+  screen_args$low_sun_blue <- NULL
   codes <- do.call(read_screen, c(list(cube, row = row, nrows = nrows), screen_args))
   npix <- nrow(codes)
   ns <- ncol(codes)
@@ -218,8 +264,16 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
   out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv)
   if (length(cols) == 0) return(out)
   w <- w[, cols, drop = FALSE]
-  refl <- read_cube(cube, row = row, nrows = nrows, bands = index_bands(vars), qa = FALSE)$refl
+  rb <- index_bands(vars)
+  if (low_sun_blue > 0) rb <- union(rb, c("B02", "B04"))
+  refl <- read_cube(cube, row = row, nrows = nrows, bands = rb, qa = FALSE)$refl
   if (length(cols) < ns) for (b in names(refl)) refl[[b]] <- refl[[b]][, cols, drop = FALSE]
+  if (low_sun_blue > 0) {
+    sun <- cube$scenes$sun_elevation[cols]
+    low <- matrix(!is.na(sun) & sun < low_sun_blue, npix, length(cols), byrow = TRUE)
+    w[low & !is.na(refl$B02) & !is.na(refl$B04) & refl$B02 > refl$B04] <- 0
+    refl <- refl[intersect(names(refl), index_bands(vars))]
+  }
   ind <- calc_indices(refl, vars)
   rm(refl)
   Xb <- cyclic_basis(cube$scenes$doy[cols], ss$k)
@@ -375,7 +429,11 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param max_pixels Use evenly spaced blocks of rows covering about this many pixels (default 1e5;
 #'   NULL for all): cluster averages need far fewer pixels than the landscape has.
 #' @param uncertain_weight Weight of observations kept as uncertain by the screening (default 0.5).
-#' @param screen_args List of arguments for [read_screen()] (area-flag thresholds).
+#' @param screen_args List of arguments for [read_screen()] (area-flag thresholds), and
+#'   `low_sun_blue`: sun elevation (degrees, default 20; 0 switches it off) below which observations with
+#'   blue above red (B02 > B04) are dropped. With a low sun Sen2Cor often leaves blue too high over
+#'   snow-free ground; PSRI then falls 2-3 residual scales below normal (Varanger, late autumn) and the
+#'   colour curves dive at the end of the season.
 #' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.
@@ -821,12 +879,13 @@ pm_fit_core <- function(z, Pfun, W, Xy, jy, pen, rho, niter = 3, robust = TRUE, 
   ny <- length(Xy)
   W0 <- W
   passes <- if (robust) 2 else 1
+  pg <- pen_groups(pen, vars)
   for (pass in seq_len(passes)) {
     last <- pass == passes
-    L <- lapply(seq_len(ny), function(y) {
+    Lg <- lapply(pg$upen, function(pn) lapply(seq_len(ny), function(y) {
       if (!length(jy[[y]])) return(NULL)
-      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pen))
-    })
+      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pn))
+    }))
     b <- matrix(1, npix, length(vars), dimnames = list(NULL, vars))
     g <- lapply(vars, function(v) vector("list", ny))
     names(g) <- vars
@@ -837,6 +896,7 @@ pm_fit_core <- function(z, Pfun, W, Xy, jy, pen, rho, niter = 3, robust = TRUE, 
     }
     e2 <- if (!last) matrix(0, npix, ncol(W)) else NULL
     for (v in vars) {
+      L <- Lg[[pg$group[[v]]]]
       P <- Pfun(v)
       for (it in seq_len(niter)) {
         num <- den <- 0
@@ -971,7 +1031,14 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param cube A screened, clustered `ruska_cube` with cluster priors.
 #' @param vars Variables (default: those of the priors).
 #' @param lambda,mu Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]). The default `mu` 0.1
+#'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]): single values, or named
+#'   vectors by variable whose unnamed element is the default of the others, e.g.
+#'   `c(100, psri = 3)`. The default `lambda` lets the colour indices follow their sharp autumn peaks and
+#'   spring declines: with 100 for every index (the earlier default) the PSRI curves of Varanger stayed
+#'   below well-observed autumn peaks (held-out scenes: PSRI RMSE 0.0399 at 100, 0.0387 at 3; mARI 0.601
+#'   at 100, 0.603 at 10). NDVI predicted held-out scenes about equally well at 30 (0.0418 vs 0.0419), but
+#'   its round-1 fit then absorbed part of abrupt drops (synthetic defoliation detected in 117 instead of
+#'   159 of 166 pixels), so greenness indices keep 100. The default `mu` 0.1
 #'   keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 % of a
 #'   heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
 #'   while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
@@ -1013,7 +1080,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param workers Number of parallel workers.
 #' @return The cube, invisibly.
 #' @export
-fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
+fit_pixels <- function(cube, vars = NULL, lambda = c(100, psri = 3, mari = 10, ari = 10), mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
@@ -1032,7 +1099,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = 100, mu = 0.1, rho = 10, timi
   k <- priors$k
   years <- axis$years
   ny <- length(years)
-  pen <- year_penalty(k, lambda, mu)
+  pen <- year_penalties(k, lambda, mu, vars)
   sg <- seq(axis$window[1], axis$window[2], by = step)
   if (is.null(timing)) timing <- !is.null(priors$timing)
   if (timing && is.null(priors$timing)) stop("The priors have no timing shifts: run cluster_priors(timing = TRUE)",

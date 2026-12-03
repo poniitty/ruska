@@ -278,3 +278,51 @@ test_that("water pixels and their shores are left out", {
   scr <- read_screen(test_cube)
   expect_true(all(scr[w[, "water_mask"] == 1, ] == 20L))
 })
+
+test_that("penalties can differ by variable, and a shared one gives the same fit as before", {
+  pen1 <- ruska:::year_penalties(16, c(30, psri = 3), 0.1, c("ndvi", "psri", "mari"))
+  expect_true(is.list(pen1))
+  expect_equal(pen1$mari, ruska:::year_penalty(16, 30, 0.1))
+  expect_equal(pen1$psri, ruska:::year_penalty(16, 3, 0.1))
+  expect_true(is.matrix(ruska:::year_penalties(16, 100, 0.1, c("ndvi", "psri"))))
+  expect_error(ruska:::year_penalties(16, c(psri = 3), 0.1, c("ndvi", "psri")), "default")
+
+  priors <- readRDS(file.path(test_cube$dir, "priors.rds"))
+  ss <- read_screening(test_cube)
+  ax <- priors$axis
+  vars <- c("ndvi", "psri")
+  d <- ruska:::pm_block_data(test_cube, 5, 4, vars, ss, 0.5, priors$settings$screen_args)
+  sy <- ax$season_year[d$cols]
+  jy <- lapply(ax$years, function(y) which(sy == y))
+  Xy <- lapply(jy, function(j) year_basis(ax$s[d$cols][j], priors$k))
+  # without robust reweighting (which pools the residuals of all variables) the variables are independent
+  fit <- function(pen) ruska:::pm_fit_timing(d, priors, ax, ss, test_cube$scenes$doy, Xy, jy, pen, 10,
+                                             typ = priors$settings$typ, keep_pred = TRUE, robust = FALSE)
+  p100 <- ruska:::year_penalty(priors$k, 100, 0.1)
+  a <- fit(p100)
+  b <- fit(list(ndvi = p100, psri = p100))
+  expect_equal(a$pred$psri, b$pred$psri)
+  c3 <- fit(list(ndvi = p100, psri = ruska:::year_penalty(priors$k, 3, 0.1)))
+  expect_equal(c3$pred$ndvi, a$pred$ndvi, tolerance = 1e-6)
+  # a lighter penalty fits PSRI's own observations more closely
+  sc <- d$scale[, "psri"]
+  y <- d$z$psri * sc + d$bv[, paste0("psri", sprintf("_c%02d", seq_len(ss$k)))] %*%
+    t(ruska:::cyclic_basis(test_cube$scenes$doy[d$cols], ss$k))
+  rss <- function(f) sum(((y - f$pred$psri)^2)[d$w > 0])
+  expect_lt(rss(c3), rss(a))
+})
+
+test_that("observations with a low sun and blue above red are dropped from the pixel models", {
+  priors <- readRDS(file.path(test_cube$dir, "priors.rds"))
+  ss <- read_screening(test_cube)
+  sa <- priors$settings$screen_args
+  d0 <- ruska:::pm_block_data(test_cube, 1, 3, c("ndvi", "psri"), ss, 0.5, c(sa, list(low_sun_blue = 0)))
+  d1 <- ruska:::pm_block_data(test_cube, 1, 3, c("ndvi", "psri"), ss, 0.5, c(sa, list(low_sun_blue = 90)))
+  refl <- read_cube(test_cube, row = 1, nrows = 3, bands = c("B02", "B04"), qa = FALSE)$refl
+  bad <- refl$B02[, d0$cols] > refl$B04[, d0$cols]
+  sun <- test_cube$scenes$sun_elevation[d0$cols]
+  low <- matrix(!is.na(sun) & sun < 90, nrow(bad), ncol(bad), byrow = TRUE)
+  expect_true(all(d1$w[which(bad & low & !is.na(bad))] == 0))
+  expect_equal(d1$w[!(bad & low) | is.na(bad)], d0$w[!(bad & low) | is.na(bad)])
+  expect_named(d1$z, c("ndvi", "psri"))
+})

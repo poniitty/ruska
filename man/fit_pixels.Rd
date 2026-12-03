@@ -7,7 +7,7 @@
 fit_pixels(
   cube,
   vars = NULL,
-  lambda = 100,
+  lambda = c(100, psri = 3, mari = 10, ari = 10),
   mu = 0.1,
   rho = 10,
   timing = NULL,
@@ -37,7 +37,14 @@ fit_pixels(
 \item{vars}{Variables (default: those of the priors).}
 
 \item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
-\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}). The default \code{mu} 0.1
+\code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}): single values, or named
+vectors by variable whose unnamed element is the default of the others, e.g.
+\code{c(100, psri = 3)}. The default \code{lambda} lets the colour indices follow their sharp autumn peaks and
+spring declines: with 100 for every index (the earlier default) the PSRI curves of Varanger stayed
+below well-observed autumn peaks (held-out scenes: PSRI RMSE 0.0399 at 100, 0.0387 at 3; mARI 0.601
+at 100, 0.603 at 10). NDVI predicted held-out scenes about equally well at 30 (0.0418 vs 0.0419), but
+its round-1 fit then absorbed part of abrupt drops (synthetic defoliation detected in 117 instead of
+159 of 166 pixels), so greenness indices keep 100. The default \code{mu} 0.1
 keeps local anomalies: with 1 (the earlier default) a synthetic early-season damage of 40 \% of a
 heath cluster (true peak anomaly -0.17) came out at -0.05, with 0.3 at -0.10 and with 0.1 at -0.14,
 while undamaged pixels barely changed (peak anomaly error 0.0028, 0.0031, 0.0034); held-out
