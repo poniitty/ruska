@@ -99,7 +99,9 @@ it in blocks.
 
 ```r
 cluster_priors(cube, workers = 8)              # cluster timing shifts and level anomalies per season-year
-calibrate_pixel_model(cube, vars = c("ndvi", "mari"))   # optional: held-out check of lambda and mu
+                                               # (passes until the shifts settle, at most 12)
+tune_smoothing(cube, workers = 4)              # optional: smoothness per index from held-out scenes;
+                                               # fit_pixels() then uses it (smoothing.rds)
 fit_pixels(cube, workers = 8)                  # writes metrics_<index>.tif, fit_<index>.tif, support.tif
 # smoothness of each pixel's own season-year curves by index: the default lets the colour indices
 # follow their sharp autumn peaks; e.g. fit_pixels(cube, lambda = c(100, psri = 1, mari = 3))

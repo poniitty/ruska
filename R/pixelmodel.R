@@ -1385,12 +1385,13 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #' of the site: on evenly spaced blocks of rows, whole scenes are held out, the timing pixel models are
 #' fitted as [fit_pixels()] fits them (robust weights, drops) with each candidate `lambda`, and the
 #' held-out observations are predicted. Per variable the stiffest candidate whose held-out RMSE is within
-#' `tol` of the best is taken: smooth curves unless the data clearly ask for more detail. The result is
+#' `tol` of the best is taken: smooth curves unless the data clearly ask for more detail. The rows of
+#' `rmse` for the `fixed` variables show their errors at their fixed value. The result is
 #' saved as smoothing.rds and used by [fit_pixels()] when its `lambda` is left NULL.
 #'
-#' The noise of the indices differs between sites (atmosphere, illumination, canopy), so smoothness tuned
-#' at one site need not suit another. At Varanger the held-out RMSE of PSRI was 0.0399 at lambda 100 and
-#' 0.0387 at 3, of NDVI 0.0419 at 100 and 0.0418 at 30, of mARI 0.601 at 100 and 0.603 at 10.
+#' The noise and seasonal shapes of the indices differ between sites, so smoothness tuned at one site
+#' need not suit another: held-out PSRI RMSE fell from 0.0365 (lambda 300) to 0.0359 (1) at Varanger, but
+#' rose from 0.0284 (300) to 0.0304 (1) at Kilpisjarvi.
 #'
 #' @param cube A `ruska_cube` with cluster priors (with timing).
 #' @param vars Variables (default: those of the priors).
@@ -1403,8 +1404,13 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #' @param share Share of scenes held out when `scenes` is NULL and the priors left none out.
 #' @param n_pixels About this many pixels are used, in blocks of `block_rows` rows.
 #' @param block_rows Rows per block.
-#' @param tol Relative tolerance: the largest `lambda` within `tol` (default 0.01) of the smallest
-#'   held-out RMSE is chosen.
+#' @param fixed Variables kept at a given `lambda` (default NDVI at 100): NDVI's round-1 fit is also the
+#'   basis of drop detection, and a more flexible NDVI curve absorbs part of abrupt drops (synthetic
+#'   defoliation detected in 117 instead of 159 of 166 pixels at 30); its held-out error is flat over
+#'   lambda at the test sites (Varanger 0.0434-0.0437, Kilpisjarvi 0.0328-0.0333 over 1-300).
+#' @param tol Relative tolerance: the largest `lambda` within `tol` (default 0.005) of the smallest
+#'   held-out RMSE is chosen. Held-out errors are dominated by scene noise and change by only a few per
+#'   cent over the candidates, so a larger tolerance picks the stiffest candidate almost everywhere.
 #' @param save Save the result as smoothing.rds in the cube folder.
 #' @param workers Parallel workers (one block each).
 #' @param seed Random seed for the held-out scenes.
@@ -1412,9 +1418,9 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #'   `n` (held-out observations per variable), `scenes`, `honest` (whether the priors left those scenes
 #'   out), `settings`; invisibly when saved.
 #' @export
-tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), mu = 0.1, scenes = NULL,
-                           share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.01, save = TRUE, workers = 1,
-                           seed = 1) {
+tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), mu = 0.1, fixed = c(ndvi = 100),
+                           scenes = NULL, share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.005, save = TRUE,
+                           workers = 1, seed = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -1464,7 +1470,8 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     dh <- d
     dh$w[, hcol] <- 0
     for (li in seq_along(lambda)) {
-      fit <- pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, year_penalty(k, lambda[li], mu), 10,
+      pen <- year_penalties(k, c(lambda[li], fixed[intersect(names(fixed), vars)]), mu, vars)
+      fit <- pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, 10,
                            typ = priors$settings$typ, rho_tau = 10, own_sd = 5, robust = TRUE, width = width,
                            keep_pred = TRUE, drops = dset)
       for (v in vars) sse[li, v] <- sum(((yfull[[v]] - fit$pred[[v]])[ho])^2, na.rm = TRUE)
@@ -1477,11 +1484,13 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
   rmse <- sqrt(sweep(sse, 2, pmax(n, 1), "/"))
   rownames(rmse) <- lambda
   chosen <- vapply(vars, function(v) {
+    if (v %in% names(fixed)) return(unname(fixed[[v]]))
     ok <- rmse[, v] <= min(rmse[, v]) * (1 + tol)
     max(lambda[ok])
   }, numeric(1))
   out <- list(lambda = chosen, rmse = rmse, n = n, scenes = scenes, honest = honest,
-              settings = list(mu = mu, tol = tol, n_pixels = n_pixels, block_rows = block_rows, rows = starts),
+              settings = list(mu = mu, tol = tol, fixed = fixed, n_pixels = n_pixels, block_rows = block_rows,
+                              rows = starts),
               created = Sys.time())
   message("Chosen lambda: ", paste(vars, chosen, sep = " ", collapse = ", "))
   if (save) {

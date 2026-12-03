@@ -329,7 +329,7 @@ test_that("observations with a low sun and blue above red are dropped from the p
 
 test_that("tune_smoothing() chooses a smoothness per variable from held-out scenes", {
   tn <- suppressMessages(tune_smoothing(test_cube, vars = c("ndvi", "psri"), lambda = c(3, 100), n_pixels = 200,
-                                        save = FALSE))
+                                        fixed = NULL, tol = 0.01, save = FALSE))
   expect_named(tn$lambda, c("ndvi", "psri"))
   expect_true(all(tn$lambda %in% c(3, 100)))
   expect_equal(dim(tn$rmse), c(2L, 2L))
@@ -341,4 +341,8 @@ test_that("tune_smoothing() chooses a smoothness per variable from held-out scen
     ok <- tn$rmse[, v] <= min(tn$rmse[, v]) * 1.01
     expect_equal(unname(tn$lambda[v]), max(c(3, 100)[ok]))
   }
+  # NDVI kept at its fixed value by default
+  tf <- suppressMessages(tune_smoothing(test_cube, vars = c("ndvi", "psri"), lambda = c(3, 100), n_pixels = 200,
+                                        save = FALSE))
+  expect_equal(unname(tf$lambda["ndvi"]), 100)
 })

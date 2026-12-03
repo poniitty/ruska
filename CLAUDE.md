@@ -375,9 +375,21 @@ ruska starts from snowman's output files.
     (defoliation), so it is left open (the drop recovery rule keeps it from being flagged as a drop).
   - `tune_smoothing()`: lambda per variable from held-out scenes on evenly spaced row blocks (default about
     4000 px, 10 % of the season's scenes; honest when the priors left those scenes out), production fits
-    (robust, drops); the stiffest candidate within `tol` 1 % of the best held-out RMSE. Saved as
-    smoothing.rds; `fit_pixels(lambda = NULL)` (now the default) uses it, otherwise
-    c(100, psri = 3, mari = 10, ari = 10).
+    (robust, drops); the stiffest candidate within `tol` 0.5 % of the best held-out RMSE; NDVI fixed at 100
+    (`fixed`, drop detection). Saved as smoothing.rds; `fit_pixels(lambda = NULL)` (now the default) uses it,
+    otherwise c(100, psri = 3, mari = 10, ari = 10). Held-out RMSE over lambda 1 / 3 / 10 / 30 / 100 / 300
+    (3000 px, scenes seen by the priors, ~20 min per site on one core):
+    Kilpisjarvi NDVI 0.0332 / 0.0329 / 0.0328 / 0.0330 / 0.0332 / 0.0333, NIRv 0.0242..0.0236, NDMI best 3
+    (0.0359), PSRI 0.0304 / 0.0297 / 0.0291 / 0.0288 / 0.0285 / 0.0284 (stiff best), mARI flat 0.332-0.334;
+    Varanger (with the low-sun rule) NDVI flat 0.0434-0.0437, NIRv best 1 (0.0326), NDMI best 3 (0.0398),
+    PSRI 0.0359 / 0.0360 / 0.0362 / 0.0364 / 0.0365 / 0.0365, mARI best 3-10 (0.539) vs 0.544 at 300. So the
+    PSRI smoothness is site-specific (Varanger wants flexible curves, Kilpisjarvi stiff) and the hand-set
+    default (3) would be wrong at Kilpisjarvi; and held-out errors are dominated by scene noise (differences of
+    1-7 %), which is why the tolerance is small. Most of the Varanger PSRI gain (0.0399 -> 0.0364) came from
+    the low-sun rule, the visible fit at the autumn peaks from the smaller lambda.
+  - Utsjoki refit with all of this (priors converged in 11 passes / 28 min, fit 42 min on 2 workers with
+    other jobs running): outbreak signal unchanged (pixel peak anomalies old vs new r 0.976 / 0.995 in 2022 /
+    2023; clusters 4 / 8 2023 -0.079 / -0.102 vs -0.080 / -0.103), the convergence warnings of the report gone.
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.

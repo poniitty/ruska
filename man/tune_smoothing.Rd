@@ -9,11 +9,12 @@ tune_smoothing(
   vars = NULL,
   lambda = c(1, 3, 10, 30, 100, 300),
   mu = 0.1,
+  fixed = c(ndvi = 100),
   scenes = NULL,
   share = 0.1,
   n_pixels = 4000,
   block_rows = 6,
-  tol = 0.01,
+  tol = 0.005,
   save = TRUE,
   workers = 1,
   seed = 1
@@ -28,6 +29,11 @@ tune_smoothing(
 
 \item{mu}{Shrinkage of the own curves (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
 
+\item{fixed}{Variables kept at a given \code{lambda} (default NDVI at 100): NDVI's round-1 fit is also the
+basis of drop detection, and a more flexible NDVI curve absorbs part of abrupt drops (synthetic
+defoliation detected in 117 instead of 159 of 166 pixels at 30); its held-out error is flat over
+lambda at the test sites (Varanger 0.0434-0.0437, Kilpisjarvi 0.0328-0.0333 over 1-300).}
+
 \item{scenes}{Scenes to hold out. Default: those the priors left out (\code{cluster_priors(exclude_scenes = )}), which gives honest errors; otherwise \code{share} of the season's scenes (\code{\link[=holdout_scenes]{holdout_scenes()}}), which
 the priors have seen. The cluster level curves are smooth (knots about 17 days apart), so this leak is
 small and the same for every candidate, but the errors are then a little optimistic.}
@@ -38,8 +44,9 @@ small and the same for every candidate, but the errors are then a little optimis
 
 \item{block_rows}{Rows per block.}
 
-\item{tol}{Relative tolerance: the largest \code{lambda} within \code{tol} (default 0.01) of the smallest
-held-out RMSE is chosen.}
+\item{tol}{Relative tolerance: the largest \code{lambda} within \code{tol} (default 0.005) of the smallest
+held-out RMSE is chosen. Held-out errors are dominated by scene noise and change by only a few per
+cent over the candidates, so a larger tolerance picks the stiffest candidate almost everywhere.}
 
 \item{save}{Save the result as smoothing.rds in the cube folder.}
 
@@ -57,11 +64,12 @@ Chooses the smoothness \code{lambda} of the pixels' own season-year curves for e
 of the site: on evenly spaced blocks of rows, whole scenes are held out, the timing pixel models are
 fitted as \code{\link[=fit_pixels]{fit_pixels()}} fits them (robust weights, drops) with each candidate \code{lambda}, and the
 held-out observations are predicted. Per variable the stiffest candidate whose held-out RMSE is within
-\code{tol} of the best is taken: smooth curves unless the data clearly ask for more detail. The result is
+\code{tol} of the best is taken: smooth curves unless the data clearly ask for more detail. The rows of
+\code{rmse} for the \code{fixed} variables show their errors at their fixed value. The result is
 saved as smoothing.rds and used by \code{\link[=fit_pixels]{fit_pixels()}} when its \code{lambda} is left NULL.
 }
 \details{
-The noise of the indices differs between sites (atmosphere, illumination, canopy), so smoothness tuned
-at one site need not suit another. At Varanger the held-out RMSE of PSRI was 0.0399 at lambda 100 and
-0.0387 at 3, of NDVI 0.0419 at 100 and 0.0418 at 30, of mARI 0.601 at 100 and 0.603 at 10.
+The noise and seasonal shapes of the indices differ between sites, so smoothness tuned at one site
+need not suit another: held-out PSRI RMSE fell from 0.0365 (lambda 300) to 0.0359 (1) at Varanger, but
+rose from 0.0284 (300) to 0.0304 (1) at Kilpisjarvi.
 }
