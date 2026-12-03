@@ -88,12 +88,15 @@ after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0
 \item{events}{Find abrupt surface changes (fire scars, harvests, clear-cuts, heavy grazing) as steps
 down in each pixel's NDMI departures from its stage-1 baseline that NIR shares and that persist in
 the next two observations, and write them per season-year to \code{events.tif} (\code{step_doy},
-\code{step_size} in NDMI units, \code{step_n}). Only flagged: the curves follow the observations either way.
+\code{step_size} in NDMI units, \code{step_n}, \code{step_type}: 1 darkening = red falls or stays, as on a fresh
+fire scar; 2 brightening = red rises by more than 10 \%, as after harvest, mowing, heavy grazing or a
+clear-cut). Only flagged: the curves follow the observations either way.
 GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 \% of the pixels,
 other years 0-2 \%; Ampelonas (cropland): 40-75 \% every year.}
 
 \item{general_weight}{Weight of the data of general-mode pixels (see \code{cluster_priors(general = )})
-against the smoothness and shrinkage of their season-year curves (dividing their lambda and mu): a
+against the smoothness of their season-year curves (dividing their lambda; their shrinkage mu towards
+the typical curve and the priors keeps its strength, so that curves return to them in data gaps): a
 number or a named vector by variable; from \code{\link[=tune_smoothing]{tune_smoothing()}} when it has been run, else 10.}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are

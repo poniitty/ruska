@@ -29,7 +29,7 @@ grassland (GoldenGate, fires every 1-4 years: 2-30 \%), whose single season the 
 \value{
 A list: \code{clusters} (a data frame per cluster: pixels, median amplitude, amplitude in
 residual scales, share of pixels with several peaks, share of pixel-years with steps, kept
-observations per pixel-year, suggested mode and reasons), \code{mode} (site suggestion), \code{share_natural}.
+observations per pixel-year, suggested mode and reasons), \code{mode} (site suggestion), \code{share_seasonal}.
 }
 \description{
 Run after \code{\link[=screen_cube]{screen_cube()}} and \code{\link[=cluster_pixels]{cluster_pixels()}}. Describes every cluster from the stage-1 baselines
@@ -37,15 +37,21 @@ and a sample of observations, and suggests the model mode:
 }
 \details{
 \itemize{
-\item \code{"natural"}: the timing model (\code{cluster_priors(timing = TRUE)}, \code{\link[=fit_pixels]{fit_pixels()}} with timing): one
+\item \code{"seasonal"}: the timing model (\code{cluster_priors(timing = TRUE)}, \code{\link[=fit_pixels]{fit_pixels()}} with timing): one
 season per year whose timing and greenness vary between years, as in tundra, alpine and boreal
 landscapes and in most natural vegetation with one growing season;
-\item \code{"general"}: the additive model (\code{cluster_priors(timing = FALSE)}, \code{fit_pixels(timing = FALSE, drop_var = c("ndvi", "ndmi"))}), which follows curves of any shape (several green-ups a year,
-harvests, fires, erratic rain pulses) less precisely, with multi-peak metrics.
+\item \code{"flexible"}: no timing shifts, no shape constraint and data-led season-year curves
+(\code{cluster_priors(general = )}), which follow curves of any shape (several green-ups a year,
+harvests, frequent disturbance, erratic rain pulses) less precisely, with multi-peak metrics.
 }
 
-A cluster is "general" when its typical curve has two or more peaks in at least \code{max_multi} of its
+The modes describe what the model assumes, not whether the vegetation is natural: a natural savanna
+with two rainy seasons and frequent grazing can need the flexible mode. This diagnosis is a quick first
+guess from the stage-1 baselines; the recommended choice compares the held-out error of the two modes
+per cluster (\code{tune_smoothing(compare_modes = TRUE)}, then \code{cluster_priors(general = "fit")}).
+
+A cluster is "flexible" when its typical curve has two or more peaks in at least \code{max_multi} of its
 pixels, when abrupt surface changes (steps, as in \code{events.tif}) occur in at least \code{max_steps} of its
 pixel-years, or when its seasonal amplitude is less than \code{min_snr} residual scales (no season to time).
-The site's suggestion is "natural" when at least \code{min_natural} of the pixels are in natural clusters.
+The site's suggestion is "seasonal" when at least \code{min_natural} of the pixels are in seasonal clusters.
 }

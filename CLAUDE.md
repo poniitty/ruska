@@ -513,6 +513,40 @@ ruska starts from snowman's output files.
     Cluster 1 (steps 0.35, general) vs cluster 2 (0.34, seasonal) shows the threshold's arbitrariness: cluster
     1 peak diff 0.029, up_doy 10 d. So the mode should be chosen by fit (held-out error per cluster), and
     timing metrics for two rainy seasons need per-peak definitions.
+- Round 2026-12-03 (late), after the maintainer agreed to items 1-8 (as far as wise):
+  - Modes renamed after their assumptions: "seasonal" (timing model) and "flexible" (no timing, any shape,
+    data-led), not natural / general; a natural savanna can need the flexible mode. `cluster_priors(general =
+    )` keeps its name; diagnosis.rds modes are "seasonal" / "flexible" ("general" still read).
+  - Fit-based modes: `tune_smoothing(compare_modes = TRUE, mode_margin = 0.03)` compares per cluster the
+    held-out RMSE of the seasonal fits (lambda grid, each variable at its best value; NDVI not held at its
+    fixed 100) with the flexible alternative (priors with all clusters flexible and level priors 0; lambda
+    0.03 / 0.1 / 0.3 / 1 / 10); flexible where the geometric mean of the RMSE ratios over the variables is
+    < 0.97. Saved as smoothing.rds `modes` (+ `mode_sums`); `cluster_priors(general = "fit")`. Kilpisjarvi:
+    all 8 clusters seasonal (ratios 1.00-1.04, NDVI 1.00-1.05; 7 min for 2000 px); Serengeti (all-seasonal
+    priors): flexible in 1, 2, 4, 5, 7, 8 (ratio 0.90-0.95, NDVI 0.69-0.78), seasonal 3 (0.971, at the
+    margin; NDVI 0.84) and 6 (1.00; sparse, typical peak NDVI 0.37). So the diagnosis (steps) had cluster 2
+    wrong. Extra cost: 5 fits of the sampled pixels besides the 6 of the tuning.
+  - Flexible pixels keep their shrinkage: the data weight divides the smoothness penalty only; an extra
+    per-pixel ridge mu (gw - 1) (`band_system(ridge = )`) keeps mu, so curves return to the typical curve
+    and the priors in data gaps (before, mu was divided too and gaps were bridged by free extrapolation);
+    tuning and production now agree (tuning fits used lambda with mu undivided). The posterior draws do
+    not include this ridge yet (SEs of flexible pixels slightly too large).
+  - `site_report()`: modes per cluster (with the diagnosis values and the held-out ratio), a warning when
+    the fitted modes differ from tune_smoothing()'s, when > 70 % of the pixels are flexible and the timing
+    did not settle, event shares per season-year (step_share, step_doy, step_dark) with a warning above
+    5 %; timing data shares over seasonal pixels only.
+  - Event types (`step_type` in events.tif): 1 darkening (red after / before < 1.1: fire scar, flooding),
+    2 brightening (harvest, mowing, grazing, clear-cut). 3 x 3 rows: GoldenGate 100 % / 0 %, Lesotho 100 %,
+    Ampelonas 14 % / 86 %, Serengeti 42 % / 58 %.
+  - `cache_screen()`: final read_screen() codes for the whole cube in codes.tif (INT1U, pixel-interleaved
+    strips) + codes.rds (arguments); read_screen() uses it while newer than screen.tif / water.tif /
+    screen_scenes.csv and made with the same arguments; cluster_priors() writes it when missing or stale.
+    Varanger block of 6 rows: 4.1 -> 0.05 s; the cache took 27 s for 22 500 px x 1027 scenes.
+  - Not done, for discussion: continuity across season-year boundaries (each year's g_y, shifts and level
+    curves are separate; joining needs the overlap observations evaluated with the fitting year's typical
+    curve, shift and level, or a coupled solve), honest tuning on scenes the priors never saw, per-season
+    timing metrics for two rainy seasons, sun-angle correction in evergreen canopies, stage 5 (anomalies,
+    trends).
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening

@@ -10,6 +10,8 @@ tune_smoothing(
   lambda = c(1, 3, 10, 30, 100, 300),
   lambda_general = c(0.03, 0.1, 0.3),
   tol_general = 0.02,
+  compare_modes = TRUE,
+  mode_margin = 0.03,
   mu = 0.1,
   fixed = c(ndvi = 100),
   scenes = NULL,
@@ -36,6 +38,14 @@ tune_smoothing(
 \item{tol_general}{Tolerance for the general-mode pixels (default 0.02: their curves can follow very
 fast changes, and the most flexible value that predicts best also wiggles through data gaps;
 Ampelonas: NDVI lambda 0.1 best, 0.3 within 1 \%).}
+
+\item{compare_modes}{Compare, per cluster now in the seasonal mode, the held-out error of its seasonal
+fits with that of the flexible alternative (no timing, no shape constraint, data-led curves), and
+suggest the flexible mode where it predicts better by more than \code{mode_margin} (default 0.03; mean of
+the RMSE ratios over the variables). Saved as \code{modes} in smoothing.rds, used by
+\code{cluster_priors(general = "fit")}. Costs 5 more fits of the sampled pixels (the tuning does 6).}
+
+\item{mode_margin}{See \code{compare_modes}.}
 
 \item{mu}{Shrinkage of the own curves (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
 

@@ -345,9 +345,13 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
     Lg <- lapply(stats::setNames(unique(keys), unique(keys)), function(key) {
       v1 <- vars[match(key, keys)]
       Wk <- if (gw[[v1]] != 1) W * ifelse(gpx, gw[[v1]], 1) else W
+      # the data weight divides the smoothness penalty; the ridge (shrinkage towards the typical curve and
+      # the priors, which takes over in data gaps) keeps its strength: extra ridge mu (gw - 1)
+      pn <- upen[[pgrp[[v1]]]]
+      rdg <- if (gw[[v1]] != 1) ifelse(gpx, mean(rowSums(pn)) * (gw[[v1]] - 1), 0) else NULL
       lapply(seq_len(ny), function(y) {
         if (!length(jy[[y]])) return(NULL)
-        chol_band_many(band_system(Wk[, jy[[y]], drop = FALSE], Xy[[y]], upen[[pgrp[[v1]]]]))
+        chol_band_many(band_system(Wk[, jy[[y]], drop = FALSE], Xy[[y]], pn, ridge = rdg))
       })
     })
     e2 <- if (!last) matrix(0, npix, nc) else NULL

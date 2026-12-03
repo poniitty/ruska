@@ -184,7 +184,7 @@ wcross_banded <- function(W, X, band = 3) {
 
 # Internal: band storage [n, k, bw + 1] (element [, i, d + 1] = A[i, i - d]) of the banded systems of
 # the season-year curves: X'WX (from wcross_banded's products) plus the penalty
-band_system <- function(W, X, pen, bw = 3) {
+band_system <- function(W, X, pen, bw = 3, ridge = NULL) {
   k <- ncol(X)
   n <- nrow(W)
   B <- array(0, c(n, k, bw + 1))
@@ -197,6 +197,8 @@ band_system <- function(W, X, pen, bw = 3) {
     # element (j, i) of the lower triangle, j = i + d
     B[, pr$j[m], pr$d[m] + 1] <- Gb[, m] + pen[pr$j[m], pr$i[m]]
   }
+  # an extra per-pixel ridge (shrinkage towards the priors) on the diagonal
+  if (!is.null(ridge) && any(ridge != 0)) B[, , 1] <- B[, , 1] + ridge
   B
 }
 
@@ -435,8 +437,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   (in the later half of the season window) and fall after it (default the autumn colour indices PSRI
 #'   and mARI): removes summer bumps while keeping the autumn colour peak sharp.
 #' @param typ_lambda Smoothness of the typical curves (default: as in the screening).
-#' @param general Clusters fitted in the general mode (any curve shape): `NULL` (none, the default),
-#'   `"diagnosis"` (the clusters that [diagnose_site()] marked "general", from diagnosis.rds) or cluster
+#' @param general Clusters fitted in the flexible ("general") mode (any curve shape): `NULL` (none, the
+#'   default), `"fit"` (the clusters where the flexible alternative predicted held-out scenes better, from
+#'   `tune_smoothing(compare_modes = TRUE)`; recommended), `"diagnosis"` (the clusters that
+#'   [diagnose_site()] marked flexible, from diagnosis.rds) or cluster
 #'   numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
 #'   constraint and with smoothness `typ_lambda_general`, and additive level anomalies; the other
 #'   clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.
@@ -547,8 +551,16 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   # the typical curves, refitted on aligned observations: one smooth season (shape-constrained for the
   # greenness indices, robust), not the noise
   amplitude <- if (timing) intersect(level_amplitude, vars) else character(0)
+  # final screening codes cached once instead of recomputed in every pass
+  sa_def <- utils::modifyList(list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1,
+                                   scene_share = 0.8, scene_blue = 2),
+                              screen_args[setdiff(names(screen_args), "low_sun_blue")])
+  if (is.null(screen_cache_valid(cube, sa_def))) {
+    message("  caching the screening codes")
+    cache_screen(cube, screen_args[setdiff(names(screen_args), "low_sun_blue")])
+  }
   gen <- general_clusters(cube, general, ncl)
-  if (any(gen)) message("  general mode in clusters ", paste(which(gen), collapse = ", "))
+  if (any(gen)) message("  flexible mode in clusters ", paste(which(gen), collapse = ", "))
   typ <- list(lambda = if (is.null(typ_lambda)) ss$lambda else typ_lambda, lambda_general = typ_lambda_general,
               kappa = ss$kappa,
               shape = list(unimodal = intersect(typ_unimodal, vars), valley = intersect(typ_valley, vars),
@@ -1249,11 +1261,14 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param events Find abrupt surface changes (fire scars, harvests, clear-cuts, heavy grazing) as steps
 #'   down in each pixel's NDMI departures from its stage-1 baseline that NIR shares and that persist in
 #'   the next two observations, and write them per season-year to `events.tif` (`step_doy`,
-#'   `step_size` in NDMI units, `step_n`). Only flagged: the curves follow the observations either way.
+#'   `step_size` in NDMI units, `step_n`, `step_type`: 1 darkening = red falls or stays, as on a fresh
+#'   fire scar; 2 brightening = red rises by more than 10 %, as after harvest, mowing, heavy grazing or a
+#'   clear-cut). Only flagged: the curves follow the observations either way.
 #'   GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 % of the pixels,
 #'   other years 0-2 %; Ampelonas (cropland): 40-75 % every year.
 #' @param general_weight Weight of the data of general-mode pixels (see `cluster_priors(general = )`)
-#'   against the smoothness and shrinkage of their season-year curves (dividing their lambda and mu): a
+#'   against the smoothness of their season-year curves (dividing their lambda; their shrinkage mu towards
+#'   the typical curve and the priors keeps its strength, so that curves return to them in data gaps): a
 #'   number or a named vector by variable; from [tune_smoothing()] when it has been run, else 10.
 #' @param drop_recover A run of low observations after which the index recovers within this many days
 #'   (two kept observations back near the level before the run) is not a drop but contamination that
@@ -1314,7 +1329,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
     gw <- if (file.exists(sf)) readRDS(sf)$general_weight else NULL
     general_weight <- if (is.null(gw)) 10 else gw
   }
-  if (any(priors$general)) message("General-mode clusters ", paste(which(priors$general), collapse = ", "),
+  if (any(priors$general)) message("Flexible clusters ", paste(which(priors$general), collapse = ", "),
                                    ": data weight ", paste(names(general_weight), round(general_weight, 1),
                                                            collapse = " "))
   sg <- seq(axis$window[1], axis$window[2], by = step)
@@ -1372,7 +1387,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   }
   events <- isTRUE(events) && "ndmi" %in% ss$fit_vars
   out_e <- if (events) {
-    open_out("events.tif", as.vector(t(outer(years, c("step_doy", "step_size", "step_n"), paste, sep = "_"))))
+    open_out("events.tif", as.vector(t(outer(years, c("step_doy", "step_size", "step_n", "step_type"), paste, sep = "_"))))
   }
 
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
@@ -1683,6 +1698,12 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #' @param cube A `ruska_cube` with cluster priors (with timing).
 #' @param vars Variables (default: those of the priors).
 #' @param lambda Candidate values.
+#' @param compare_modes Compare, per cluster now in the seasonal mode, the held-out error of its seasonal
+#'   fits with that of the flexible alternative (no timing, no shape constraint, data-led curves), and
+#'   suggest the flexible mode where it predicts better by more than `mode_margin` (default 0.03; mean of
+#'   the RMSE ratios over the variables). Saved as `modes` in smoothing.rds, used by
+#'   `cluster_priors(general = "fit")`. Costs 5 more fits of the sampled pixels (the tuning does 6).
+#' @param mode_margin See `compare_modes`.
 #' @param tol_general Tolerance for the general-mode pixels (default 0.02: their curves can follow very
 #'   fast changes, and the most flexible value that predicts best also wiggles through data gaps;
 #'   Ampelonas: NDVI lambda 0.1 best, 0.3 within 1 %).
@@ -1712,7 +1733,8 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #'   out), `settings`; invisibly when saved.
 #' @export
 tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), lambda_general = c(0.03, 0.1, 0.3),
-                           tol_general = 0.02, mu = 0.1, fixed = c(ndvi = 100),
+                           tol_general = 0.02, compare_modes = TRUE, mode_margin = 0.03, mu = 0.1,
+                           fixed = c(ndvi = 100),
                            scenes = NULL, share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.005, save = TRUE,
                            workers = 1, seed = 1) {
   cube <- open_cube(cube)
@@ -1743,6 +1765,13 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
   par <- future::nbrOfWorkers() > 1
+  # the flexible alternative for every pixel (mode comparison): no timing, no shape constraint, level
+  # priors set to 0 (their curves follow the data)
+  ncl <- if (!is.null(priors$general)) length(priors$general) else priors$n_clusters
+  priors_f <- priors
+  priors_f$general <- rep(TRUE, ncl)
+  priors_f$coef <- lapply(priors$coef, function(a) a * 0)
+  lambda_c <- sort(unique(c(lambda_general, 1, 10)))
   parts <- future.apply::future_lapply(starts, function(r0) {
     if (par) limit_gdal_cache()
     nr <- min(block_rows, cube$meta$nrow - r0 + 1)
@@ -1769,14 +1798,21 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     dh$w[, hcol] <- 0
     hn <- ho & !gpx
     hg <- ho & gpx
-    fit_at <- function(lam) {
-      pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, year_penalties(k, lam, mu, vars), 10,
+    fit_at <- function(lam, pr = priors) {
+      pm_fit_timing(dh, pr, axis, ss, cube$scenes$doy, Xy, jy, year_penalties(k, lam, mu, vars), 10,
                     typ = priors$settings$typ, rho_tau = 10, own_sd = 5, robust = TRUE, width = width,
                     keep_pred = TRUE, drops = dset)
     }
+    cmp <- compare_modes && any(!gpx)
+    byc <- function(e2) {
+      r <- rowSums(e2, na.rm = TRUE)
+      vapply(seq_len(ncl), function(c0) sum(r[d$cl == c0 & !gpx]), 0)
+    }
+    cs <- if (cmp) array(0, c(length(lambda), length(vars), ncl)) else NULL
     if (any(!gpx)) for (li in seq_along(lambda)) {
       fit <- fit_at(c(lambda[li], fixed[intersect(names(fixed), vars)]))
       for (v in vars) sse[li, v] <- sum(((yfull[[v]] - fit$pred[[v]])[hn])^2, na.rm = TRUE)
+      if (cmp) for (vi in seq_along(vars)) cs[li, vi, ] <- byc(((yfull[[vars[vi]]] - fit$pred[[vars[vi]]])^2) * hn)
     }
     if (any(gpx)) {
       # general-mode pixels: every variable on the candidate (no fixed values; the weight of their data
@@ -1790,7 +1826,19 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
       n[v] <- sum(hn & is.finite(yfull[[v]]))
       n_g[v] <- sum(hg & is.finite(yfull[[v]]))
     }
-    list(sse = sse, n = n, sse_g = sse_g, n_g = n_g)
+    # mode comparison per cluster: held-out sums of the seasonal fits (natural lambda candidates) and of
+    # the flexible alternative (lambda_c), for the pixels now in the seasonal mode
+    cf <- cn <- NULL
+    if (cmp) {
+      cf <- array(0, c(length(lambda_c), length(vars), ncl))
+      cn <- matrix(0, length(vars), ncl)
+      for (li in seq_along(lambda_c)) {
+        fit <- fit_at(lambda_c[li], priors_f)
+        for (vi in seq_along(vars)) cf[li, vi, ] <- byc(((yfull[[vars[vi]]] - fit$pred[[vars[vi]]])^2) * hn)
+      }
+      for (vi in seq_along(vars)) cn[vi, ] <- byc((hn & is.finite(yfull[[vars[vi]]])) * 1)
+    }
+    list(sse = sse, n = n, sse_g = sse_g, n_g = n_g, cs = cs, cf = cf, cn = cn)
   }, future.seed = TRUE)
   sse <- Reduce(`+`, lapply(parts, `[[`, "sse"))
   n <- Reduce(`+`, lapply(parts, `[[`, "n"))
@@ -1822,10 +1870,45 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
       # per variable: natural lambda / general lambda (the data weight of general-mode pixels)
       general_weight <- pmax(1, chosen / lam_g)
     }
-    message("General-mode clusters: lambda ", paste(vars, lam_g, sep = " ", collapse = ", "),
+    message("Flexible clusters: lambda ", paste(vars, lam_g, sep = " ", collapse = ", "),
             "; data weight ", paste(vars, round(general_weight, 1), sep = " ", collapse = ", "))
   }
+  # mode per cluster from held-out error: flexible where it predicts better than the seasonal fit by more
+  # than mode_margin (mean over the variables of the RMSE ratio, each at its chosen smoothness)
+  modes <- NULL
+  if (compare_modes && any(!vapply(parts, function(x) is.null(x$cs), TRUE))) {
+    pp <- parts[!vapply(parts, function(x) is.null(x$cs), TRUE)]
+    cs <- Reduce(`+`, lapply(pp, `[[`, "cs"))
+    cf <- Reduce(`+`, lapply(pp, `[[`, "cf"))
+    cn <- Reduce(`+`, lapply(pp, `[[`, "cn"))
+    modes <- do.call(rbind, lapply(seq_len(ncl), function(c0) {
+      if (all(cn[, c0] == 0)) return(NULL)
+      # each mode at its best smoothness for this cluster (NDVI's fixed value is a separate choice)
+      rs <- vapply(seq_along(vars), function(vi) sqrt(min(cs[, vi, c0]) / max(cn[vi, c0], 1)), 0)
+      rf_all <- sqrt(sweep(cf[, , c0, drop = FALSE][, , 1], 2, pmax(cn[, c0], 1), "/"))
+      rf <- apply(rf_all, 2, min)
+      lf <- vapply(seq_along(vars), function(vi) {
+        ok <- rf_all[, vi] <= min(rf_all[, vi]) * (1 + tol_general)
+        max(lambda_c[ok])
+      }, 0)
+      ratio <- rf / rs
+      data.frame(cluster = c0, held_out = sum(cn[, c0]), ratio = exp(mean(log(ratio))),
+                 ratio_ndvi = if ("ndvi" %in% vars) ratio[vars == "ndvi"] else NA,
+                 mode = if (exp(mean(log(ratio))) < 1 - mode_margin) "flexible" else "seasonal",
+                 t(stats::setNames(lf, paste0("lambda_", vars))))
+    }))
+    if (!is.null(modes) && any(modes$mode == "flexible")) {
+      lf <- apply(modes[modes$mode == "flexible", paste0("lambda_", vars), drop = FALSE], 2, stats::median)
+      gw_fit <- pmax(1, chosen / lf)
+      names(gw_fit) <- vars
+      if (is.null(general_weight)) general_weight <- gw_fit
+    }
+    message("Modes from held-out error (flexible / seasonal RMSE): ",
+            paste(modes$cluster, sprintf("%.2f", modes$ratio), modes$mode, sep = " ", collapse = "; "))
+  }
   out <- list(lambda = chosen, rmse = rmse, n = n, general_weight = general_weight, rmse_general = rmse_g,
+              modes = modes, mode_sums = if (!is.null(modes)) list(seasonal = cs, flexible = cf, n = cn,
+                                                                   lambda = lambda, lambda_flexible = lambda_c),
               n_general = n_g, scenes = scenes, honest = honest,
               settings = list(mu = mu, tol = tol, fixed = fixed, n_pixels = n_pixels, block_rows = block_rows,
                               rows = starts),
@@ -1978,11 +2061,16 @@ format_minutes <- function(m) {
 general_clusters <- function(cube, general, ncl) {
   gen <- rep(FALSE, ncl)
   if (is.null(general)) return(gen)
-  if (identical(general, "diagnosis")) {
+  if (identical(general, "fit")) {
+    f <- file.path(cube$dir, "smoothing.rds")
+    m <- if (file.exists(f)) readRDS(f)$modes else NULL
+    if (is.null(m)) stop("general = \"fit\" needs tune_smoothing(compare_modes = TRUE) first", call. = FALSE)
+    general <- m$cluster[m$mode == "flexible"]
+  } else if (identical(general, "diagnosis")) {
     f <- file.path(cube$dir, "diagnosis.rds")
     if (!file.exists(f)) stop("general = \"diagnosis\" needs diagnose_site() first", call. = FALSE)
     dg <- readRDS(f)$clusters
-    general <- dg$cluster[dg$mode == "general"]
+    general <- dg$cluster[dg$mode %in% c("flexible", "general")]
   }
   general <- as.integer(general)
   gen[general[general >= 1 & general <= ncl]] <- TRUE

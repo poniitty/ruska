@@ -15,7 +15,8 @@ read_screen(
   local_blue = 1,
   scene_share = 0.8,
   scene_blue = 2,
-  detail = FALSE
+  detail = FALSE,
+  cache = TRUE
 )
 }
 \arguments{
@@ -41,6 +42,9 @@ neighbourhood (default 1); NA disables. Needs the file \code{tblue.tif} written 
 
 \item{detail}{Give the area flags separate codes instead of 14: 17 local share of contamination
 signatures, 18 local blue, 19 whole scene (for diagnostics, see \code{\link[=screen_summary]{screen_summary()}}).}
+
+\item{cache}{Use the cache of final codes written by \code{\link[=cache_screen]{cache_screen()}} when it exists, is newer than
+the screening and the water mask, and was made with the same arguments (default \code{TRUE}).}
 }
 \value{
 A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
