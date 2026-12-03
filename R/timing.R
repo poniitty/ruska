@@ -151,10 +151,12 @@ solve_spd_rows <- function(G, rhs, k) {
 # `start_doy` and `window` of the season axis; `weight`) adds a penalty on coefficient differences of the
 # wrong sign (rising after the peak, falling before it), iterated (Bollaerts, Eilers & van Mechelen 2006);
 # for cubic B-splines monotone coefficients give a monotone curve. `robust` (biweight constant, or NA)
-# down-weights observations far from the curve, iterated.
+# down-weights observations far from the curve, iterated. `free` (logical per pixel): pixels whose curves
+# get no shape constraint (clusters in the general mode); `lambda` may differ per pixel.
 refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 365.25, chunk = 2000,
-                          shape = NULL, robust = NA, iter = 4, robust_iter = 2) {
+                          shape = NULL, robust = NA, iter = 4, robust_iter = 2, free = NULL) {
   npix <- nrow(w)
+  if (length(lambda) == 1) lambda <- rep(lambda, npix)
   if (npix > chunk) {
     # in chunks of pixels: the dense k x k systems and the sparse products take ~70 kB per pixel
     out <- lapply(names(Y), function(v) matrix(NA_real_, npix, k))
@@ -162,8 +164,8 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
     for (i0 in seq(1, npix, by = chunk)) {
       ii <- i0:min(npix, i0 + chunk - 1)
       part <- refit_typical(lapply(Y, function(m) m[ii, , drop = FALSE]), w[ii, , drop = FALSE],
-                            lapply(A, function(m) m[ii, , drop = FALSE]), k, lambda, kappa, period, chunk,
-                            shape, robust, iter, robust_iter)
+                            lapply(A, function(m) m[ii, , drop = FALSE]), k, lambda[ii], kappa, period, chunk,
+                            shape, robust, iter, robust_iter, free = if (is.null(free)) NULL else free[ii])
       for (v in names(Y)) out[[v]][ii, ] <- part[[v]]
     }
     return(out)
@@ -257,6 +259,7 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
         }
         Vn <- ((rising & dif < -1e-6) | (!rising & dif > 1e-6)) * 1
         if (!is.null(V)) Vn <- pmax(Vn, V * ((rising & dif <= 0) | (!rising & dif >= 0)))
+        if (!is.null(free) && any(free)) Vn[free, ] <- 0       # general-mode pixels: any shape
         if (!is.null(V) && all(Vn == V) && done) break
         done <- FALSE
         V <- Vn
@@ -293,7 +296,7 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # NDVI's curves for the other variables.
 pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
                           n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL,
-                          post = NULL) {
+                          post = NULL, general_weight = 1) {
   vars <- names(d$z)
   vars <- c(intersect("ndvi", vars), setdiff(vars, "ndvi"))
   post_out <- list()
@@ -307,7 +310,13 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
   s0 <- if (dim(priors$timing[[vars[1]]])[3] >= 4) pixel_limbs(season_coef(d$bv, ss), axis) else NULL
   Xb <- cyclic_basis(doy_all[cols], ss$k)
-  nu <- 1 / own_sd^2
+  # pixels of clusters in the general mode: no timing shifts (own shifts fixed at 0), no shape constraint
+  # on the typical curve, additive level, and their data weighted up against the smoothness and shrinkage
+  # of their season-year curves (general_weight), so that the observations lead
+  gpx <- general_pixels(priors, d$cl)
+  nu <- ifelse(gpx, 1e4, 1 / own_sd^2)
+  gw <- vapply(vars, function(v) general_weight_of(general_weight, v), numeric(1))
+  if (!any(gpx)) gw[] <- 1
   W0 <- d$w
   W <- W0
   cl1 <- rep(d$cl + 1, nc)
@@ -330,17 +339,26 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   pred <- NULL
   for (rd in seq_len(rounds)) {
     last <- rd == rounds
-    Lg <- lapply(upen, function(pn) lapply(seq_len(ny), function(y) {
-      if (!length(jy[[y]])) return(NULL)
-      chol_band_many(band_system(W[, jy[[y]], drop = FALSE], Xy[[y]], pn))
-    }))
+    # factors per distinct (penalty, general-mode data weight); a weight f on a pixel's data is the same
+    # as its penalties divided by f
+    keys <- vapply(vars, function(v) paste(pgrp[[v]], gw[[v]]), "")
+    Lg <- lapply(stats::setNames(unique(keys), unique(keys)), function(key) {
+      v1 <- vars[match(key, keys)]
+      Wk <- if (gw[[v1]] != 1) W * ifelse(gpx, gw[[v1]], 1) else W
+      lapply(seq_len(ny), function(y) {
+        if (!length(jy[[y]])) return(NULL)
+        chol_band_many(band_system(Wk[, jy[[y]], drop = FALSE], Xy[[y]], upen[[pgrp[[v1]]]]))
+      })
+    })
     e2 <- if (!last) matrix(0, npix, nc) else NULL
     if (last && keep_pred) {
       pred <- lapply(vars, function(v) matrix(NA_real_, npix, nc))
       names(pred) <- vars
     }
     for (v in vars) {
-      L <- Lg[[pgrp[[v]]]]
+      L <- Lg[[keys[[v]]]]
+      W_base <- W
+      if (gw[[v]] != 1) W <- W * ifelse(gpx, gw[[v]], 1)
       sc <- d$scale[, v]
       cf1 <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
       yv <- d$z[[v]] * sc + cf1 %*% t(Xb)
@@ -352,14 +370,19 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       P[!is.finite(P)] <- 0
       p <- par[[v]]
       sh <- shift_of(p, Tc)
-      typ_v <- refit_typical(stats::setNames(list(yv), v), W, stats::setNames(list(doy - sh), v), ss$k, typ$lambda,
-                             typ$kappa, shape = typ$shape, robust = typ$robust)[[v]]
+      typ_v <- refit_typical(stats::setNames(list(yv), v), W, stats::setNames(list(doy - sh), v), ss$k,
+                             typical_lambda(typ, gpx), typ$kappa, shape = typ$shape, robust = typ$robust,
+                             free = gpx)[[v]]
       fl <- if (amp) curve_floor(typ_v) else NULL
       for (gn in seq_len(n_gn)) {
         ev <- cyclic_eval(typ_v, doy - sh)
         if (amp) {
-          # level anomaly as a relative change of the pixel's seasonal amplitude
-          P <- Afr * (ev$val - fl) / sc
+          # level anomaly as a relative change of the pixel's seasonal amplitude (additive in the
+          # general mode)
+          u <- ev$val - fl
+          u[gpx, ] <- 1
+          P <- Afr * u / sc
+          rm(u)
           P[!is.finite(P)] <- 0
         }
         zw <- (yv - ev$val - sh * ev$der) / sc
@@ -454,6 +477,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
             pk_v <- apply(typ_v %*% t(cyclic_basis(seq(1, 365, 2), ncol(typ_v))), 1, max)
             fl_v <- curve_floor(typ_v)
             high_drop <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)$val >= fl_v + 0.5 * (pk_v - fl_v)
+            high_drop[gpx, ] <- TRUE        # general mode: a drop may start at any level (fires, harvests)
           }
         }
         if (!is.null(pred)) pred[[v]] <- pv
@@ -488,6 +512,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         rm(e, qd, U)
       }
       par[[v]] <- p
+      W <- W_base
       rm(yv, Tc, P, Afr, zw, q, Tq)
     }
     if (!last && !is.null(drops) && exists("e_drop", inherits = FALSE)) {
@@ -813,6 +838,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   ny <- length(years)
   d <- pm_block_data(cube, row, nrows, vars, ss, settings$uncertain_weight, settings$screen_args)
   npix <- d$npix
+  gpx_b <- general_pixels(priors, d$cl)
   doy_g <- season_doy(sg, axis$start_doy)
   Xg <- year_basis(sg, k)
   support <- matrix(0, npix, ny)
@@ -850,7 +876,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     }
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
-                         width = settings$width, drops = dset, post = post_fun)
+                         width = settings$width, drops = dset, post = post_fun,
+                         general_weight = if (is.null(settings$general_weight)) 1 else settings$general_weight)
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
@@ -867,7 +894,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     colour <- is_colour_index(v)
     met <- function(cv, ref) {
       if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc)
-      else curve_metrics(cv, sg, axis$start_doy)
+      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
     }
     tv <- cyclic_eval(typ, Dg, deriv = FALSE)$val
     mv <- met(tv, ref_s$typical)
@@ -889,7 +916,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       sh <- tau * shift_grid(v, y) + dsp * hs_g + dau * (1 - hs_g)
       Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
       sv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
-      cv <- sv + b * Ag * (if (v %in% priors$amplitude) sv - curve_floor(typ) else 1)
+      cv <- sv + b * Ag * level_factor(v %in% priors$amplitude, sv, typ, gpx_b)
       if (!is.null(p) && !is.null(p$g[[y]])) {
         cv <- cv + sc * (p$g[[y]] %*% t(Xg))
         off <- 2 + ss$k + (y - 1) * (k + 2)
@@ -948,7 +975,8 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
   npix <- d$npix
   k <- ncol(Xg)
   nd <- settings$n_draws
-  nu <- 1 / settings$own_sd^2
+  gpx <- general_pixels(priors, d$cl)
+  nu <- ifelse(gpx, 1e4, 1 / settings$own_sd^2)
   sc <- d$bv[, paste0(v, "_scale")]
   colour <- is_colour_index(v)
   amp <- v %in% priors$amplitude
@@ -975,7 +1003,7 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
     curve <- function(g, dsp, dau) {
       sh <- Tg + dsp * hs_g + dau * (1 - hs_g)
       sv <- table_eval(tab, Dg - sh)
-      sv + p$b * Ag * (if (amp) sv - fl else 1) + sc * (g %*% t(Xg))
+      sv + p$b * Ag * level_factor(amp, sv, p$typ, gpx, fl) + sc * (g %*% t(Xg))
     }
     r_y <- if (colour && !is.null(ref)) ref[[y]] else rep(NA_real_, npix)
     if (v == "ndvi") ref_out[[y]] <- curve_peak_s(curve(p$g[[y]], p$dsp[, y], p$dau[, y]), sg)
@@ -1012,4 +1040,37 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
                                      pmin(pmax(1 - var_lev / prior_level, 0), 1))
   }
   list(out = out, ref = ref_out)
+}
+
+# Internal: which pixels (by cluster, 0 = unclustered) are in clusters fitted in the general mode
+general_pixels <- function(priors, cl) {
+  g <- priors$general
+  if (is.null(g) || !any(g)) return(rep(FALSE, length(cl)))
+  c(FALSE, g)[cl + 1]
+}
+
+# Internal: lambda of the typical curves per pixel (general-mode pixels: typ$lambda_general)
+typical_lambda <- function(typ, gpx) {
+  lg <- if (is.null(typ$lambda_general)) typ$lambda else typ$lambda_general
+  ifelse(gpx, lg, typ$lambda)
+}
+
+# Internal: the factor multiplying a level anomaly: the curve above its winter level for amplitude
+# variables (natural mode), 1 otherwise and for general-mode pixels
+level_factor <- function(amp, sv, typ, gpx, fl = NULL) {
+  if (!amp) return(1)
+  if (is.null(fl)) fl <- curve_floor(typ)
+  u <- sv - fl
+  if (any(gpx)) u[gpx, ] <- 1
+  u
+}
+
+# Internal: the general-mode data weight of a variable: a single number, or a named vector (unnamed
+# element = default; 1 if none)
+general_weight_of <- function(gw, v) {
+  if (is.null(gw) || !length(gw)) return(1)
+  if (is.null(names(gw))) return(gw[[1]])
+  if (v %in% names(gw)) return(gw[[v]])
+  dflt <- gw[names(gw) == ""]
+  if (length(dflt)) dflt[[1]] else 1
 }

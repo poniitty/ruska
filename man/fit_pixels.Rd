@@ -21,6 +21,7 @@ fit_pixels(
   drop_exclude = FALSE,
   drop_boost = 10,
   events = TRUE,
+  general_weight = NULL,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -90,6 +91,10 @@ the next two observations, and write them per season-year to \code{events.tif} (
 \code{step_size} in NDMI units, \code{step_n}). Only flagged: the curves follow the observations either way.
 GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 \% of the pixels,
 other years 0-2 \%; Ampelonas (cropland): 40-75 \% every year.}
+
+\item{general_weight}{Weight of the data of general-mode pixels (see \code{cluster_priors(general = )})
+against the smoothness and shrinkage of their season-year curves (dividing their lambda and mu): a
+number or a named vector by variable; from \code{\link[=tune_smoothing]{tune_smoothing()}} when it has been run, else 10.}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default

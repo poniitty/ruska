@@ -435,6 +435,14 @@ limit_gdal_cache <- function(mb = 256) {
 #'   (in the later half of the season window) and fall after it (default the autumn colour indices PSRI
 #'   and mARI): removes summer bumps while keeping the autumn colour peak sharp.
 #' @param typ_lambda Smoothness of the typical curves (default: as in the screening).
+#' @param general Clusters fitted in the general mode (any curve shape): `NULL` (none, the default),
+#'   `"diagnosis"` (the clusters that [diagnose_site()] marked "general", from diagnosis.rds) or cluster
+#'   numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
+#'   constraint and with smoothness `typ_lambda_general`, and additive level anomalies; the other
+#'   clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.
+#' @param typ_lambda_general Smoothness of the typical curves of general-mode pixels (default 1: on
+#'   held-out scenes at Ampelonas, Serengeti and Saguaro within 0-3 % of the best value, 0.3, with about 3
+#'   turning points per year instead of 5-6; the screening's 0.03 gave 9-11).
 #' @param typ_robust Biweight constant for robust weights in the typical curves (NA for none).
 #' @param level_amplitude Variables whose level anomaly scales the pixel's seasonal amplitude (the
 #'   typical curve above its winter level) instead of adding to it (default the greenness and moisture
@@ -491,7 +499,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            cluster_scenes = 3,
                            min_info = 0.2, max_step = 10, init_range = 60, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
-                           typ_lambda = NULL, typ_robust = 4,
+                           typ_lambda = NULL, typ_robust = 4, general = NULL, typ_lambda_general = 1,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
                            scene_offsets = FALSE, exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
@@ -539,13 +547,16 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   # the typical curves, refitted on aligned observations: one smooth season (shape-constrained for the
   # greenness indices, robust), not the noise
   amplitude <- if (timing) intersect(level_amplitude, vars) else character(0)
-  typ <- list(lambda = if (is.null(typ_lambda)) ss$lambda else typ_lambda, kappa = ss$kappa,
+  gen <- general_clusters(cube, general, ncl)
+  if (any(gen)) message("  general mode in clusters ", paste(which(gen), collapse = ", "))
+  typ <- list(lambda = if (is.null(typ_lambda)) ss$lambda else typ_lambda, lambda_general = typ_lambda_general,
+              kappa = ss$kappa,
               shape = list(unimodal = intersect(typ_unimodal, vars), valley = intersect(typ_valley, vars),
                            start_doy = axis$start_doy,
                            window = axis$window),
               robust = typ_robust)
   t_start <- Sys.time()
-  if (timing && init_range > 0) {
+  if (timing && init_range > 0 && !all(gen)) {
     # starting shifts from a grid search (rough, against the stage-1 baselines, which the passes then
     # replace by the registered typical curves)
     grid <- seq(-init_range, init_range, by = 3)
@@ -553,11 +564,12 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
     gp <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
       if (par) limit_gdal_cache()
       prior_block_grid(cube, blocks$row[b], blocks$nrows[b], v0, ss, axis, ncl, grid, width,
-                       uncertain_weight, screen_args, exclude_scenes)
+                       uncertain_weight, screen_args, exclude_scenes, gen = gen)
     }, future.seed = TRUE)
     G <- Reduce(`+`, lapply(gp, `[[`, "sse"))
     Wg <- Reduce(`+`, lapply(gp, `[[`, "w"))
     D0 <- init_shifts(G, Wg, grid, min_weight = 0.2)
+    D0[c(FALSE, gen), , ] <- 0
     for (v in vars) D[[v]][, , 1:2] <- D0
     message("  starting shifts (grid search): landscape spring ", paste(round(D0[1, , 1]), collapse = " "),
             "; autumn ", paste(round(D0[1, , 2]), collapse = " "), " d")
@@ -576,7 +588,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
       if (par) limit_gdal_cache()
       prior_block_stats(cube, blocks$row[b], blocks$nrows[b], pv, ss, axis, ncl, D, timing, width,
                         uncertain_weight, screen_args, typ, amplitude, exclude_scenes,
-                        prev = prev_coef, k_level = k_level, prev_off = prev_off)
+                        prev = prev_coef, k_level = k_level, prev_off = prev_off, gen = gen)
     }, future.seed = TRUE)
     st <- lapply(pv, function(v) {
       nm <- names(parts[[1]][[v]])
@@ -659,6 +671,11 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
           }
         }
         est[[v]]$D <- D[[v]] + step
+        # general-mode clusters have no timing
+        if (any(gen)) {
+          est[[v]]$D[c(FALSE, gen), , ] <- 0
+          est[[v]]$determined[c(FALSE, gen), , ] <- FALSE
+        }
       }
       for (v in setdiff(vars, timing_vars)) est[[v]]$D <- est[[timing_vars[1]]]$D
       chg <- max(sapply(timing_vars, function(v) {
@@ -688,7 +705,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                  offset = offsets, scene_var = if (scene_offsets) svar else NULL,
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
                  info = if (timing) lapply(est, `[[`, "info") else NULL, history = history,
-                 converged = converged, passes = pass,
+                 converged = converged, passes = pass, general = gen,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
@@ -708,7 +725,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
 # two timing columns (spring, autumn)
 prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, width, uncertain_weight,
                               screen_args, typ, amplitude = character(0), exclude = NULL, clip = 6,
-                              prev = NULL, k_level = NULL, robust_c = 4, prev_off = NULL) {
+                              prev = NULL, k_level = NULL, robust_c = 4, prev_off = NULL, gen = NULL) {
   ns <- nrow(cube$scenes)
   d <- pm_block_data(cube, row, nrows, vars, ss, uncertain_weight, screen_args)
   if (length(exclude) && length(d$cols)) d$w[, d$cols %in% exclude] <- 0
@@ -729,6 +746,7 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
   M[cbind(which(inc), d$cl[inc] + 1)] <- 1
   doy <- cube$scenes$doy[cols]
   yi <- match(axis$season_year[cols], axis$years)
+  gpx <- if (is.null(gen) || !any(gen)) rep(FALSE, d$npix) else c(FALSE, gen)[d$cl + 1]
   if (timing) {
     hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
     Xb <- cyclic_basis(doy, ss$k)
@@ -750,8 +768,9 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
       # typical curve refitted on the aligned observations (curve registration), one smooth season
       yv <- d$z[[v]] * sc + base0
       yv[d$w == 0] <- NA
-      cf <- refit_typical(stats::setNames(list(yv), v), d$w, stats::setNames(list(Ad), v), ss$k, typ$lambda,
-                          typ$kappa, shape = typ$shape, robust = typ$robust)[[v]]
+      cf <- refit_typical(stats::setNames(list(yv), v), d$w, stats::setNames(list(Ad), v), ss$k,
+                          typical_lambda(typ, gpx), typ$kappa, shape = typ$shape, robust = typ$robust,
+                          free = gpx)[[v]]
       rm(yv)
       ev <- cyclic_eval(cf, Ad)
       e0 <- e0 + (base0 - ev$val) / sc
@@ -759,7 +778,7 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
     }
     # the level anomaly's regressor: 1 (additive), or the typical curve above its winter level
     # (amplitude: a greener or browner summer scales the pixel's own seasonal amplitude)
-    u <- if (timing && v %in% amplitude) ev$val - curve_floor(cf) else 1
+    u <- if (timing && v %in% amplitude) level_factor(TRUE, ev$val, cf, gpx) else 1
     e0[!is.finite(e0)] <- 0
     rw <- pmax(pmin(e0, clip), -clip) * sc          # clipped, back in index units
     if (timing) {
@@ -767,6 +786,8 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
       # regressors of the timing parameters: minus the slope times the shift each parameter adds
       tc <- list(-hs * ev$der, -(1 - hs) * ev$der)
       if (nt >= 4) tc <- c(tc, list(-ev$der * rt[[1]], -ev$der * rt[[2]]))
+      # general-mode pixels inform no timing (neither their cluster's nor the landscape's)
+      if (any(gpx)) tc <- lapply(tc, function(m) { m[gpx, ] <- 0; m })
       rm(ev, D0)
     }
     if (!is.null(prev) && !is.null(prev[[v]])) {
@@ -809,7 +830,7 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
 # their pixel's stage-1 baseline shifted by each value, summed per cluster (row 1 = landscape),
 # season-year and phase (spring, autumn; observations weighted by the pixel's spring weight)
 prior_block_grid <- function(cube, row, nrows, v, ss, axis, ncl, grid, width, uncertain_weight,
-                             screen_args, exclude = NULL, clip = 3) {
+                             screen_args, exclude = NULL, clip = 3, gen = NULL) {
   ny <- length(axis$years)
   ng <- length(grid)
   sse <- array(0, c(ncl + 1, ny, 2, ng))
@@ -834,6 +855,7 @@ prior_block_grid <- function(cube, row, nrows, v, ss, axis, ncl, grid, width, un
   w <- d$w
   w[, !in_win] <- 0
   w[!is.finite(yv)] <- 0
+  if (!is.null(gen) && any(gen)) w[c(FALSE, gen)[d$cl + 1], ] <- 0
   ph <- list(w * hs, w * (1 - hs))
   for (y in seq_len(ny)) {
     jj <- which(yi == y)
@@ -862,6 +884,7 @@ init_shifts <- function(G, Wg, grid, min_weight = 0.2) {
   ok <- array(FALSE, dm[1:3])
   for (p in 1:2) {
     medw <- stats::median(Wg[1, , p][Wg[1, , p] > 0])
+    if (!is.finite(medw)) next
     for (i in seq_len(dm[1])) for (y in seq_len(dm[2])) {
       if (!(Wg[i, y, p] > min_weight * medw)) next
       f <- G[i, y, p, ]
@@ -1229,6 +1252,9 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   `step_size` in NDMI units, `step_n`). Only flagged: the curves follow the observations either way.
 #'   GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 % of the pixels,
 #'   other years 0-2 %; Ampelonas (cropland): 40-75 % every year.
+#' @param general_weight Weight of the data of general-mode pixels (see `cluster_priors(general = )`)
+#'   against the smoothness and shrinkage of their season-year curves (dividing their lambda and mu): a
+#'   number or a named vector by variable; from [tune_smoothing()] when it has been run, else 10.
 #' @param drop_recover A run of low observations after which the index recovers within this many days
 #'   (two kept observations back near the level before the run) is not a drop but contamination that
 #'   slipped through the screening (default 20; 0 to switch off).
@@ -1253,7 +1279,8 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
-                       drop_exclude = FALSE, drop_boost = 10, events = TRUE, colour_min = 0.5,
+                       drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL,
+                       colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1282,6 +1309,14 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
     }
   }
   pen <- year_penalties(k, lambda, mu, vars)
+  if (is.null(general_weight)) {
+    sf <- file.path(cube$dir, "smoothing.rds")
+    gw <- if (file.exists(sf)) readRDS(sf)$general_weight else NULL
+    general_weight <- if (is.null(gw)) 10 else gw
+  }
+  if (any(priors$general)) message("General-mode clusters ", paste(which(priors$general), collapse = ", "),
+                                   ": data weight ", paste(names(general_weight), round(general_weight, 1),
+                                                           collapse = " "))
   sg <- seq(axis$window[1], axis$window[2], by = step)
   if (is.null(timing)) timing <- !is.null(priors$timing)
   if (timing && is.null(priors$timing)) stop("The priors have no timing shifts: run cluster_priors(timing = TRUE)",
@@ -1298,8 +1333,6 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   metric_names <- function(v) {
     mets <- if (timing && is_colour_index(v)) {
       c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
-    } else if (timing) {
-      c("mean", "peak", "peak_doy", "up_doy", "down_doy")
     } else {
       c("mean", "peak", "peak_doy", "up_doy", "down_doy", "n_peaks", "peak2", "peak2_doy", "trough", "trough_doy")
     }
@@ -1346,7 +1379,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
-                   colour_min = colour_min, n_draws = n_draws,
+                   colour_min = colour_min, n_draws = n_draws, general_weight = general_weight,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -1610,7 +1643,7 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
       sh <- fv["tau"] * cluster_shift(priors$timing[[var]], rep(cl + 1, length(sg)), rep(yi, length(sg)), hs, sg, s0) +
         own_sp * hs + own_au * (1 - hs)
       shifted <- as.vector(cyclic_eval(cf, matrix(doy_g - as.vector(sh), 1), deriv = FALSE)$val)
-      if (var %in% priors$amplitude) pri <- pri * (shifted - curve_floor(cf))
+      if (var %in% priors$amplitude && !general_pixels(priors, cl)) pri <- pri * (shifted - curve_floor(cf))
     } else {
       g <- fv[1 + (yi - 1) * k + seq_len(k)]
       shifted <- base_g
@@ -1650,6 +1683,12 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #' @param cube A `ruska_cube` with cluster priors (with timing).
 #' @param vars Variables (default: those of the priors).
 #' @param lambda Candidate values.
+#' @param tol_general Tolerance for the general-mode pixels (default 0.02: their curves can follow very
+#'   fast changes, and the most flexible value that predicts best also wiggles through data gaps;
+#'   Ampelonas: NDVI lambda 0.1 best, 0.3 within 1 %).
+#' @param lambda_general Extra, more flexible candidates for the pixels of general-mode clusters (see
+#'   `cluster_priors(general = )`), whose NDVI choice sets their data weight in [fit_pixels()]
+#'   (`general_weight` = NDVI's lambda for the natural pixels / theirs; saved in smoothing.rds).
 #' @param mu Shrinkage of the own curves (as in [fit_pixels()]).
 #' @param scenes Scenes to hold out. Default: those the priors left out (`cluster_priors(exclude_scenes =
 #'   )`), which gives honest errors; otherwise `share` of the season's scenes ([holdout_scenes()]), which
@@ -1672,7 +1711,8 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 #'   `n` (held-out observations per variable), `scenes`, `honest` (whether the priors left those scenes
 #'   out), `settings`; invisibly when saved.
 #' @export
-tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), mu = 0.1, fixed = c(ndvi = 100),
+tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), lambda_general = c(0.03, 0.1, 0.3),
+                           tol_general = 0.02, mu = 0.1, fixed = c(ndvi = 100),
                            scenes = NULL, share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.005, save = TRUE,
                            workers = 1, seed = 1) {
   cube <- open_cube(cube)
@@ -1689,6 +1729,7 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     scenes <- if (honest) priors$settings$exclude_scenes else holdout_scenes(cube, share, seed)
   }
   lambda <- sort(unique(lambda))
+  lambda_g <- sort(unique(c(lambda_general, lambda)))
   nb <- max(1, min(floor(cube$meta$nrow / block_rows), ceiling(n_pixels / (block_rows * cube$meta$ncol))))
   starts <- unique(round(seq(1, cube$meta$nrow - block_rows + 1, length.out = nb + 2)[-c(1, nb + 2)]))
   if (!length(starts)) starts <- 1
@@ -1707,8 +1748,11 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     nr <- min(block_rows, cube$meta$nrow - r0 + 1)
     d <- pm_block_data(cube, r0, nr, vars, ss, priors$settings$uncertain_weight, priors$settings$screen_args)
     sse <- matrix(0, length(lambda), length(vars), dimnames = list(NULL, vars))
-    n <- stats::setNames(numeric(length(vars)), vars)
-    if (!length(d$cols)) return(list(sse = sse, n = n))
+    sse_g <- matrix(0, length(lambda_g), length(vars), dimnames = list(NULL, vars))
+    n <- n_g <- stats::setNames(numeric(length(vars)), vars)
+    empty <- list(sse = sse, n = n, sse_g = sse_g, n_g = n_g)
+    if (!length(d$cols)) return(empty)
+    gpx <- general_pixels(priors, d$cl)
     cols <- d$cols
     sy <- axis$season_year[cols]
     jy <- lapply(axis$years, function(y) which(sy == y))
@@ -1723,15 +1767,30 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     names(yfull) <- vars
     dh <- d
     dh$w[, hcol] <- 0
-    for (li in seq_along(lambda)) {
-      pen <- year_penalties(k, c(lambda[li], fixed[intersect(names(fixed), vars)]), mu, vars)
-      fit <- pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, 10,
-                           typ = priors$settings$typ, rho_tau = 10, own_sd = 5, robust = TRUE, width = width,
-                           keep_pred = TRUE, drops = dset)
-      for (v in vars) sse[li, v] <- sum(((yfull[[v]] - fit$pred[[v]])[ho])^2, na.rm = TRUE)
+    hn <- ho & !gpx
+    hg <- ho & gpx
+    fit_at <- function(lam) {
+      pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, year_penalties(k, lam, mu, vars), 10,
+                    typ = priors$settings$typ, rho_tau = 10, own_sd = 5, robust = TRUE, width = width,
+                    keep_pred = TRUE, drops = dset)
     }
-    for (v in vars) n[v] <- sum(ho & is.finite(yfull[[v]]))
-    list(sse = sse, n = n)
+    if (any(!gpx)) for (li in seq_along(lambda)) {
+      fit <- fit_at(c(lambda[li], fixed[intersect(names(fixed), vars)]))
+      for (v in vars) sse[li, v] <- sum(((yfull[[v]] - fit$pred[[v]])[hn])^2, na.rm = TRUE)
+    }
+    if (any(gpx)) {
+      # general-mode pixels: every variable on the candidate (no fixed values; the weight of their data
+      # follows from NDVI's choice), down to more flexible values
+      for (li in seq_along(lambda_g)) {
+        fg <- fit_at(lambda_g[li])
+        for (v in vars) sse_g[li, v] <- sum(((yfull[[v]] - fg$pred[[v]])[hg])^2, na.rm = TRUE)
+      }
+    }
+    for (v in vars) {
+      n[v] <- sum(hn & is.finite(yfull[[v]]))
+      n_g[v] <- sum(hg & is.finite(yfull[[v]]))
+    }
+    list(sse = sse, n = n, sse_g = sse_g, n_g = n_g)
   }, future.seed = TRUE)
   sse <- Reduce(`+`, lapply(parts, `[[`, "sse"))
   n <- Reduce(`+`, lapply(parts, `[[`, "n"))
@@ -1742,7 +1801,32 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
     ok <- rmse[, v] <= min(rmse[, v]) * (1 + tol)
     max(lambda[ok])
   }, numeric(1))
-  out <- list(lambda = chosen, rmse = rmse, n = n, scenes = scenes, honest = honest,
+  # general-mode clusters: their data weight = NDVI's natural lambda / the lambda their NDVI held-out
+  # scenes want (so that the observations lead where the landscape varies most)
+  general_weight <- NULL
+  rmse_g <- NULL
+  n_g <- Reduce(`+`, lapply(parts, `[[`, "n_g"))
+  if (any(n_g > 0)) {
+    sse_g <- Reduce(`+`, lapply(parts, `[[`, "sse_g"))
+    rmse_g <- sqrt(sweep(sse_g, 2, pmax(n_g, 1), "/"))
+    rownames(rmse_g) <- lambda_g
+    lam_g <- vapply(vars, function(v) {
+      okg <- rmse_g[, v] <= min(rmse_g[, v]) * (1 + tol_general)
+      max(lambda_g[okg])
+    }, numeric(1))
+    if (all(n == 0)) {
+      # no natural-mode pixels: the general choice is the lambda itself
+      chosen <- lam_g
+      general_weight <- stats::setNames(rep(1, length(vars)), vars)
+    } else {
+      # per variable: natural lambda / general lambda (the data weight of general-mode pixels)
+      general_weight <- pmax(1, chosen / lam_g)
+    }
+    message("General-mode clusters: lambda ", paste(vars, lam_g, sep = " ", collapse = ", "),
+            "; data weight ", paste(vars, round(general_weight, 1), sep = " ", collapse = ", "))
+  }
+  out <- list(lambda = chosen, rmse = rmse, n = n, general_weight = general_weight, rmse_general = rmse_g,
+              n_general = n_g, scenes = scenes, honest = honest,
               settings = list(mu = mu, tol = tol, fixed = fixed, n_pixels = n_pixels, block_rows = block_rows,
                               rows = starts),
               created = Sys.time())
@@ -1888,4 +1972,19 @@ format_minutes <- function(m) {
   if (m < 1) return(paste0(round(m * 60), " s"))
   if (m < 90) return(paste0(round(m), " min"))
   paste0(round(m / 60, 1), " h")
+}
+
+# Internal: logical per cluster (1..ncl): fitted in the general mode
+general_clusters <- function(cube, general, ncl) {
+  gen <- rep(FALSE, ncl)
+  if (is.null(general)) return(gen)
+  if (identical(general, "diagnosis")) {
+    f <- file.path(cube$dir, "diagnosis.rds")
+    if (!file.exists(f)) stop("general = \"diagnosis\" needs diagnose_site() first", call. = FALSE)
+    dg <- readRDS(f)$clusters
+    general <- dg$cluster[dg$mode == "general"]
+  }
+  general <- as.integer(general)
+  gen[general[general >= 1 & general <= ncl]] <- TRUE
+  gen
 }
