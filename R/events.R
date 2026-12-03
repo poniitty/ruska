@@ -146,6 +146,13 @@ diagnose_site <- function(cube, n_rows = 15, max_multi = 0.3, max_steps = 0.35, 
   cl$mode <- ifelse(nzchar(why), "general", "natural")
   cl$reason <- sub("; $", "", why)
   sh <- sum(cl$pixels[cl$mode == "natural"]) / sum(cl$pixels)
+  if (sh >= min_natural) {
+    # in a natural landscape a cluster with weak seasonality only (rock, sparse heath) stays natural: its
+    # shifts then come mostly from the landscape's priors
+    weak <- cl$mode == "general" & cl$reason == "weak seasonality"
+    cl$mode[weak] <- "natural"
+    cl$reason[weak] <- "weak seasonality (natural landscape)"
+  }
   out <- list(clusters = cl, mode = if (sh >= min_natural) "natural" else "general", share_natural = sh,
               axis_rule = axis$rule,
               settings = list(max_multi = max_multi, max_steps = max_steps, min_snr = min_snr,

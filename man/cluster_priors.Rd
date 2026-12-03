@@ -29,6 +29,8 @@ cluster_priors(
   typ_valley = c("psri", "mari", "ari"),
   typ_lambda = NULL,
   typ_robust = 4,
+  general = NULL,
+  typ_lambda_general = 1,
   level_amplitude = c("ndvi", "nirv", "ndmi", "cire"),
   robust_level = TRUE,
   scene_offsets = FALSE,
@@ -124,6 +126,16 @@ and mARI): removes summer bumps while keeping the autumn colour peak sharp.}
 \item{typ_lambda}{Smoothness of the typical curves (default: as in the screening).}
 
 \item{typ_robust}{Biweight constant for robust weights in the typical curves (NA for none).}
+
+\item{general}{Clusters fitted in the general mode (any curve shape): \code{NULL} (none, the default),
+\code{"diagnosis"} (the clusters that \code{\link[=diagnose_site]{diagnose_site()}} marked "general", from diagnosis.rds) or cluster
+numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
+constraint and with smoothness \code{typ_lambda_general}, and additive level anomalies; the other
+clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.}
+
+\item{typ_lambda_general}{Smoothness of the typical curves of general-mode pixels (default 1: on
+held-out scenes at Ampelonas, Serengeti and Saguaro within 0-3 \% of the best value, 0.3, with about 3
+turning points per year instead of 5-6; the screening's 0.03 gave 9-11).}
 
 \item{level_amplitude}{Variables whose level anomaly scales the pixel's seasonal amplitude (the
 typical curve above its winter level) instead of adding to it (default the greenness and moisture

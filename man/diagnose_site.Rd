@@ -8,7 +8,7 @@ diagnose_site(
   cube,
   n_rows = 15,
   max_multi = 0.3,
-  max_steps = 0.15,
+  max_steps = 0.35,
   min_snr = 3,
   min_natural = 0.7,
   save = TRUE
@@ -19,7 +19,10 @@ diagnose_site(
 
 \item{n_rows}{Rows sampled (evenly spaced) for the observation-based statistics (default 15).}
 
-\item{max_multi, max_steps, min_snr, min_natural}{Thresholds (defaults 0.3, 0.15, 3, 0.7).}
+\item{max_multi, max_steps, min_snr, min_natural}{Thresholds (defaults 0.3, 0.35, 3, 0.7). Steps in
+35 \% of the pixel-years separate annual harvests (cropland: 34-62 \%) from fire-prone natural
+grassland (GoldenGate, fires every 1-4 years: 2-30 \%), whose single season the timing model fits
+(the fire scars are flagged in \code{events.tif} and stay in the curves).}
 
 \item{save}{Save as \code{diagnosis.rds} in the cube directory (default \code{TRUE}).}
 }

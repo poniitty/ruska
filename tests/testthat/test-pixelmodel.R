@@ -364,3 +364,23 @@ test_that("tune_smoothing() chooses a smoothness per variable from held-out scen
                                         save = FALSE))
   expect_equal(unname(tf$lambda["ndvi"]), 100)
 })
+
+test_that("clusters in the general mode get no timing and still get curves", {
+  d2 <- file.path(tempdir(), "ruska_general_test")
+  dir.create(d2, showWarnings = FALSE)
+  for (f in list.files(test_cube$dir)) {
+    if (!grepl("^(priors|pixelfit|smoothing)\\.rds$|^(metrics|fit|uncertainty)_|^drops|^events|^support", f)) {
+      file.copy(file.path(test_cube$dir, f), d2, overwrite = TRUE)
+    }
+  }
+  pr <- suppressMessages(cluster_priors(d2, max_cells = 100, general = 1))
+  expect_equal(pr$general, c(TRUE, FALSE, FALSE))
+  expect_true(all(pr$timing$ndvi[2, , ] == 0))
+  expect_false(all(pr$timing$ndvi[3, , 1] == 0))
+  suppressMessages(fit_pixels(d2, max_cells = 100, n_draws = 0, general_weight = 3))
+  m <- terra::values(terra::rast(file.path(d2, "metrics_ndvi.tif")))
+  cl <- terra::values(terra::rast(file.path(d2, "cluster.tif")))[, 1]
+  expect_true(all(abs(m[cl %in% 1, "2021_spring_shift"]) < 0.1, na.rm = TRUE))
+  expect_true(mean(is.finite(m[cl %in% 1, "2021_peak"])) > 0.9)
+  expect_true(all(c("2021_n_peaks", "2022_trough_doy") %in% colnames(m)))
+})

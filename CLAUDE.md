@@ -471,6 +471,38 @@ ruska starts from snowman's output files.
     Kilpisjarvi, Varanger, Utsjoki (0.79), Alps (0.83); general: Ambanizana (snr 2.1-2.9, wiggly
     baselines), Ampelonas (steps 0.34-0.62), Saguaro (snr 2.3-2.8), Serengeti (steps 0.24-0.53). The mode is
     a suggestion per site; a per-cluster mode inside one fit is not implemented.
+  - Per-cluster modes (2026-12-03, maintainer: per-cluster modes where needed, data must lead at
+    Serengeti). The general mode now lives inside the timing framework: `cluster_priors(general =
+    "diagnosis" | cluster numbers)`; general-mode pixels (`general_pixels()`) get cluster and own shifts
+    fixed at 0 (D forced 0 each pass, own-shift prior nu 1e4), typical curves without shape constraint
+    (`refit_typical(free = )`) and smoothness `typ_lambda_general` 1, additive levels (`level_factor()`),
+    no timing information to their cluster or the landscape, the drop condition on normal greenness off,
+    and a data weight per variable (`fit_pixels(general_weight = )`, = natural lambda / general lambda from
+    `tune_smoothing()`, equivalent to dividing their lambda and mu). Peak metrics now also in the timing
+    mode. `pixel_fit()` rebuilt general pixels with the amplitude level (curves looked 0.14 too low at a
+    Serengeti peak; the fitted metrics were right) - fixed.
+  - Ampelonas wiggles came from the typical curve: the stage-1 screening baseline (k 36, lambda 0.03, pooled
+    over years with changing crop calendars) had 12 turning points per season-year and every year curve
+    inherited them. Typical-curve lambda for general pixels on held-out scenes (NDVI, 8 rows): Ampelonas
+    0.03 / 0.3 / 1 / 3 -> 0.178 / 0.175 / 0.176 / 0.180 (turning points 11 / 5 / 3 / 2.6), Serengeti 0.102 /
+    0.098 / 0.102 / 0.115, Saguaro 0.058 / 0.056 / 0.056 / 0.058; so 1.
+  - Serengeti with clusters 1, 4, 5, 7, 8 general (steps 0.35-0.53; natural 2, 3, 6: 184 of 1400 sampled px):
+    the priors' shifts no longer settle (last change 4 d), as only the small natural clusters inform them.
+    tune_smoothing() held-out NDVI RMSE of the general pixels over lambda 0.1 / 0.3 / 1 / 3 / 10 / 100:
+    0.0445 / 0.0464 / 0.0524 / 0.0594 / 0.0659 / 0.0743 (they want flexible curves: rain pulses, grazing,
+    fire); natural pixels NDVI flat (0.0572), NIRv/NDMI/PSRI best at 1 (grid edge). Example general pixel:
+    the season-year curves follow 0.8 peaks the timing model had flattened.
+  - Ampelonas, all clusters general: general NDVI 0.1 best (0.0851), 0.3 0.0859, 1 0.0891, 100 0.1077; at 0.1
+    the year curves wiggle through data gaps, hence `tune_smoothing(tol_general = 0.02)` (-> NDVI 0.3,
+    NIRv 0.1, NDMI/PSRI 0.3, mARI 3). Example pixel 4883: typical curve 12 -> 6 turning points per year, year
+    curves 11 -> 10 (they follow observations that scatter by +-0.1 within weeks; whether that is crop
+    dynamics or noise is open; a stiffer lambda by hand is the fallback).
+  - Low sun at polar sites (kept NDVI, Sep-Nov, minus the same pixel's 8 Aug-2 Sep median, by sun elevation,
+    4 x 5 rows): Kilpisjarvi -0.07..-0.13, Varanger -0.05..-0.19, Utsjoki -0.04..-0.07 (falling as the
+    sun sinks: senescence dominates; no late rise in the landscape medians); Oulanka (evergreen) +0.002..
+    +0.005 at 15-25 deg, -0.03 at 10-15 deg where 98 % of observations have blue > red and are dropped by
+    the low-sun rule. Monthly medians Oulanka Aug 0.735, Sep 0.735, Oct 0.751: the October "peak" is a
+    plateau + 0.016.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening

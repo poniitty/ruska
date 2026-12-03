@@ -8,6 +8,8 @@ tune_smoothing(
   cube,
   vars = NULL,
   lambda = c(1, 3, 10, 30, 100, 300),
+  lambda_general = c(0.03, 0.1, 0.3),
+  tol_general = 0.02,
   mu = 0.1,
   fixed = c(ndvi = 100),
   scenes = NULL,
@@ -26,6 +28,14 @@ tune_smoothing(
 \item{vars}{Variables (default: those of the priors).}
 
 \item{lambda}{Candidate values.}
+
+\item{lambda_general}{Extra, more flexible candidates for the pixels of general-mode clusters (see
+\code{cluster_priors(general = )}), whose NDVI choice sets their data weight in \code{\link[=fit_pixels]{fit_pixels()}}
+(\code{general_weight} = NDVI's lambda for the natural pixels / theirs; saved in smoothing.rds).}
+
+\item{tol_general}{Tolerance for the general-mode pixels (default 0.02: their curves can follow very
+fast changes, and the most flexible value that predicts best also wiggles through data gaps;
+Ampelonas: NDVI lambda 0.1 best, 0.3 within 1 \%).}
 
 \item{mu}{Shrinkage of the own curves (as in \code{\link[=fit_pixels]{fit_pixels()}}).}
 
