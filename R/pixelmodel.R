@@ -455,6 +455,10 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
+#' @param init_range Before the first pass, the spring and autumn shifts of every cluster and
+#'   season-year are searched on a grid of +-`init_range` days (steps of 3 d) against the stage-1
+#'   baselines, so that large shifts (rain-driven green-up in savannas varies by more than a month) do
+#'   not have to be reached in capped linearised steps. 0 starts from zero shifts.
 #' @param passes Largest number of linearised passes for the shifts (default 12). Each pass refits the
 #'   pixels' typical curves on observations aligned by the current shifts (curve registration), so that
 #'   the typical curve has the shape of one season rather than the blurred mean of shifted seasons. The
@@ -485,7 +489,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, rates = FALSE, rate_sd = 0.3, timing_scenes = 1,
                            cluster_scenes = 3,
-                           min_info = 0.2, max_step = 10, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
+                           min_info = 0.2, max_step = 10, init_range = 60, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
@@ -541,6 +545,23 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            window = axis$window),
               robust = typ_robust)
   t_start <- Sys.time()
+  if (timing && init_range > 0) {
+    # starting shifts from a grid search (rough, against the stage-1 baselines, which the passes then
+    # replace by the registered typical curves)
+    grid <- seq(-init_range, init_range, by = 3)
+    v0 <- timing_vars[1]
+    gp <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
+      if (par) limit_gdal_cache()
+      prior_block_grid(cube, blocks$row[b], blocks$nrows[b], v0, ss, axis, ncl, grid, width,
+                       uncertain_weight, screen_args, exclude_scenes)
+    }, future.seed = TRUE)
+    G <- Reduce(`+`, lapply(gp, `[[`, "sse"))
+    Wg <- Reduce(`+`, lapply(gp, `[[`, "w"))
+    D0 <- init_shifts(G, Wg, grid, min_weight = 0.2)
+    for (v in vars) D[[v]][, , 1:2] <- D0
+    message("  starting shifts (grid search): landscape spring ", paste(round(D0[1, , 1]), collapse = " "),
+            "; autumn ", paste(round(D0[1, , 2]), collapse = " "), " d")
+  }
   # passes with the timing variables until the shifts settle (or passes - 2 are used), then two final
   # passes with all variables; without timing one pass
   final_left <- if (timing) NA else 1
@@ -673,7 +694,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
                                  typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
                                  timing_scenes = timing_scenes,
-                                 cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step,
+                                 cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step, init_range = init_range,
                                  passes = passes, tol = tol,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
                                  screen_args = screen_args), created = Sys.time())
@@ -782,6 +803,84 @@ prior_block_stats <- function(cube, row, nrows, vars, ss, axis, ncl, D, timing, 
     out[[v]] <- o
   }
   out
+}
+
+# Internal: for a grid of shifts, the clipped weighted squared departures of a block's observations from
+# their pixel's stage-1 baseline shifted by each value, summed per cluster (row 1 = landscape),
+# season-year and phase (spring, autumn; observations weighted by the pixel's spring weight)
+prior_block_grid <- function(cube, row, nrows, v, ss, axis, ncl, grid, width, uncertain_weight,
+                             screen_args, exclude = NULL, clip = 3) {
+  ny <- length(axis$years)
+  ng <- length(grid)
+  sse <- array(0, c(ncl + 1, ny, 2, ng))
+  wt <- array(0, c(ncl + 1, ny, 2))
+  d <- pm_block_data(cube, row, nrows, v, ss, uncertain_weight, screen_args)
+  if (length(exclude) && length(d$cols)) d$w[, d$cols %in% exclude] <- 0
+  if (length(d$cols) == 0) return(list(sse = sse, w = wt))
+  cols <- d$cols
+  M <- matrix(0, d$npix, ncl + 1)
+  M[, 1] <- 1
+  inc <- d$cl > 0
+  M[cbind(which(inc), d$cl[inc] + 1)] <- 1
+  doy <- matrix(cube$scenes$doy[cols], d$npix, length(cols), byrow = TRUE)
+  yi <- match(axis$season_year[cols], axis$years)
+  in_win <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
+  hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
+  cf <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+  sc <- d$scale[, v]
+  tab <- curve_table(cf)
+  base0 <- table_eval(tab, doy)
+  yv <- d$z[[v]] * sc + base0
+  w <- d$w
+  w[, !in_win] <- 0
+  w[!is.finite(yv)] <- 0
+  ph <- list(w * hs, w * (1 - hs))
+  for (y in seq_len(ny)) {
+    jj <- which(yi == y)
+    if (!length(jj)) next
+    for (p in 1:2) wt[, y, p] <- colSums(M * rowSums(ph[[p]][, jj, drop = FALSE]))
+  }
+  for (g in seq_len(ng)) {
+    e <- (yv - table_eval(tab, doy - grid[g])) / sc
+    e2 <- pmin(e^2, clip^2)
+    e2[!is.finite(e2)] <- 0
+    for (y in seq_len(ny)) {
+      jj <- which(yi == y)
+      if (!length(jj)) next
+      for (p in 1:2) sse[, y, p, g] <- colSums(M * rowSums(ph[[p]][, jj, drop = FALSE] * e2[, jj, drop = FALSE]))
+    }
+  }
+  list(sse = sse, w = wt)
+}
+
+# Internal: starting shifts from the grid sums: the minimum per cluster, season-year and phase (refined
+# by a parabola through its neighbours), the landscape's value where a cluster-year phase has less than
+# min_weight of the median weight, centred over the well-observed season-years
+init_shifts <- function(G, Wg, grid, min_weight = 0.2) {
+  dm <- dim(G)
+  D <- array(0, dm[1:3])
+  ok <- array(FALSE, dm[1:3])
+  for (p in 1:2) {
+    medw <- stats::median(Wg[1, , p][Wg[1, , p] > 0])
+    for (i in seq_len(dm[1])) for (y in seq_len(dm[2])) {
+      if (!(Wg[i, y, p] > min_weight * medw)) next
+      f <- G[i, y, p, ]
+      k <- which.min(f)
+      x <- grid[k]
+      if (k > 1 && k < length(grid)) {
+        den <- f[k - 1] - 2 * f[k] + f[k + 1]
+        if (den > 0) x <- x + (grid[2] - grid[1]) * (f[k - 1] - f[k + 1]) / (2 * den)
+      }
+      D[i, y, p] <- x
+      ok[i, y, p] <- TRUE
+    }
+    for (i in seq_len(dm[1])) {
+      okw <- ok[i, , p] & ok[1, , p]
+      if (any(okw)) D[i, okw, p] <- D[i, okw, p] - mean(D[i, okw, p])
+      if (i > 1) D[i, !ok[i, , p], p] <- D[1, !ok[i, , p], p]
+    }
+  }
+  D
 }
 
 # Internal: names of the cluster x scene sums of the nt timing parameters: Ta (with the level regressor),
@@ -1124,6 +1223,12 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
 #'   after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
 #'   0.442 / 0.683.
+#' @param events Find abrupt surface changes (fire scars, harvests, clear-cuts, heavy grazing) as steps
+#'   down in each pixel's NDMI departures from its stage-1 baseline that NIR shares and that persist in
+#'   the next two observations, and write them per season-year to `events.tif` (`step_doy`,
+#'   `step_size` in NDMI units, `step_n`). Only flagged: the curves follow the observations either way.
+#'   GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 % of the pixels,
+#'   other years 0-2 %; Ampelonas (cropland): 40-75 % every year.
 #' @param drop_recover A run of low observations after which the index recovers within this many days
 #'   (two kept observations back near the level before the run) is not a drop but contamination that
 #'   slipped through the screening (default 20; 0 to switch off).
@@ -1131,7 +1236,10 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   fitting round, a run of at least `drop_min` kept observations of `drop_var` (default NDVI) more than
 #'   `drop_k` robust residual scales of the pixel's fit below it, after at least `drop_pre` normal observations in the same
 #'   season-year, is flagged (e.g. defoliation or frost damage) and written to `drops.tif`; the curves
-#'   follow it unless `drop_exclude`. NULL `drop_var` for none.
+#'   follow it unless `drop_exclude`. NULL `drop_var` for none. In the general (additive) model
+#'   (`timing = FALSE`), drops are searched in every variable of `drop_var` (e.g. `c("ndvi", "ndmi")`
+#'   for fire scars and harvests) without the condition on normal greenness before the drop, and are
+#'   only flagged.
 #' @param uncertain_weight Weight of observations kept as uncertain (default: as in the priors).
 #' @param robust One robust reweighting (default TRUE).
 #' @param step Spacing (days) of the daily grid for the metrics.
@@ -1145,7 +1253,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
-                       drop_exclude = FALSE, drop_boost = 10, colour_min = 0.5,
+                       drop_exclude = FALSE, drop_boost = 10, events = TRUE, colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1190,8 +1298,10 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   metric_names <- function(v) {
     mets <- if (timing && is_colour_index(v)) {
       c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
-    } else {
+    } else if (timing) {
       c("mean", "peak", "peak_doy", "up_doy", "down_doy")
+    } else {
+      c("mean", "peak", "peak_doy", "up_doy", "down_doy", "n_peaks", "peak2", "peak2_doy", "trough", "trough_doy")
     }
     ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
     c(paste0("typical_", mets), as.vector(t(outer(years, ymets, paste, sep = "_"))))
@@ -1219,9 +1329,17 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
     })
     stats::setNames(o, vars)
   }
-  detect <- timing && robust && !is.null(drop_var) && drop_var %in% vars
+  # abrupt drops (defoliation, frost; in the general mode also fire scars and harvests): with timing in
+  # the first drop variable, in the general (additive) model in each of them (union)
+  drop_var <- intersect(drop_var, vars)
+  if (timing) drop_var <- drop_var[1]
+  detect <- robust && length(drop_var) > 0 && !anyNA(drop_var)
   out_d <- if (detect) {
     open_out("drops.tif", as.vector(t(outer(years, c("drop_doy", "drop_size", "drop_n"), paste, sep = "_"))))
+  }
+  events <- isTRUE(events) && "ndmi" %in% ss$fit_vars
+  out_e <- if (events) {
+    open_out("events.tif", as.vector(t(outer(years, c("step_doy", "step_size", "step_n"), paste, sep = "_"))))
   }
 
   settings <- list(vars = vars, lambda = lambda, mu = mu, rho = rho, timing = timing, rho_tau = rho_tau,
@@ -1245,11 +1363,13 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
       if (par) limit_gdal_cache()
-      if (timing) {
+      r <- if (timing) {
         fit_block_timing(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
       } else {
         fit_block(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
       }
+      if (events) r$events <- block_steps(cube, blocks$row[b], blocks$nrows[b], ss, axis, settings)
+      r
     }, future.seed = TRUE)
     for (i in seq_along(bt)) {
       b <- bt[i]
@@ -1270,6 +1390,11 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
       }
       terra::writeValues(out_s, res[[i]]$support, blocks$row[b], blocks$nrows[b])
       if (detect) terra::writeValues(out_d, res[[i]]$drops, blocks$row[b], blocks$nrows[b])
+      if (events) {
+        ev <- res[[i]]$events
+        if (!is.null(wm) && any(wm)) ev[wm, ] <- NA
+        terra::writeValues(out_e, ev, blocks$row[b], blocks$nrows[b])
+      }
     }
     rm(res)
     progress_message("  ", max(bt), " of ", nrow(blocks), " blocks", t_start = t_start, frac = max(bt) / nrow(blocks))
@@ -1281,6 +1406,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   }
   terra::writeStop(out_s)
   if (detect) terra::writeStop(out_d)
+  if (events) terra::writeStop(out_e)
   saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "pixelfit.rds"))
   message("Pixel models written: ", length(vars), " variables, ", ny, " season-years")
   invisible(cube)
@@ -1305,8 +1431,27 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     sy <- axis$season_year[cols]
     jy <- lapply(years, function(y) which(sy == y))
     Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
+    detect <- !is.null(settings$drop_var) && length(settings$drop_var) > 0
     fit <- pm_fit_core(d$z, pm_prior_fun(d, priors, cols), d$w, Xy, jy, pen, settings$rho,
-                       robust = settings$robust)
+                       robust = settings$robust, keep_pred = detect)
+    if (detect) {
+      # abrupt drops in the general model: no condition on normal greenness before the drop (harvests
+      # come at the peak, fires in the dry season), only the recovery rule against hazy runs
+      Xbo <- cyclic_basis(cube$scenes$doy[cols], ss$k)
+      dl <- list()
+      for (v in settings$drop_var) {
+        cfv <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+        e <- d$z[[v]] - fit$pred[[v]]
+        val <- d$z[[v]] * d$scale[, v] + cfv %*% t(Xbo)
+        e[d$w == 0] <- 0
+        dl[[v]] <- detect_drops(e, d$w > 0, d$scale[, v], axis, cols, jy, k = settings$drop_k,
+                                min_n = settings$drop_min, pre = settings$drop_pre, high = NULL, val = val,
+                                recover = settings$drop_recover)
+      }
+      drops <- merge_drops(dl)
+      rm(Xbo, dl)
+    }
+    fit$pred <- NULL
     d$z <- NULL
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
@@ -1315,7 +1460,8 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     cf <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
     base_g <- cf %*% t(Xbg)
     sc <- d$bv[, paste0(v, "_scale")]
-    mv <- curve_metrics(base_g, sg, axis$start_doy)
+    met <- function(cv) cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
+    mv <- met(base_g)
     gv <- matrix(NA_real_, npix, ny * k)
     bv <- rep(NA_real_, npix)
     for (y in seq_len(ny)) {
@@ -1328,13 +1474,86 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
         Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
         cv <- base_g + fit$b[, v] * Ag
       }
-      mv <- cbind(mv, curve_metrics(cv, sg, axis$start_doy))
+      mv <- cbind(mv, met(cv))
     }
     if (!is.null(fit)) bv <- fit$b[, v]
     metrics[[v]] <- mv
     coef[[v]] <- cbind(bv, gv)
   }
-  list(metrics = metrics, coef = coef, support = support)
+  out <- list(metrics = metrics, coef = coef, support = support)
+  if (!is.null(settings$drop_var) && length(settings$drop_var)) {
+    if (!exists("drops", inherits = FALSE)) drops <- list(doy = matrix(NA_real_, npix, ny),
+                                                          size = matrix(NA_real_, npix, ny), n = matrix(0, npix, ny))
+    out$drops <- drops_matrix(drops, ny)
+  }
+  out
+}
+
+# Internal: drops found in several variables merged per pixel-year: the earliest start; the size and
+# number of low observations of the first variable (in the order given) that has a drop
+merge_drops <- function(dl) {
+  out <- dl[[1]]
+  if (length(dl) > 1) for (x in dl[-1]) {
+    add <- is.na(out$doy) & !is.na(x$doy)
+    out$doy[add] <- x$doy[add]
+    out$size[add] <- x$size[add]
+    out$n[add] <- x$n[add]
+    both <- !is.na(out$doy) & !is.na(x$doy) & x$doy < out$doy
+    out$doy[both] <- x$doy[both]
+  }
+  out
+}
+
+# Internal: per season-year drop_doy, drop_size, drop_n as one pixel x (3 * years) matrix, as written
+# to drops.tif
+drops_matrix <- function(dd, ny) {
+  m <- matrix(NA_real_, nrow(dd$doy), 3 * ny)
+  for (y in seq_len(ny)) m[, (y - 1) * 3 + 1:3] <- cbind(dd$doy[, y], dd$size[, y], dd$n[, y])
+  m
+}
+
+# Internal: peaks of curves on the season grid, for curves of any shape (general mode): the number of
+# peaks (local maxima over +-7 grid points whose prominence, the drop to the lowest point between them
+# and a higher peak or the window edge, is at least min_prom of the curve's amplitude), the second
+# highest of them and its day, and the lowest point between the two highest peaks (the dry spell of a
+# bimodal year; the window minimum when there is one peak) and its day
+peak_metrics <- function(cv, sg, start_doy, min_prom = 0.25, half = 7) {
+  n <- nrow(cv)
+  ng <- ncol(cv)
+  out <- matrix(NA_real_, n, 5, dimnames = list(NULL, c("n_peaks", "peak2", "peak2_doy", "trough", "trough_doy")))
+  for (i in seq_len(n)) {
+    x <- cv[i, ]
+    if (anyNA(x)) next
+    amp <- max(x) - min(x)
+    if (!(amp > 0)) next
+    pad <- c(rep(-Inf, half), x, rep(-Inf, half))
+    mx <- x
+    for (o in seq_len(half)) mx <- pmax(mx, pad[half + seq_len(ng) - o], pad[half + seq_len(ng) + o])
+    cand <- which(x >= mx)
+    cand <- cand[!duplicated(x[cand])]
+    prom <- vapply(cand, function(j) {
+      hi <- which(x > x[j])
+      lft <- hi[hi < j]
+      rgt <- hi[hi > j]
+      lmin <- min(x[(if (length(lft)) max(lft) else 1):j])
+      rmin <- min(x[j:(if (length(rgt)) min(rgt) else ng)])
+      x[j] - max(lmin, rmin)
+    }, 0)
+    pk <- cand[prom >= min_prom * amp | x[cand] == max(x)]
+    pk <- pk[order(-x[pk])]
+    out[i, 1] <- length(pk)
+    if (length(pk) >= 2) {
+      out[i, 2] <- x[pk[2]]
+      out[i, 3] <- season_doy(sg[pk[2]], start_doy)
+      r <- sort(pk[1:2])
+      tj <- r[1] - 1 + which.min(x[r[1]:r[2]])
+    } else {
+      tj <- which.min(x)
+    }
+    out[i, 4] <- x[tj]
+    out[i, 5] <- season_doy(sg[tj], start_doy)
+  }
+  out
 }
 
 #' Fitted curves of one pixel

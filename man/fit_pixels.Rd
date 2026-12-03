@@ -20,6 +20,7 @@ fit_pixels(
   drop_recover = 20,
   drop_exclude = FALSE,
   drop_boost = 10,
+  events = TRUE,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -63,7 +64,10 @@ Kilpisjarvi scenes were predicted about equally well (NDVI best at 0.1, mARI at 
 fitting round, a run of at least \code{drop_min} kept observations of \code{drop_var} (default NDVI) more than
 \code{drop_k} robust residual scales of the pixel's fit below it, after at least \code{drop_pre} normal observations in the same
 season-year, is flagged (e.g. defoliation or frost damage) and written to \code{drops.tif}; the curves
-follow it unless \code{drop_exclude}. NULL \code{drop_var} for none.}
+follow it unless \code{drop_exclude}. NULL \code{drop_var} for none. In the general (additive) model
+(\code{timing = FALSE}), drops are searched in every variable of \code{drop_var} (e.g. \code{c("ndvi", "ndmi")}
+for fire scars and harvests) without the condition on normal greenness before the drop, and are
+only flagged.}
 
 \item{drop_recover}{A run of low observations after which the index recovers within this many days
 (two kept observations back near the level before the run) is not a drop but contamination that
@@ -79,6 +83,13 @@ times their weight against the smoothness and shrinkage of the pixel's own curve
 follows the abrupt drop instead of smearing it over weeks (default 10). Synthetic defoliation just
 after the NDVI peak (true season mean 0.442, peak 0.711): boost 1 gave 0.452 / 0.608, boost 10
 0.442 / 0.683.}
+
+\item{events}{Find abrupt surface changes (fire scars, harvests, clear-cuts, heavy grazing) as steps
+down in each pixel's NDMI departures from its stage-1 baseline that NIR shares and that persist in
+the next two observations, and write them per season-year to \code{events.tif} (\code{step_doy},
+\code{step_size} in NDMI units, \code{step_n}). Only flagged: the curves follow the observations either way.
+GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 \% of the pixels,
+other years 0-2 \%; Ampelonas (cropland): 40-75 \% every year.}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default
