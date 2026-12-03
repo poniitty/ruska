@@ -21,7 +21,8 @@ cluster_priors(
   min_info = 0.2,
   max_step = 10,
   max_rate_step = 0.1,
-  passes = 6,
+  passes = 12,
+  tol = 1,
   width = 10,
   typ_unimodal = c("ndvi", "nirv", "cire"),
   typ_valley = c("psri", "mari", "ari"),
@@ -96,9 +97,13 @@ are left out when the shifts are centred.}
 
 \item{max_rate_step}{Largest change of a rate in one pass (default 0.1).}
 
-\item{passes}{Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
-typical curves on observations aligned by the current shifts (curve registration), so that the
-typical curve has the shape of one season rather than the blurred mean of shifted seasons.}
+\item{passes}{Largest number of linearised passes for the shifts (default 12). Each pass refits the
+pixels' typical curves on observations aligned by the current shifts (curve registration), so that
+the typical curve has the shape of one season rather than the blurred mean of shifted seasons. The
+passes stop when no determined shift changes by more than \code{tol} days, followed by two final passes
+that also fit the non-timing variables (and keep updating the shifts, without extrapolation).}
+
+\item{tol}{Convergence tolerance (days) of the shifts (default 1).}
 
 \item{width}{Width (days) of the transition between spring and autumn around a pixel's peak.}
 

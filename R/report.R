@@ -165,7 +165,9 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
         if (length(mv)) {
           add_warn("Landscape shifts were still changing in the last pass: ",
                    paste0(c("spring", "autumn")[mv[, 2]], " ", yrs[mv[, 1]], " (", sprintf("%+.1f", l12[mv]),
-                          " d)", collapse = ", "), "; more passes (cluster_priors(passes = 9)) would settle them")
+                          " d)", collapse = ", "),
+                   if (isFALSE(priors$converged)) paste0("; the passes stopped at the limit (", priors$passes,
+                                                         "): raise cluster_priors(passes = )") else "")
         }
         cm <- apply(abs(last[-1, , 1:2, drop = FALSE]), 1, max)
         if (any(cm > 3)) {

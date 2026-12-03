@@ -357,6 +357,27 @@ ruska starts from snowman's output files.
   2019 (0.54-0.80), not with 2024 (0.1). Example pixels: flattened NDVI curves (peak ~0.55 vs 0.65-0.72)
   and PSRI without its summer minimum in 2023 (browning); full recovery, even above typical, in 2024. No
   drops flagged (damage before the peak), as expected: the signal is in the season-year curves.
+- Finishing the northern workflow (2026-12-03):
+  - Cluster priors run until the shifts settle: `cluster_priors(passes = 12, tol = 1)`: timing-only passes
+    until no determined shift changes by more than `tol` days (or passes - 2 are used), then two final
+    passes with all variables (shifts still updated, no extrapolation); `priors$converged`, `priors$passes`.
+    The every-3rd-pass extrapolation makes the jumps at passes 3 and 6 (Utsjoki: largest changes 10, 10, 7,
+    4.4, 3.9, 9.7, 1.6, 1.2, 0.5 d, converged at pass 9, 11 passes in all). The drifting elements at Utsjoki
+    were heath clusters' autumns in the outbreak years 2022-2023 (amplitude loss partly read as a shift).
+  - Screening in two passes (`screen_cube(passes = 2)`): observations flagged in the first pass are left
+    out of the neighbour means of the second, so that runs of contaminated scenes do not hide each other.
+    Varanger: 0.9 % fewer kept observations; those removed only by pass 2 have blue +0.82, NDVI -0.60,
+    PSRI -0.58, mARI -0.78 baseline scales (kept: -0.30, +0.25, +0.05, +0.14), i.e. contamination.
+    Synthetic: clean kept 95.34 -> 95.29 %, thin cloud kept 1.06 -> 0.98 %. It does not catch the August
+    2020 haze run at Varanger (13-17 Aug, kept obs -7..-11 %): landscape-mean NDVI -1.6..-2.1 baseline
+    scales but blue only +0.4..+0.7 (normal range up to 1.2), and per observation the departures stay
+    under the thresholds; a scene- or area-level NDVI test would also catch the onset of real large drops
+    (defoliation), so it is left open (the drop recovery rule keeps it from being flagged as a drop).
+  - `tune_smoothing()`: lambda per variable from held-out scenes on evenly spaced row blocks (default about
+    4000 px, 10 % of the season's scenes; honest when the priors left those scenes out), production fits
+    (robust, drops); the stiffest candidate within `tol` 1 % of the best held-out RMSE. Saved as
+    smoothing.rds; `fit_pixels(lambda = NULL)` (now the default) uses it, otherwise
+    c(100, psri = 3, mari = 10, ari = 10).
 - Roihu run times: a fit of a full 5 km site took hours when the 8 workers got 12-27 % CPU each on a
   shared node (load 330); per block, measured here, 750 px x 1027 scenes took 44 s (55-61 s with 20
   draws) and 1.0 GB at memmax 1. `screen_cube()` / `fit_pixels()` print progress with time left.
