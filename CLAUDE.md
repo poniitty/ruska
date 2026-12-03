@@ -408,6 +408,30 @@ ruska starts from snowman's output files.
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
   autumn landscape shifts still moved at pass 6 (2015 -1.7 d, 2021 +1.3 d; spring <= 0.2 d).
 
+- Global test sites (2026-12-03, release `global` of poniitty/ruska-testdata, 9 cubes of 100 x 100 px:
+  Ambanizana (Madagascar rainforest), Ampelonas (Greek cropland), GoldenGate (South African grassland, fires),
+  GreenMountain (Vermont deciduous), Lesotho (afroalpine grassland), Oulanka (boreal conifer/mire),
+  Palermo (Mediterranean grass/shrub), Saguaro (Sonoran dryland), Serengeti (savanna). Maintainer: no
+  vegetated surface is excluded; a natural/tundra mode (the timing model) plus a general mode that follows
+  any curve shape (multiple peaks, harvests, burns), less precisely; trend work later uses natural areas.
+  - Clear (SCL 4/5) share of pixel-dates: Ambanizana 0.31 (~7.5 kept obs per pixel-year, all months),
+    Oulanka 0.40 (none Dec-Jan), GreenMountain 0.57, others 0.72-0.89 (Palermo 72 kept obs per pixel-year).
+    SCL marks 6.6 % of Ambanizana pixel-dates snow (false; lowland tropics).
+  - Season axis: at 7 sites there is no observation gap; the old rule then took the 5-day bin with the
+    fewest kept observations (the cloudy wet season, i.e. the green peak, in the tropics) and could
+    return day 368. Now `season_axis(min_gap = 30)`: gap centre if the gap is >= 30 d, else the minimum
+    of the median stage-1 NDVI baseline (`greenness_minimum()`); `axis$rule`. Starts: Ambanizana 341,
+    Ampelonas 235, GoldenGate 245, GreenMountain 92, Lesotho 245, Palermo 186 (winter-green season inside
+    one season-year), Saguaro 183, Serengeti 232; northern sites unchanged (gap).
+  - Priors with the new axis: Palermo converged (pass 8, 1154 scenes; 2 workers x memmax 1.5 crashed a
+    worker, 1 worker x 2.5 ran); Serengeti did not converge in 12 passes (landscape spring shifts -38..+34 d,
+    steps capped at 10 d: rain-driven green-up varies by more than a month, beyond the linearised shift).
+  - Crude decomposition of pixel-year departures from the stage-1 baseline (NDVI, in-window, weighted LS
+    on -base' (shift) and base - floor (amplitude)): SD of the landscape-year median shift 9-12 d at
+    Serengeti, GoldenGate, Lesotho, Saguaro vs 5.6-5.9 d at Kilpisjarvi, Varanger, Utsjoki; 2.5-3.6 d at
+    Ambanizana, Ampelonas, GreenMountain; amplitude factor SD 0.44 at Saguaro (pulses), 0.03 GreenMountain.
+    R2 values did not separate the regimes (noise and blurred baselines dominate), so the site diagnosis
+    needs fitted typical curves, not stage-1 baselines.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening

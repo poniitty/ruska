@@ -30,18 +30,23 @@
 
 #' Season-years of a screened cube
 #'
-#' Defines the season-years of a landscape from the timing of its kept observations: each season-year
-#' starts in the middle of the longest period of the year without kept observations (5-day bins with
-#' less than 1 % of the busiest bin), e.g. mid-winter in snowy landscapes, so that no growing season is
-#' cut in two (also in the Southern Hemisphere). A season-year is labelled with the calendar year in
-#' which it starts.
+#' Defines the season-years of a landscape so that no growing season is cut in two (in either
+#' hemisphere). Where the year has a long period without kept observations (at least `min_gap` days of
+#' 5-day bins with less than 1 % of the busiest bin; the snowy or polar-night winter), each season-year
+#' starts in its middle. Elsewhere (observations all year: tropics, drylands, Mediterranean climates)
+#' it starts on the day of the landscape's lowest greenness: the minimum of the median stage-1 NDVI
+#' baseline over the pixels (the gap rule alone would put the start at the cloudiest time of the year,
+#' which in the tropics is the green peak). A season-year is labelled with the calendar year in which
+#' it starts.
 #'
 #' @param cube A screened `ruska_cube` (see [screen_cube()]).
-#' @return A list: `start_doy` (day of year on which season-years start), `season_year` and `s` (the
-#'   season-year and the day within it, 1-366, of every scene), `window` (days within the season-year
-#'   covering 96 % of the kept observations of the landscape, used for the metrics) and `years`.
+#' @param min_gap Shortest period without observations (days) that defines the start (default 30).
+#' @return A list: `start_doy` (day of year on which season-years start), `rule` ("gap" or
+#'   "greenness"), `season_year` and `s` (the season-year and the day within it, 1-366, of every
+#'   scene), `window` (days within the season-year covering 96 % of the kept observations of the
+#'   landscape, used for the metrics) and `years`.
 #' @export
-season_axis <- function(cube) {
+season_axis <- function(cube, min_gap = 30) {
   cube <- open_cube(cube)
   sc <- utils::read.csv(file.path(cube$dir, "screen_scenes.csv"))
   doy <- cube$scenes$doy
@@ -59,15 +64,45 @@ season_axis <- function(cube) {
       best_end <- i
     }
   }
-  centre <- if (best > 0) best_end - (best - 1) / 2 else which.min(cnt)
-  start_doy <- round(((centre - 1) %% nb) * bin + bin / 2 + 1)
+  start_doy <- NA
+  rule <- "gap"
+  if (best * bin >= min_gap) {
+    centre <- best_end - (best - 1) / 2
+    start_doy <- ((centre - 1) %% nb) * bin + bin / 2 + 1
+  } else {
+    start_doy <- greenness_minimum(cube)
+    rule <- "greenness"
+    if (is.na(start_doy)) {
+      start_doy <- (which.min(cnt) - 1) * bin + bin / 2 + 1
+      rule <- "fewest observations"
+    }
+  }
+  start_doy <- ((round(start_doy) - 1) %% 365) + 1
   shifted <- cube$scenes$date - (start_doy - 1)
   sy <- as.integer(format(shifted, "%Y"))
   s <- as.integer(format(shifted, "%j"))
   w <- sc$n_kept
   ss <- rep(s, round(w / max(1, max(w)) * 2000))
   window <- if (length(ss)) round(stats::quantile(ss, c(0.02, 0.98), names = FALSE)) else c(1, 366)
-  list(start_doy = start_doy, season_year = sy, s = s, window = window, years = sort(unique(sy[w > 0])))
+  list(start_doy = start_doy, rule = rule, season_year = sy, s = s, window = window,
+       years = sort(unique(sy[w > 0])))
+}
+
+# Internal: day of year of the landscape's lowest greenness, the minimum of the median stage-1 NDVI
+# baseline over (up to 20 000 evenly spaced) pixels; NA without an NDVI baseline
+greenness_minimum <- function(cube, max_cells = 20000) {
+  f <- file.path(cube$dir, "baseline.tif")
+  if (!file.exists(f)) return(NA)
+  r <- terra::rast(f)
+  cn <- grep("^ndvi_c[0-9]+$", names(r), value = TRUE)
+  if (!length(cn)) return(NA)
+  n <- terra::ncell(r)
+  cells <- unique(round(seq(1, n, length.out = min(n, max_cells))))
+  cf <- as.matrix(terra::extract(r[[cn]], cells))
+  cf <- cf[stats::complete.cases(cf), , drop = FALSE]
+  if (!nrow(cf)) return(NA)
+  med <- apply(cf %*% t(cyclic_basis(1:365, ncol(cf))), 2, stats::median)
+  which.min(med)
 }
 
 # Internal: day of year of days s within season-years starting on start_doy

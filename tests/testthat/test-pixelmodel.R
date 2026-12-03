@@ -15,6 +15,18 @@ test_that("season-years start in the unobserved winter and the window covers the
   expect_equal(length(ax$season_year), nrow(test_cube$scenes))
 })
 
+test_that("without a winter gap season-years start at the landscape's lowest greenness", {
+  ax <- season_axis(test_cube)
+  expect_equal(ax$rule, "gap")
+  # forcing the greenness rule (as at sites observed all year): the start is the minimum of the median
+  # NDVI baseline, a winter day on the synthetic site, and a valid day of year
+  axg <- season_axis(test_cube, min_gap = 1000)
+  expect_equal(axg$rule, "greenness")
+  expect_equal(axg$start_doy, ruska:::greenness_minimum(test_cube))
+  expect_true(axg$start_doy >= 1 && axg$start_doy <= 365)
+  expect_true(axg$start_doy < 140 || axg$start_doy > 280)
+})
+
 test_that("the season-year basis is a partition of unity and the banded solver is exact", {
   X <- year_basis(seq(1, 366, by = 5), 20)
   expect_equal(rowSums(X), rep(1, nrow(X)))
