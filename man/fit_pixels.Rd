@@ -7,7 +7,7 @@
 fit_pixels(
   cube,
   vars = NULL,
-  lambda = c(100, psri = 3, mari = 10, ari = 10),
+  lambda = NULL,
   mu = 0.1,
   rho = 10,
   timing = NULL,
@@ -39,7 +39,8 @@ fit_pixels(
 \item{lambda, mu}{Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
 \code{g_y}, in units of observation precision (see \code{\link[=calibrate_pixel_model]{calibrate_pixel_model()}}): single values, or named
 vectors by variable whose unnamed element is the default of the others, e.g.
-\code{c(100, psri = 3)}. The default \code{lambda} lets the colour indices follow their sharp autumn peaks and
+\code{c(100, psri = 3)}. \code{lambda = NULL} (default) takes the values chosen by \code{\link[=tune_smoothing]{tune_smoothing()}} for the
+site, if it was run, and otherwise \code{c(100, psri = 3, mari = 10, ari = 10)}. These defaults let the colour indices follow their sharp autumn peaks and
 spring declines: with 100 for every index (the earlier default) the PSRI curves of Varanger stayed
 below well-observed autumn peaks (held-out scenes: PSRI RMSE 0.0399 at 100, 0.0387 at 3; mARI 0.601
 at 100, 0.603 at 10). NDVI predicted held-out scenes about equally well at 30 (0.0418 vs 0.0419), but

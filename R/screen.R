@@ -76,6 +76,9 @@ signature_codes <- c(11L, 12L, 15L)
 #'   `screen_scenes.csv` (share of contamination signatures, mean transient blue residual of the kept
 #'   observations). They are for information: the flags applied are local ([read_screen()]).
 #' @param qa_args List of arguments for [qa_classes()].
+#' @param passes Passes of the transient tests (default 2): flagged observations are left out of the
+#'   neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide
+#'   itself. 1 gives the single pass of earlier versions.
 #' @param water_max,water_buffer Water pixels: pixels classed as water in at least `water_max` of their
 #'   clear snow-free observations, and the pixels within `water_buffer` pixels of them (shore mixels),
 #'   are left out of all later stages (see [water_mask()]).
@@ -89,7 +92,7 @@ signature_codes <- c(11L, 12L, 15L)
 screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
-                        water_buffer = 1, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
+                        water_buffer = 1, passes = 2, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -104,7 +107,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
                    uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
                    scene_max_flag = scene_max_flag,
-                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25)
+                   scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes)
 
   ns <- nrow(cube$scenes)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
@@ -205,39 +208,53 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   fit <- fit_baseline(Y, w0, doy, screen_vars = c(screen_bands, "ndvi"), k = k, lambda = settings$lambda,
                       kappa = settings$kappa)
 
-  # transient standardised residuals
+  # transient standardised residuals. Neighbours that a pass flags are left out of the next pass's
+  # neighbour means: in a run of contaminated scenes (multi-day haze at Varanger, 13-17 August 2020) the
+  # contaminated observations are each other's neighbours, which hides their departures
   X <- cyclic_basis(doy, k)
   N <- abs(outer(dates, dates, "-")) <= settings$window
   diag(N) <- FALSE
   wn <- fit$w * (cls_c == 1L)
-  den <- wn %*% N
-  tres <- list()
-  for (v in c(screen_bands, "ndvi")) {
-    z <- (Y[[v]] - fit$coef[[v]] %*% t(X)) / fit$scale[, v]
-    z0 <- z
-    z0[is.na(z0)] <- 0
-    zn <- ((wn * z0) %*% N) / den
-    zn[!is.finite(zn)] <- 0
-    tres[[v]] <- z - zn
-  }
+  zs <- list()
+  for (v in c(screen_bands, "ndvi")) zs[[v]] <- (Y[[v]] - fit$coef[[v]] %*% t(X)) / fit$scale[, v]
   f <- ifelse(cls_c == 2L, settings$uncertain_factor, 1)
-  tb <- tres$B02
-  bright <- tb > settings$k_bright * f & (tres$ndvi < 0 | tb > 2 * settings$k_bright * f)
-  dark <- tres$B08 < -settings$k_dark * f & tres$B11 < -settings$k_dark * f
-  # blue far below the baseline is over-correction only if NIR and SWIR are not darkened too: a
-  # shadow lowers all bands and is coded dark
-  overcorr <- low_blue | (tb < -settings$k_bright * f & !(dark %in% TRUE))
-  # the combined departure only where there are trusted neighbours in time: the first observations after
-  # snowmelt have none and would be judged against the pooled baseline alone, which mixes early and
-  # late years
-  supported <- den >= 1.5
-  dcomb <- sqrt((tres$B02^2 + tres$B08^2 + tres$B11^2 + tres$ndvi^2) / 4)
-  other <- dcomb > settings$k_other * f & supported
+  passes <- if (is.null(settings$passes)) 2 else settings$passes
+  flag_prev <- NULL
+  for (pass in seq_len(passes)) {
+    wp <- if (is.null(flag_prev)) wn else wn * !flag_prev
+    den <- wp %*% N
+    tres <- list()
+    for (v in c(screen_bands, "ndvi")) {
+      z0 <- zs[[v]]
+      z0[is.na(z0)] <- 0
+      zn <- ((wp * z0) %*% N) / den
+      zn[!is.finite(zn)] <- 0
+      tres[[v]] <- zs[[v]] - zn
+    }
+    tb <- tres$B02
+    bright <- tb > settings$k_bright * f & (tres$ndvi < 0 | tb > 2 * settings$k_bright * f)
+    dark <- tres$B08 < -settings$k_dark * f & tres$B11 < -settings$k_dark * f
+    # blue far below the baseline is over-correction only if NIR and SWIR are not darkened too: a
+    # shadow lowers all bands and is coded dark
+    overcorr <- low_blue | (tb < -settings$k_bright * f & !(dark %in% TRUE))
+    # the combined departure only where there are trusted neighbours in time: the first observations
+    # after snowmelt have none and would be judged against the pooled baseline alone, which mixes early
+    # and late years
+    supported <- den >= 1.5
+    dcomb <- sqrt((tres$B02^2 + tres$B08^2 + tres$B11^2 + tres$ndvi^2) / 4)
+    other <- dcomb > settings$k_other * f & supported
+    bright[is.na(bright)] <- FALSE
+    dark[is.na(dark)] <- FALSE
+    other[is.na(other)] <- FALSE
+    overcorr[is.na(overcorr)] <- FALSE
+    if (!is.null(flag_prev)) {
+      # flags of earlier passes stay (an observation's own departure only grows when contaminated
+      # neighbours leave its neighbour mean)
+      other[flag_prev & !(bright | dark | other | overcorr)] <- TRUE
+    }
+    flag_prev <- bright | dark | other | overcorr
+  }
   ev <- cls_c > 0L
-  bright[is.na(bright)] <- FALSE
-  dark[is.na(dark)] <- FALSE
-  other[is.na(other)] <- FALSE
-  overcorr[is.na(overcorr)] <- FALSE
   cc <- matrix(0L, npix, length(cols))
   cc[ev] <- cls_c[ev]
   cc[ev & other] <- 13L

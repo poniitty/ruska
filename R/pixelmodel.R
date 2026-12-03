@@ -420,9 +420,12 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
-#' @param passes Number of linearised passes for the shifts (default 6). Each pass refits the pixels'
-#'   typical curves on observations aligned by the current shifts (curve registration), so that the
-#'   typical curve has the shape of one season rather than the blurred mean of shifted seasons.
+#' @param passes Largest number of linearised passes for the shifts (default 12). Each pass refits the
+#'   pixels' typical curves on observations aligned by the current shifts (curve registration), so that
+#'   the typical curve has the shape of one season rather than the blurred mean of shifted seasons. The
+#'   passes stop when no determined shift changes by more than `tol` days, followed by two final passes
+#'   that also fit the non-timing variables (and keep updating the shifts, without extrapolation).
+#' @param tol Convergence tolerance (days) of the shifts (default 1).
 #' @param width Width (days) of the transition between spring and autumn around a pixel's peak.
 #' @param min_n Smallest (weighted) number of observations of a cluster in a scene for the scene to
 #'   be used.
@@ -447,7 +450,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, rates = FALSE, rate_sd = 0.3, timing_scenes = 1,
                            cluster_scenes = 3,
-                           min_info = 0.2, max_step = 10, max_rate_step = 0.1, passes = 6, width = 10,
+                           min_info = 0.2, max_step = 10, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4,
                            level_amplitude = c("ndvi", "nirv", "ndmi", "cire"), robust_level = TRUE,
@@ -476,8 +479,10 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   on.exit(restore(), add = TRUE)
   par <- future::nbrOfWorkers() > 1
   if (!timing) passes <- 1
+  passes <- max(passes, if (timing) 3 else 1)
   message("Cluster priors: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows (",
-          sum(blocks$nrows) * cube$meta$ncol, " pixels), ", passes, if (passes > 1) " passes" else " pass")
+          sum(blocks$nrows) * cube$meta$ncol, " pixels), ",
+          if (passes > 1) paste0("up to ", passes, " passes (until the shifts change by < ", tol, " d)") else "1 pass")
   # timing parameters: spring and autumn shifts (days), with rates also spring and autumn rates
   nt <- if (timing && rates) 4 else 2
   D <- lapply(vars, function(v) array(0, c(ncl + 1, ny, nt)))
@@ -501,9 +506,16 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            window = axis$window),
               robust = typ_robust)
   t_start <- Sys.time()
-  for (pass in seq_len(passes)) {
-    # the shifts need only the timing variables; the others' level curves only the final pass
-    pv <- if (timing && pass < passes - 1) timing_vars else vars
+  # passes with the timing variables until the shifts settle (or passes - 2 are used), then two final
+  # passes with all variables; without timing one pass
+  final_left <- if (timing) NA else 1
+  pass <- 0
+  converged <- !timing
+  repeat {
+    pass <- pass + 1
+    final <- !is.na(final_left)
+    # the shifts need only the timing variables; the others' level curves only the final passes
+    pv <- if (timing && !final) timing_vars else vars
     parts <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
       if (par) limit_gdal_cache()
       prior_block_stats(cube, blocks$row[b], blocks$nrows[b], pv, ss, axis, ncl, D, timing, width,
@@ -581,7 +593,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
           step[osc] <- step[osc] / 2
           # the registration converges linearly (each step a roughly constant fraction of the previous
           # one): every third pass, jump to the extrapolated limit, with one ratio for the landscape
-          if (pass %% 3 == 0) {
+          if (pass %% 3 == 0 && !final) {
             info <- est[[v]]$info
             rel <- sweep(info, c(1, 3), apply(info, c(1, 3), stats::median), "/")
             ok <- !osc & prev != 0 & is.finite(rel) & rel >= 0.5
@@ -593,26 +605,41 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
         est[[v]]$D <- D[[v]] + step
       }
       for (v in setdiff(vars, timing_vars)) est[[v]]$D <- est[[timing_vars[1]]]$D
-      chg <- max(sapply(timing_vars, function(v) max(abs((est[[v]]$D - D[[v]])[, , 1:2]))))
+      chg <- max(sapply(timing_vars, function(v) {
+        dd <- abs((est[[v]]$D - D[[v]])[, , 1:2, drop = FALSE])
+        dd[!est[[v]]$determined[, , 1:2, drop = FALSE]] <- 0
+        max(dd)
+      }))
       chg_r <- if (nt >= 4) max(sapply(timing_vars, function(v) max(abs((est[[v]]$D - D[[v]])[, , 3:4])))) else NA
       history[[pass]] <- lapply(est, `[[`, "D")
       for (v in vars) D[[v]] <- est[[v]]$D
-      message("  pass ", pass, " of ", passes, ": largest change of a cluster shift ", round(chg, 1), " days",
+      message("  pass ", pass, if (final) " (final)", ": largest change of a cluster shift ", round(chg, 1), " days",
               if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)), " (",
               format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
+      if (!final && chg < tol) converged <- TRUE
+      if (!final && (converged || pass >= passes - 2)) final_left <- 3
     }
+    if (!is.na(final_left)) {
+      final_left <- final_left - 1
+      if (final_left == 0) break
+    }
+  }
+  if (timing && !converged) {
+    message("  the shifts had not settled to < ", tol, " d in ", passes - 2, " passes; see site_report()")
   }
   priors <- list(axis = axis, k = k, k_level = k_level, vars = vars, n_clusters = ncl, amplitude = amplitude,
                  coef = lapply(est, `[[`, "coef"), timing = if (timing) D else NULL,
                  offset = offsets, scene_var = if (scene_offsets) svar else NULL,
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
                  info = if (timing) lapply(est, `[[`, "info") else NULL, history = history,
+                 converged = converged, passes = pass,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
                                  typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
                                  timing_scenes = timing_scenes,
                                  cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step,
+                                 passes = passes, tol = tol,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
                                  screen_args = screen_args), created = Sys.time())
   saveRDS(priors, file.path(cube$dir, "priors.rds"))
@@ -1033,7 +1060,8 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param lambda,mu Smoothness and shrinkage (towards the prior) of the pixels' own season-year curves
 #'   `g_y`, in units of observation precision (see [calibrate_pixel_model()]): single values, or named
 #'   vectors by variable whose unnamed element is the default of the others, e.g.
-#'   `c(100, psri = 3)`. The default `lambda` lets the colour indices follow their sharp autumn peaks and
+#'   `c(100, psri = 3)`. `lambda = NULL` (default) takes the values chosen by [tune_smoothing()] for the
+#'   site, if it was run, and otherwise `c(100, psri = 3, mari = 10, ari = 10)`. These defaults let the colour indices follow their sharp autumn peaks and
 #'   spring declines: with 100 for every index (the earlier default) the PSRI curves of Varanger stayed
 #'   below well-observed autumn peaks (held-out scenes: PSRI RMSE 0.0399 at 100, 0.0387 at 3; mARI 0.601
 #'   at 100, 0.603 at 10). NDVI predicted held-out scenes about equally well at 30 (0.0418 vs 0.0419), but
@@ -1080,7 +1108,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param workers Number of parallel workers.
 #' @return The cube, invisibly.
 #' @export
-fit_pixels <- function(cube, vars = NULL, lambda = c(100, psri = 3, mari = 10, ari = 10), mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
+fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
@@ -1099,6 +1127,17 @@ fit_pixels <- function(cube, vars = NULL, lambda = c(100, psri = 3, mari = 10, a
   k <- priors$k
   years <- axis$years
   ny <- length(years)
+  if (is.null(lambda)) {
+    sf <- file.path(cube$dir, "smoothing.rds")
+    if (file.exists(sf)) {
+      tuned <- readRDS(sf)$lambda
+      lambda <- c(100, psri = 3, mari = 10, ari = 10)
+      lambda[names(tuned)] <- tuned
+      message("Smoothness from tune_smoothing(): ", paste(names(tuned), tuned, sep = " ", collapse = ", "))
+    } else {
+      lambda <- c(100, psri = 3, mari = 10, ari = 10)
+    }
+  }
   pen <- year_penalties(k, lambda, mu, vars)
   sg <- seq(axis$window[1], axis$window[2], by = step)
   if (is.null(timing)) timing <- !is.null(priors$timing)
@@ -1338,6 +1377,127 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
     curves$drop_size <- unname(dv[paste0(curves$season_year, "_drop_size")])
   }
   list(curves = curves, obs = obs)
+}
+
+#' Tune the smoothness of the pixel models on held-out scenes
+#'
+#' Chooses the smoothness `lambda` of the pixels' own season-year curves for every variable from the data
+#' of the site: on evenly spaced blocks of rows, whole scenes are held out, the timing pixel models are
+#' fitted as [fit_pixels()] fits them (robust weights, drops) with each candidate `lambda`, and the
+#' held-out observations are predicted. Per variable the stiffest candidate whose held-out RMSE is within
+#' `tol` of the best is taken: smooth curves unless the data clearly ask for more detail. The rows of
+#' `rmse` for the `fixed` variables show their errors at their fixed value. The result is
+#' saved as smoothing.rds and used by [fit_pixels()] when its `lambda` is left NULL.
+#'
+#' The noise and seasonal shapes of the indices differ between sites, so smoothness tuned at one site
+#' need not suit another: held-out PSRI RMSE fell from 0.0365 (lambda 300) to 0.0359 (1) at Varanger, but
+#' rose from 0.0284 (300) to 0.0304 (1) at Kilpisjarvi.
+#'
+#' @param cube A `ruska_cube` with cluster priors (with timing).
+#' @param vars Variables (default: those of the priors).
+#' @param lambda Candidate values.
+#' @param mu Shrinkage of the own curves (as in [fit_pixels()]).
+#' @param scenes Scenes to hold out. Default: those the priors left out (`cluster_priors(exclude_scenes =
+#'   )`), which gives honest errors; otherwise `share` of the season's scenes ([holdout_scenes()]), which
+#'   the priors have seen. The cluster level curves are smooth (knots about 17 days apart), so this leak is
+#'   small and the same for every candidate, but the errors are then a little optimistic.
+#' @param share Share of scenes held out when `scenes` is NULL and the priors left none out.
+#' @param n_pixels About this many pixels are used, in blocks of `block_rows` rows.
+#' @param block_rows Rows per block.
+#' @param fixed Variables kept at a given `lambda` (default NDVI at 100): NDVI's round-1 fit is also the
+#'   basis of drop detection, and a more flexible NDVI curve absorbs part of abrupt drops (synthetic
+#'   defoliation detected in 117 instead of 159 of 166 pixels at 30); its held-out error is flat over
+#'   lambda at the test sites (Varanger 0.0434-0.0437, Kilpisjarvi 0.0328-0.0333 over 1-300).
+#' @param tol Relative tolerance: the largest `lambda` within `tol` (default 0.005) of the smallest
+#'   held-out RMSE is chosen. Held-out errors are dominated by scene noise and change by only a few per
+#'   cent over the candidates, so a larger tolerance picks the stiffest candidate almost everywhere.
+#' @param save Save the result as smoothing.rds in the cube folder.
+#' @param workers Parallel workers (one block each).
+#' @param seed Random seed for the held-out scenes.
+#' @return A list: `lambda` (chosen value per variable), `rmse` (held-out RMSE, candidates x variables),
+#'   `n` (held-out observations per variable), `scenes`, `honest` (whether the priors left those scenes
+#'   out), `settings`; invisibly when saved.
+#' @export
+tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), mu = 0.1, fixed = c(ndvi = 100),
+                           scenes = NULL, share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.005, save = TRUE,
+                           workers = 1, seed = 1) {
+  cube <- open_cube(cube)
+  pf <- file.path(cube$dir, "priors.rds")
+  if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
+  priors <- readRDS(pf)
+  if (is.null(priors$timing)) stop("tune_smoothing() needs priors with timing shifts", call. = FALSE)
+  ss <- read_screening(cube)
+  if (is.null(vars)) vars <- priors$vars
+  axis <- priors$axis
+  k <- priors$k
+  honest <- is.null(scenes) && length(priors$settings$exclude_scenes) > 0
+  if (is.null(scenes)) {
+    scenes <- if (honest) priors$settings$exclude_scenes else holdout_scenes(cube, share, seed)
+  }
+  lambda <- sort(unique(lambda))
+  nb <- max(1, min(floor(cube$meta$nrow / block_rows), ceiling(n_pixels / (block_rows * cube$meta$ncol))))
+  starts <- unique(round(seq(1, cube$meta$nrow - block_rows + 1, length.out = nb + 2)[-c(1, nb + 2)]))
+  if (!length(starts)) starts <- 1
+  dset <- list(var = "ndvi", k = 3.5, min_n = 3, pre = 2, recover = 20, exclude = FALSE, boost = 10)
+  if (!"ndvi" %in% vars) dset <- NULL
+  width <- if (is.null(priors$settings$width)) 10 else priors$settings$width
+  message("Tuning smoothness: ", length(starts), " blocks of ", block_rows, " rows, ", length(scenes),
+          " held-out scenes", if (!honest) " (seen by the priors)", ", lambda ", paste(lambda, collapse = "/"))
+  old_cache <- limit_gdal_cache()
+  on.exit(terra::gdalCache(old_cache), add = TRUE)
+  restore <- set_workers(workers)
+  on.exit(restore(), add = TRUE)
+  par <- future::nbrOfWorkers() > 1
+  parts <- future.apply::future_lapply(starts, function(r0) {
+    if (par) limit_gdal_cache()
+    nr <- min(block_rows, cube$meta$nrow - r0 + 1)
+    d <- pm_block_data(cube, r0, nr, vars, ss, priors$settings$uncertain_weight, priors$settings$screen_args)
+    sse <- matrix(0, length(lambda), length(vars), dimnames = list(NULL, vars))
+    n <- stats::setNames(numeric(length(vars)), vars)
+    if (!length(d$cols)) return(list(sse = sse, n = n))
+    cols <- d$cols
+    sy <- axis$season_year[cols]
+    jy <- lapply(axis$years, function(y) which(sy == y))
+    Xy <- lapply(jy, function(j) year_basis(axis$s[cols][j], k))
+    Xb <- cyclic_basis(cube$scenes$doy[cols], ss$k)
+    inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
+    hcol <- cols %in% scenes
+    ho <- d$w > 0 & matrix(hcol & inwin, d$npix, length(cols), byrow = TRUE)
+    yfull <- lapply(vars, function(v) {
+      d$z[[v]] * d$scale[, v] + d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
+    })
+    names(yfull) <- vars
+    dh <- d
+    dh$w[, hcol] <- 0
+    for (li in seq_along(lambda)) {
+      pen <- year_penalties(k, c(lambda[li], fixed[intersect(names(fixed), vars)]), mu, vars)
+      fit <- pm_fit_timing(dh, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, 10,
+                           typ = priors$settings$typ, rho_tau = 10, own_sd = 5, robust = TRUE, width = width,
+                           keep_pred = TRUE, drops = dset)
+      for (v in vars) sse[li, v] <- sum(((yfull[[v]] - fit$pred[[v]])[ho])^2, na.rm = TRUE)
+    }
+    for (v in vars) n[v] <- sum(ho & is.finite(yfull[[v]]))
+    list(sse = sse, n = n)
+  }, future.seed = TRUE)
+  sse <- Reduce(`+`, lapply(parts, `[[`, "sse"))
+  n <- Reduce(`+`, lapply(parts, `[[`, "n"))
+  rmse <- sqrt(sweep(sse, 2, pmax(n, 1), "/"))
+  rownames(rmse) <- lambda
+  chosen <- vapply(vars, function(v) {
+    if (v %in% names(fixed)) return(unname(fixed[[v]]))
+    ok <- rmse[, v] <= min(rmse[, v]) * (1 + tol)
+    max(lambda[ok])
+  }, numeric(1))
+  out <- list(lambda = chosen, rmse = rmse, n = n, scenes = scenes, honest = honest,
+              settings = list(mu = mu, tol = tol, fixed = fixed, n_pixels = n_pixels, block_rows = block_rows,
+                              rows = starts),
+              created = Sys.time())
+  message("Chosen lambda: ", paste(vars, chosen, sep = " ", collapse = ", "))
+  if (save) {
+    saveRDS(out, file.path(cube$dir, "smoothing.rds"))
+    return(invisible(out))
+  }
+  out
 }
 
 #' Scenes to hold out for validation
