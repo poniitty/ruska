@@ -27,9 +27,9 @@ test_that("without a winter gap season-years start at the landscape's lowest gre
   expect_true(axg$start_doy < 140 || axg$start_doy > 280)
 })
 
-test_that("diagnose_site suggests the natural mode for the synthetic tundra site", {
+test_that("diagnose_site suggests the seasonal mode for the synthetic tundra site", {
   x <- diagnose_site(test_cube, n_rows = 5, save = FALSE)
-  expect_equal(x$mode, "natural")
+  expect_equal(x$mode, "seasonal")
   expect_true(all(c("cluster", "pixels", "snr", "multi", "steps", "mode") %in% names(x$clusters)))
 })
 
@@ -383,4 +383,13 @@ test_that("clusters in the general mode get no timing and still get curves", {
   expect_true(all(abs(m[cl %in% 1, "2021_spring_shift"]) < 0.1, na.rm = TRUE))
   expect_true(mean(is.finite(m[cl %in% 1, "2021_peak"])) > 0.9)
   expect_true(all(c("2021_n_peaks", "2022_trough_doy") %in% colnames(m)))
+})
+
+test_that("the cached screening codes equal the computed ones and go stale with the screening", {
+  cache_screen(test_cube)
+  a <- read_screen(test_cube, 5, 4, cache = FALSE)
+  b <- read_screen(test_cube, 5, 4)
+  expect_identical(a, b)
+  expect_null(ruska:::screen_cache_valid(test_cube, list(local = TRUE, radius = 600, max_share = 0.5, min_eval = 30,
+                                                         local_blue = 1, scene_share = 0.8, scene_blue = 2)))
 })

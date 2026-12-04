@@ -362,6 +362,8 @@ decode_tblue <- function(v) ifelse(v == 0 | is.na(v), NA_real_, (v - 128) / 20)
 #'   neighbourhood (default 1); NA disables. Needs the file `tblue.tif` written by [screen_cube()]
 #'   (screenings made before it was added are not blue-flagged; re-run `screen_cube()`).
 #' @param scene_share,scene_blue Thresholds for flagging whole scenes (defaults 0.8 and 2); NA disables.
+#' @param cache Use the cache of final codes written by [cache_screen()] when it exists, is newer than
+#'   the screening and the water mask, and was made with the same arguments (default `TRUE`).
 #' @param detail Give the area flags separate codes instead of 14: 17 local share of contamination
 #'   signatures, 18 local blue, 19 whole scene (for diagnostics, see [screen_summary()]).
 #' @return A pixel x scene integer matrix of codes: 0 rejected by the quality layers, 1 clear and kept,
@@ -371,10 +373,23 @@ decode_tblue <- function(v) ifelse(v == 0 | is.na(v), NA_real_, (v - 128) / 20)
 #'   1 and 2 are the ones to use.
 #' @export
 read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300, max_share = 0.5,
-                        min_eval = 30, local_blue = 1, scene_share = 0.8, scene_blue = 2, detail = FALSE) {
+                        min_eval = 30, local_blue = 1, scene_share = 0.8, scene_blue = 2, detail = FALSE,
+                        cache = TRUE) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "screen.tif")
   if (!file.exists(f)) stop("No screening in ", cube$dir, ". Run screen_cube() first.", call. = FALSE)
+  if (cache && !detail) {
+    args <- list(local = local, radius = radius, max_share = max_share, min_eval = min_eval,
+                 local_blue = local_blue, scene_share = scene_share, scene_blue = scene_blue)
+    cc <- screen_cache_valid(cube, args)
+    if (!is.null(cc)) {
+      if (is.null(nrows)) nrows <- cube$meta$nrow - row + 1
+      m <- terra::values(terra::rast(cc), row = row, nrows = nrows, mat = TRUE)
+      dimnames(m) <- NULL
+      storage.mode(m) <- "integer"
+      return(m)
+    }
+  }
   nr_all <- cube$meta$nrow
   nc <- cube$meta$ncol
   if (is.null(nrows)) nrows <- nr_all - row + 1
@@ -659,4 +674,54 @@ read_screening <- function(cube) {
          "fewer workers) leaves none.", call. = FALSE)
   }
   readRDS(f)
+}
+
+#' Cache the final screening codes
+#'
+#' Writes the codes that [read_screen()] returns (local and whole-scene area flags and the water mask
+#' applied) for the whole cube to `codes.tif`, so that the cluster priors (which read every block in every
+#' pass) and the pixel models read them instead of recomputing the 300 m moving windows: per block of
+#' 6 rows x 150 columns x 1027 scenes, 4.5 s for the windows. [cluster_priors()] writes the cache when it
+#' is missing or outdated; [read_screen()] uses it only while it is newer than screen.tif and
+#' water.tif and was made with the same arguments.
+#'
+#' @param cube A screened `ruska_cube`.
+#' @param screen_args List of arguments for [read_screen()] (default: its defaults).
+#' @param rows Rows per block (default 50).
+#' @return The path of codes.tif, invisibly.
+#' @export
+cache_screen <- function(cube, screen_args = list(), rows = 50) {
+  cube <- open_cube(cube)
+  args <- utils::modifyList(list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1,
+                                 scene_share = 0.8, scene_blue = 2), screen_args)
+  f <- file.path(cube$dir, "codes.tif")
+  nr <- cube$meta$nrow
+  tmpl <- terra::rast(file.path(cube$dir, "screen.tif"))
+  out <- terra::rast(tmpl)
+  if (file.exists(f)) unlink(f)
+  terra::writeStart(out, f, datatype = "INT1U", overwrite = TRUE,
+                    gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL", "TILED=NO", "BLOCKYSIZE=1"))
+  for (r in seq(1, nr, by = rows)) {
+    n <- min(rows, nr - r + 1)
+    m <- do.call(read_screen, c(list(cube, row = r, nrows = n, cache = FALSE), args))
+    terra::writeValues(out, m, r, n)
+  }
+  terra::writeStop(out)
+  saveRDS(list(args = args, created = Sys.time()), file.path(cube$dir, "codes.rds"))
+  invisible(f)
+}
+
+# Internal: path of codes.tif if it can stand in for read_screen() with these arguments, else NULL
+screen_cache_valid <- function(cube, args) {
+  f <- file.path(cube$dir, "codes.tif")
+  meta <- file.path(cube$dir, "codes.rds")
+  if (!file.exists(f) || !file.exists(meta)) return(NULL)
+  info <- readRDS(meta)
+  if (!identical(info$args[names(args)], args)) return(NULL)
+  t0 <- file.mtime(f)
+  for (g in c("screen.tif", "water.tif", "screen_scenes.csv")) {
+    gf <- file.path(cube$dir, g)
+    if (file.exists(gf) && file.mtime(gf) > t0) return(NULL)
+  }
+  f
 }

@@ -3,6 +3,7 @@
 S3method(print,ruska_cube)
 S3method(print,ruska_report)
 export(build_cube)
+export(cache_screen)
 export(calc_indices)
 export(calibrate_pixel_model)
 export(cluster_pixels)

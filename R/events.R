@@ -6,19 +6,21 @@
 # it) minus its value is at least `thr`, and the next `n_post` kept observations (within `post_days`
 # days) stay at least thr / 2 below that median, so a single dark scene is not a step. thr = max(min_thr,
 # k_scale x the pixel's robust scale of successive differences). After a step the next `gap` days are
-# skipped. With `nir` (NIR reflectance, pixel x scene), NIR must also fall by at least `nir_drop` of its
+# skipped. With `red` (red reflectance), the ratio of red in the step and the next observations to red
+# before the step is returned too (`red`). With `nir` (NIR reflectance, pixel x scene), NIR must also fall by at least `nir_drop` of its
 # median before the step and stay at least half that low. Returns per pixel and season-year the day of year of the first step, its size (index units)
 # and the number of steps (NA / 0 where none).
-detect_steps <- function(val, keep, dates, axis, cols, years = axis$years, nir = NULL, nir_drop = 0.15,
+detect_steps <- function(val, keep, dates, axis, cols, years = axis$years, nir = NULL, nir_drop = 0.15, red = NULL,
                          n_pre = 3, n_post = 2, pre_days = 60, post_days = 30, min_thr = 0.08, k_scale = 4,
                          gap = 60) {
   npix <- nrow(val)
   ny <- length(years)
-  out_doy <- out_size <- matrix(NA_real_, npix, ny)
+  out_doy <- out_size <- out_red <- matrix(NA_real_, npix, ny)
   out_n <- matrix(0, npix, ny)
   o <- order(dates)
   val <- val[, o, drop = FALSE]
   if (!is.null(nir)) nir <- nir[, o, drop = FALSE]
+  if (!is.null(red)) red <- red[, o, drop = FALSE]
   keep <- keep[, o, drop = FALSE]
   dates <- dates[o]
   yi <- match(axis$season_year[cols][o], years)
@@ -54,25 +56,30 @@ detect_steps <- function(val, keep, dates, axis, cols, years = axis$years, nir =
       if (out_n[i, y] == 0) {
         out_doy[i, y] <- doy[j[k]]
         out_size[i, y] <- pre - v[k]
+        # red after / before: char darkens the visible bands, removal of green biomass (harvest, mowing,
+        # grazing) uncovers brighter litter and soil
+        if (!is.null(red)) out_red[i, y] <- mean(red[i, j[c(k, q)]]) / stats::median(red[i, j[p]])
       }
       out_n[i, y] <- out_n[i, y] + 1
     }
   }
-  list(doy = out_doy, size = out_size, n = out_n)
+  list(doy = out_doy, size = out_size, n = out_n, red = out_red)
 }
 
 # Internal: steps of a block's pixels (see detect_steps()) from NDMI departures from the stage-1
-# baselines and NIR, as one pixel x (3 * years) matrix: step_doy, step_size, step_n per season-year
+# baselines and NIR, as one pixel x (4 * years) matrix: step_doy, step_size, step_n, step_type per season-year
 block_steps <- function(cube, row, nrows, ss, axis, settings) {
   ny <- length(axis$years)
   d <- pm_block_data(cube, row, nrows, "ndmi", ss, settings$uncertain_weight, settings$screen_args)
-  out <- matrix(NA_real_, d$npix, 3 * ny)
+  out <- matrix(NA_real_, d$npix, 4 * ny)
   if (!length(d$cols)) return(out)
   cols <- d$cols
-  nir <- read_cube(cube, row = row, nrows = nrows, bands = "B08", qa = FALSE)$refl$B08[, cols, drop = FALSE]
+  rf <- read_cube(cube, row = row, nrows = nrows, bands = c("B04", "B08"), qa = FALSE)$refl
   st <- detect_steps(d$z$ndmi * d$scale[, "ndmi"], d$w > 0, as.numeric(cube$scenes$date[cols]), axis, cols,
-                     nir = nir)
-  for (y in seq_len(ny)) out[, 3 * (y - 1) + 1:3] <- cbind(st$doy[, y], st$size[, y], st$n[, y])
+                     nir = rf$B08[, cols, drop = FALSE], red = rf$B04[, cols, drop = FALSE])
+  # type: 1 darkening (fire scar; also flooding), 2 brightening (harvest, mowing, grazing, clear-cut)
+  type <- ifelse(is.na(st$doy), NA, ifelse(st$red < 1.1, 1, 2))
+  for (y in seq_len(ny)) out[, 4 * (y - 1) + 1:4] <- cbind(st$doy[, y], st$size[, y], st$n[, y], type[, y])
   out
 }
 
@@ -81,17 +88,22 @@ block_steps <- function(cube, row, nrows, ss, axis, settings) {
 #' Run after [screen_cube()] and [cluster_pixels()]. Describes every cluster from the stage-1 baselines
 #' and a sample of observations, and suggests the model mode:
 #'
-#' * `"natural"`: the timing model (`cluster_priors(timing = TRUE)`, [fit_pixels()] with timing): one
+#' * `"seasonal"`: the timing model (`cluster_priors(timing = TRUE)`, [fit_pixels()] with timing): one
 #'   season per year whose timing and greenness vary between years, as in tundra, alpine and boreal
 #'   landscapes and in most natural vegetation with one growing season;
-#' * `"general"`: the additive model (`cluster_priors(timing = FALSE)`, `fit_pixels(timing = FALSE,
-#'   drop_var = c("ndvi", "ndmi"))`), which follows curves of any shape (several green-ups a year,
-#'   harvests, fires, erratic rain pulses) less precisely, with multi-peak metrics.
+#' * `"flexible"`: no timing shifts, no shape constraint and data-led season-year curves
+#'   (`cluster_priors(general = )`), which follow curves of any shape (several green-ups a year,
+#'   harvests, frequent disturbance, erratic rain pulses) less precisely, with multi-peak metrics.
 #'
-#' A cluster is "general" when its typical curve has two or more peaks in at least `max_multi` of its
+#' The modes describe what the model assumes, not whether the vegetation is natural: a natural savanna
+#' with two rainy seasons and frequent grazing can need the flexible mode. This diagnosis is a quick first
+#' guess from the stage-1 baselines; the recommended choice compares the held-out error of the two modes
+#' per cluster (`tune_smoothing(compare_modes = TRUE)`, then `cluster_priors(general = "fit")`).
+#'
+#' A cluster is "flexible" when its typical curve has two or more peaks in at least `max_multi` of its
 #' pixels, when abrupt surface changes (steps, as in `events.tif`) occur in at least `max_steps` of its
 #' pixel-years, or when its seasonal amplitude is less than `min_snr` residual scales (no season to time).
-#' The site's suggestion is "natural" when at least `min_natural` of the pixels are in natural clusters.
+#' The site's suggestion is "seasonal" when at least `min_natural` of the pixels are in seasonal clusters.
 #'
 #' @param cube A screened and clustered `ruska_cube`.
 #' @param n_rows Rows sampled (evenly spaced) for the observation-based statistics (default 15).
@@ -102,7 +114,7 @@ block_steps <- function(cube, row, nrows, ss, axis, settings) {
 #' @param save Save as `diagnosis.rds` in the cube directory (default `TRUE`).
 #' @return A list: `clusters` (a data frame per cluster: pixels, median amplitude, amplitude in
 #'   residual scales, share of pixels with several peaks, share of pixel-years with steps, kept
-#'   observations per pixel-year, suggested mode and reasons), `mode` (site suggestion), `share_natural`.
+#'   observations per pixel-year, suggested mode and reasons), `mode` (site suggestion), `share_seasonal`.
 #' @export
 diagnose_site <- function(cube, n_rows = 15, max_multi = 0.3, max_steps = 0.35, min_snr = 3, min_natural = 0.7,
                           save = TRUE) {
@@ -143,17 +155,17 @@ diagnose_site <- function(cube, n_rows = 15, max_multi = 0.3, max_steps = 0.35, 
   why[cl$multi >= max_multi] <- paste0(why[cl$multi >= max_multi], "several peaks; ")
   why[cl$steps >= max_steps] <- paste0(why[cl$steps >= max_steps], "frequent abrupt changes; ")
   why[cl$snr < min_snr] <- paste0(why[cl$snr < min_snr], "weak seasonality; ")
-  cl$mode <- ifelse(nzchar(why), "general", "natural")
+  cl$mode <- ifelse(nzchar(why), "flexible", "seasonal")
   cl$reason <- sub("; $", "", why)
-  sh <- sum(cl$pixels[cl$mode == "natural"]) / sum(cl$pixels)
+  sh <- sum(cl$pixels[cl$mode == "seasonal"]) / sum(cl$pixels)
   if (sh >= min_natural) {
     # in a natural landscape a cluster with weak seasonality only (rock, sparse heath) stays natural: its
     # shifts then come mostly from the landscape's priors
-    weak <- cl$mode == "general" & cl$reason == "weak seasonality"
-    cl$mode[weak] <- "natural"
-    cl$reason[weak] <- "weak seasonality (natural landscape)"
+    weak <- cl$mode == "flexible" & cl$reason == "weak seasonality"
+    cl$mode[weak] <- "seasonal"
+    cl$reason[weak] <- "weak seasonality (seasonal landscape)"
   }
-  out <- list(clusters = cl, mode = if (sh >= min_natural) "natural" else "general", share_natural = sh,
+  out <- list(clusters = cl, mode = if (sh >= min_natural) "seasonal" else "flexible", share_seasonal = sh,
               axis_rule = axis$rule,
               settings = list(max_multi = max_multi, max_steps = max_steps, min_snr = min_snr,
                               min_natural = min_natural), created = Sys.time())

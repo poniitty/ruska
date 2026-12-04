@@ -243,10 +243,14 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   if (has(ufile)) {
     ur <- terra::rast(file.path(fdir, ufile))
     uv <- terra::extract(ur, pts$cell)
+    # timing shares only over pixels with timing (seasonal clusters)
+    g0 <- if (!is.null(priors) && !is.null(priors$general) && !is.null(pts$cluster)) pts$cluster %in% which(priors$general) else
+      rep(FALSE, nrow(uv))
     for (q in c("spring_share", "autumn_share", "level_share", "up_doy_se", "down_doy_se", "peak_se")) {
+      sel <- if (q %in% c("spring_share", "autumn_share")) !g0 else rep(TRUE, nrow(uv))
       val <- vapply(yrs, function(y) {
         l <- paste0(y, "_", q)
-        if (l %in% names(ur)) stats::median(uv[[l]], na.rm = TRUE) else NA_real_
+        if (l %in% names(ur) && any(sel)) stats::median(uv[[l]][sel], na.rm = TRUE) else NA_real_
       }, numeric(1))
       if (any(is.finite(val))) years[[q]] <- round(val, if (grepl("share", q) || q == "peak_se") 3 else 1)
     }
@@ -273,6 +277,63 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
       add_warn("Abrupt drops in more than 1 % of the pixels (possible insect outbreak, frost damage or disturbance): ",
                paste0(yrs[hi], " (", round(100 * years$drop_share[hi], 1), " %, median start day ",
                       years$drop_doy[hi], ")", collapse = ", "), "; see drops.tif")
+    }
+  }
+  if (has("events.tif")) {
+    er <- terra::rast(file.path(fdir, "events.tif"))
+    ev <- terra::extract(er, pts$cell)
+    years$step_share <- round(vapply(yrs, function(y) mean(ev[[paste0(y, "_step_n")]] > 0, na.rm = TRUE), numeric(1)), 3)
+    years$step_doy <- round(vapply(yrs, function(y) stats::median(ev[[paste0(y, "_step_doy")]], na.rm = TRUE),
+                                   numeric(1)))
+    if (paste0(yrs[1], "_step_type") %in% names(er)) {
+      years$step_dark <- round(vapply(yrs, function(y) {
+        t <- ev[[paste0(y, "_step_type")]]
+        if (any(!is.na(t))) mean(t == 1, na.rm = TRUE) else NA_real_
+      }, numeric(1)), 2)
+    }
+    hi <- which(years$step_share > 0.05)
+    if (length(hi)) {
+      dk <- if (!is.null(years$step_dark)) paste0(", ", round(100 * years$step_dark[hi]), " % darkening (fire-like)") else ""
+      add_warn("Abrupt surface changes (fire scars, harvests, heavy grazing, clear-cuts) in more than 5 % of the ",
+               "pixels: ", paste0(yrs[hi], " (", round(100 * years$step_share[hi]), " %, median day ",
+                                  years$step_doy[hi], dk, ")", collapse = ", "), "; see events.tif")
+    }
+  }
+  # modes: which clusters were fitted flexibly, and why
+  gen <- if (!is.null(priors)) priors$general else NULL
+  if (!is.null(out$clusters)) {
+    out$clusters$mode <- if (is.null(gen)) "seasonal" else ifelse(gen[out$clusters$cluster], "flexible", "seasonal")
+    dgf <- file.path(fdir, "diagnosis.rds")
+    if (file.exists(dgf)) {
+      dg <- readRDS(dgf)$clusters
+      m <- match(out$clusters$cluster, dg$cluster)
+      out$clusters$diag_snr <- round(dg$snr[m], 1)
+      out$clusters$diag_multi <- round(dg$multi[m], 2)
+      out$clusters$diag_steps <- round(dg$steps[m], 2)
+    }
+    smf <- file.path(fdir, "smoothing.rds")
+    if (file.exists(smf)) {
+      sm <- readRDS(smf)
+      out$smoothing <- list(lambda = sm$lambda, general_weight = sm$general_weight, modes = sm$modes)
+      if (!is.null(sm$modes)) {
+        m <- match(out$clusters$cluster, sm$modes$cluster)
+        out$clusters$flex_ratio <- round(sm$modes$ratio[m], 2)
+        disagree <- !is.na(m) & sm$modes$mode[m] != out$clusters$mode
+        if (any(disagree)) {
+          add_warn("The fitted modes differ from those suggested by held-out error (tune_smoothing) in cluster(s) ",
+                   paste(out$clusters$cluster[disagree], collapse = ", "),
+                   ": rerun cluster_priors(general = \"fit\"), tune_smoothing() and fit_pixels()")
+        }
+      }
+    }
+    if (!is.null(gen) && any(gen)) {
+      share_flex <- sum(out$clusters$share[out$clusters$mode == "flexible"]) / sum(out$clusters$share)
+      out$site$flexible_share <- share_flex
+      if (share_flex > 0.7 && isFALSE(priors$converged)) {
+        add_warn("Only ", round(100 * (1 - share_flex)), " % of the pixels are in seasonal clusters, which alone ",
+                 "inform the landscape's timing, and the timing did not settle: consider fitting the whole site ",
+                 "flexibly (cluster_priors(general = 1:", length(gen), "))")
+      }
     }
   }
   out$years <- years
@@ -318,9 +379,15 @@ print.ruska_report <- function(x, ...) {
     cat("  screening: ", round(100 * x$screening[["pass_masks"]]), " % of pixel-dates pass the masks, of which ",
         round(100 * x$screening[["kept_of_passed"]]), " % are kept\n", sep = "")
   }
+  if (!is.null(x$clusters) && "mode" %in% names(x$clusters)) {
+    fl <- x$clusters$cluster[x$clusters$mode == "flexible"]
+    cat("  modes: ", if (length(fl)) paste0("flexible in cluster(s) ", paste(fl, collapse = ", "),
+                                              ", seasonal in the others") else "all clusters seasonal", "\n", sep = "")
+  }
   if (!is.null(x$years)) {
     cols <- intersect(c("season_year", "scenes_in_window", "support_median", "spring_shift", "autumn_shift",
-                        "spring_rate", "autumn_rate", "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share"), names(x$years))
+                        "spring_rate", "autumn_rate", "spring_share", "autumn_share", "level", "peak_anomaly", "drop_share",
+                        "step_share"), names(x$years))
     cat("\n")
     print(x$years[, cols], row.names = FALSE)
   }
