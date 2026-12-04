@@ -41,3 +41,12 @@ test_that("extract_points() returns the curves of pixel_fit() and the kept obser
   expect_true(all(c("peak", "up_doy") %in% m$metric[m$var == "ndvi"]))
   expect_true(any(is.finite(m$se)))
 })
+
+test_that("scene_check() summarises scenes against the fitted curves", {
+  sc <- scene_check(test_cube, n_pixels = 100, min_obs = 10)
+  expect_true(all(c("date", "season_year", "n", "z", "flag") %in% names(sc$scenes)))
+  expect_true(all(is.finite(sc$scenes$z)))
+  # the clean synthetic scenes sit on the curves
+  expect_lt(abs(stats::median(sc$scenes$z)), 0.5)
+  expect_true(all(c("start", "end", "scenes", "obs_share") %in% names(sc$episodes)))
+})

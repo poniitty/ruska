@@ -29,7 +29,7 @@
 #' @param obs Also return the kept observations.
 #' @return A list of data frames: `curves` (id, var, season_year, date, doy, value, typical (the pixel's
 #'   typical curve), spring_shift, autumn_shift, resid_sd, n_eff, days_to_obs, se), `obs` (id, var,
-#'   date, season_year, value, fitted, screening code), `metrics` (id, var, season_year (NA for the
+#'   date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), `metrics` (id, var, season_year (NA for the
 #'   typical curve), metric, value, se, support), and `points` (id, cell, x, y in the cube's system;
 #'   cell NA outside the cube). Points outside the cube or on unfitted pixels (water, no data) get no curves.
 #' @export
@@ -104,10 +104,10 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
         id = ids[i], var = v, season_year = c1$season_year, date = c1$date, doy = c1$doy,
         value = c1$fitted, typical = c1$typical, spring_shift = c1$spring_shift, autumn_shift = c1$autumn_shift,
         resid_sd = rsd, n_eff = neff, days_to_obs = dto, se = rsd / sqrt(pmax(neff, 1)))
-      if (obs) {
+      if (obs && any(ko)) {
         ob_all[[length(ob_all) + 1]] <- data.frame(
           id = ids[i], var = v, date = o$date[ko], season_year = o$season_year[ko], value = o[[v]][ko],
-          fitted = fit_o, screen = o$screen[ko])
+          fitted = fit_o, resid_sd = rsd, screen = o$screen[ko], tblue = o$tblue[ko])
       }
     }
   }
@@ -188,9 +188,72 @@ point_obs <- function(st, cells, vars) {
   }
   ind <- calc_indices(refl[index_bands(vars)], vars)
   sy <- st$priors$axis$season_year
+  tbf <- file.path(cube$dir, "tblue.tif")
+  tb <- if (file.exists(tbf)) {
+    m <- ext(tbf)
+    matrix(decode_tblue(m), nrow(m))
+  } else matrix(NA_real_, length(cells), nrow(cube$scenes))
   lapply(seq_along(cells), function(i) {
-    d <- data.frame(date = cube$scenes$date, season_year = sy, screen = codes[i, ], used = used[i, ])
+    d <- data.frame(date = cube$scenes$date, season_year = sy, screen = codes[i, ], used = used[i, ],
+                    tblue = tb[i, ])
     for (v in vars) d[[v]] <- ind[[v]][i, ]
     d
   })
+}
+
+#' Scenes that sit below the fitted curves across the landscape
+#'
+#' Multi-day haze or thin-cloud episodes can pass the screening when whole runs of scenes are affected
+#' (neighbouring dates are hazy too) and the per-observation departures stay under the thresholds; they
+#' then pull the season-year curves down a little (Varangerbotn, 13-17 Aug 2020: kept NDVI 1.6-2.1
+#' baseline scales low across the landscape, blue only +0.4-0.7). This check takes a regular sample of
+#' pixels, compares every kept observation with the pixel's fitted curve (residual / the pixel's robust
+#' residual SD) and flags scenes whose median standardised residual is below `z`. Real abrupt damage
+#' (defoliation, fire) does not show here, because the curves follow it; haze is transient. Flagged scenes
+#' within `gap` days of each other form an episode (at least `min_scenes`). Metric anomalies late in the season of a year with an
+#' episode should be read with care (a slight early-senescence / low-level bias).
+#'
+#' @param cube A `ruska_cube` with pixel models.
+#' @param n_pixels Pixels in the regular sample.
+#' @param var Variable (default NDVI).
+#' @param z Threshold of the scene's median standardised residual (default -2; at Varangerbotn 5 % of
+#'   the scenes were below -2.4, the August 2020 haze scenes at -4 to -5).
+#' @param min_obs Least sampled kept observations for a scene to be judged.
+#' @param gap Days between flagged scenes that join them into one episode.
+#' @param min_scenes Least flagged scenes in an episode (single low scenes are common and weigh little
+#'   against the robust, smooth curves).
+#' @return A list: `scenes` (date, season_year, n, median standardised residual `z`, median transient
+#'   blue `tblue`, `flag`) and `episodes` (season_year, start, end, number of flagged scenes, mean z,
+#'   share of the season-year's sampled kept observations in them).
+#' @export
+scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20, gap = 7, min_scenes = 2) {
+  cube <- open_cube(cube)
+  mr <- terra::rast(file.path(cube$dir, paste0("metrics_", var, ".tif")), lyrs = 1)
+  cells <- terra::spatSample(mr, min(n_pixels, terra::ncell(mr)), method = "regular", cells = TRUE,
+                             na.rm = TRUE)[, 1]
+  pts <- terra::vect(terra::xyFromCell(mr, cells), crs = terra::crs(mr))
+  ex <- suppressWarnings(extract_points(cube, pts, vars = var, metrics = FALSE, obs = TRUE))
+  o <- ex$obs[is.finite(ex$obs$fitted) & ex$obs$resid_sd > 0, ]
+  o$z <- (o$value - o$fitted) / o$resid_sd
+  sc <- do.call(rbind, lapply(split(o, o$date), function(d) {
+    data.frame(date = d$date[1], season_year = d$season_year[1], n = nrow(d), z = stats::median(d$z),
+               tblue = stats::median(d$tblue, na.rm = TRUE))
+  }))
+  sc$flag <- sc$n >= min_obs & sc$z < z
+  rownames(sc) <- NULL
+  f <- sc[sc$flag, ]
+  ep <- if (nrow(f)) {
+    grp <- cumsum(c(TRUE, diff(as.numeric(f$date)) > gap))
+    nyr <- tapply(sc$n, sc$season_year, sum)
+    e <- do.call(rbind, lapply(split(f, grp), function(d) {
+      data.frame(season_year = d$season_year[1], start = min(d$date), end = max(d$date), scenes = nrow(d),
+                 z = mean(d$z), obs_share = sum(d$n) / nyr[[as.character(d$season_year[1])]])
+    }))
+    e[e$scenes >= min_scenes, , drop = FALSE]
+  } else NULL
+  if (is.null(ep) || !nrow(ep)) ep <- data.frame(season_year = integer(0), start = as.Date(character(0)),
+                                                 end = as.Date(character(0)), scenes = integer(0),
+                                                 z = numeric(0), obs_share = numeric(0))
+  rownames(ep) <- NULL
+  list(scenes = sc, episodes = ep)
 }

@@ -464,6 +464,9 @@ limit_gdal_cache <- function(mb = 256) {
 #'   models, so that it neither bends the pixels' own curves nor counts as data about their year; the
 #'   curves and metrics contain no offsets. At Kilpisjarvi it changed the prediction error of held-out
 #'   scenes by +3 % (NDVI) and -2 % (mARI), on a synthetic site with simulated artefacts by nothing.
+#' @param init Timing arrays of earlier priors (`priors$timing`) to start the shifts from instead of the
+#'   grid search (used by [tune_smoothing()] for its held-out copy).
+#' @param file File name of the priors in the cube folder (default priors.rds, which the later stages read).
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
@@ -508,7 +511,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            scene_offsets = FALSE, exclude_scenes = NULL,
                            min_n = 20, max_pixels = 1e5,
                            uncertain_weight = 0.5, screen_args = list(), memmax = 2, max_cells = NULL,
-                           workers = 1) {
+                           workers = 1, init = NULL, file = "priors.rds") {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
   miss <- setdiff(vars, ss$fit_vars)
@@ -568,7 +571,15 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                            window = axis$window),
               robust = typ_robust)
   t_start <- Sys.time()
-  if (timing && init_range > 0 && !all(gen)) {
+  if (timing && !is.null(init)) {
+    # starting shifts from earlier priors (e.g. the production priors, for held-out copies)
+    for (v in vars) {
+      a <- init[[v]]
+      if (is.null(a)) a <- init[[1]]
+      if (identical(dim(a)[1:2], dim(D[[v]])[1:2])) D[[v]][, , seq_len(min(nt, dim(a)[3]))] <- a[, , seq_len(min(nt, dim(a)[3]))]
+    }
+    message("  starting shifts from the given priors")
+  } else if (timing && init_range > 0 && !all(gen)) {
     # starting shifts from a grid search (rough, against the stage-1 baselines, which the passes then
     # replace by the registered typical curves)
     grid <- seq(-init_range, init_range, by = 3)
@@ -727,8 +738,8 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
                                  passes = passes, tol = tol,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
                                  screen_args = screen_args), created = Sys.time())
-  saveRDS(priors, file.path(cube$dir, "priors.rds"))
-  message("Cluster priors written: ", ncl, " clusters, ", ny, " season-years")
+  saveRDS(priors, file.path(cube$dir, file))
+  message("Cluster priors written (", file, "): ", ncl, " clusters, ", ny, " season-years")
   invisible(priors)
 }
 
@@ -1269,6 +1280,13 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
 #' @param own_sd Prior standard deviation (days) of the pixels' own shifts around `tau * D_c`.
+#' @param min_rel_amp Where the relative seasonal amplitude of the pixel's stage-1 NDVI baseline in the
+#'   season window, (max - min) / max, is below this (default 0.2; 0 disables), the peak day and the end
+#'   of the season (peak_doy, down_doy, also per growing season, and their SEs) of the greenness and
+#'   moisture indices are NA: evergreen canopies and other weakly seasonal pixels, whose summer plateau
+#'   puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
+#'   The ratio is written as `typical_ndvi_rel_amp`. Share of pixels below 0.2 (stage-1 baselines):
+#'   Oulanka 35 %, Ambanizana 50 %, Kilpisjarvi and Utsjoki 1 %, Varangerbotn, GreenMountain, Serengeti 0.
 #' @param colour_min Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 #'   reported only where the colour intensity exceeds this many residual scales of the index (default
 #'   0.5); the intensity (`amp`) is reported everywhere.
@@ -1324,7 +1342,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
-                       colour_min = 0.5,
+                       colour_min = 0.5, min_rel_amp = 0.2,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1383,7 +1401,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
       c("mean", "peak", "peak_doy", "up_doy", "down_doy", colnames(peak_metrics(matrix(0, 0, 1), 1, 1)))
     }
     ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
-    c(paste0("typical_", mets), as.vector(t(outer(years, ymets, paste, sep = "_"))))
+    c(paste0("typical_", mets), if (!(timing && is_colour_index(v))) "typical_ndvi_rel_amp",
+      as.vector(t(outer(years, ymets, paste, sep = "_"))))
   }
   fnames <- if (timing) {
     c("b", "tau", sprintf("t%02d", seq_len(ss$k)),
@@ -1425,7 +1444,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
-                   colour_min = colour_min, n_draws = n_draws, general_weight = general_weight,
+                   colour_min = colour_min, min_rel_amp = min_rel_amp, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
@@ -1536,13 +1555,14 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
+  rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
   for (v in vars) {
     cf <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
     base_g <- cf %*% t(Xbg)
     sc <- d$bv[, paste0(v, "_scale")]
     spl <- season_split(base_g)
     met <- function(cv) cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy, spl))
-    mv <- met(base_g)
+    mv <- cbind(met(base_g), ndvi_rel_amp = rel)
     gv <- matrix(NA_real_, npix, ny * k)
     bv <- rep(NA_real_, npix)
     for (y in seq_len(ny)) {
@@ -1558,7 +1578,7 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
       mv <- cbind(mv, met(cv))
     }
     if (!is.null(fit)) bv <- fit$b[, v]
-    metrics[[v]] <- mv
+    metrics[[v]] <- mask_low_season(mv, rel, settings$min_rel_amp)
     coef[[v]] <- cbind(bv, gv)
   }
   out <- list(metrics = metrics, coef = coef, support = support)
@@ -1590,6 +1610,25 @@ merge_drops <- function(dl) {
 drops_matrix <- function(dd, ny) {
   m <- matrix(NA_real_, nrow(dd$doy), 3 * ny)
   for (y in seq_len(ny)) m[, (y - 1) * 3 + 1:3] <- cbind(dd$doy[, y], dd$size[, y], dd$n[, y])
+  m
+}
+
+# Internal: relative seasonal amplitude of each pixel's stage-1 NDVI baseline in the season window,
+# (max - min) / max: low for evergreen canopies and other weakly seasonal pixels (see fit_pixels(min_rel_amp))
+ndvi_rel_amp <- function(bv, ss, axis, sg) {
+  cn <- paste0("ndvi", sprintf("_c%02d", seq_len(ss$k)))
+  if (!all(cn %in% colnames(bv))) return(rep(NA_real_, nrow(bv)))
+  cv <- bv[, cn, drop = FALSE] %*% t(cyclic_basis(season_doy(sg, axis$start_doy), ss$k))
+  mx <- apply(cv, 1, max)
+  (mx - apply(cv, 1, min)) / mx
+}
+
+# Internal: peak day and end of season (and their SEs) set NA where the relative amplitude is low
+mask_low_season <- function(m, rel, min_rel_amp, names = colnames(m)) {
+  if (is.null(min_rel_amp) || !(min_rel_amp > 0) || is.null(m)) return(m)
+  low <- !is.na(rel) & rel < min_rel_amp
+  cols <- grepl("(^|_)(peak_doy|down_doy)(_se)?$", names)
+  if (any(low) && any(cols)) m[low, cols] <- NA
   m
 }
 
@@ -1835,8 +1874,8 @@ pixel_fit_state <- function(cube) {
 #'   (`general_weight` = NDVI's lambda for the natural pixels / theirs; saved in smoothing.rds).
 #' @param mu Shrinkage of the own curves (as in [fit_pixels()]).
 #' @param scenes Scenes to hold out. Default: those the priors left out (`cluster_priors(exclude_scenes =
-#'   )`), which gives honest errors; otherwise `share` of the season's scenes ([holdout_scenes()]), which
-#'   the priors have seen. The cluster level curves are smooth (knots about 17 days apart), so this leak is
+#'   )`); otherwise `share` of the season's scenes ([holdout_scenes()]), for which the priors are refitted
+#'   when `honest`. The cluster level curves are smooth (knots about 17 days apart), so this leak is
 #'   small and the same for every candidate, but the errors are then a little optimistic.
 #' @param share Share of scenes held out when `scenes` is NULL and the priors left none out.
 #' @param n_pixels About this many pixels are used, in blocks of `block_rows` rows.
@@ -1849,6 +1888,13 @@ pixel_fit_state <- function(cube) {
 #'   held-out RMSE is chosen. Held-out errors are dominated by scene noise and change by only a few per
 #'   cent over the candidates, so a larger tolerance picks the stiffest candidate almost everywhere.
 #' @param save Save the result as smoothing.rds in the cube folder.
+#' @param honest Refit the cluster priors without the held-out scenes (with the settings of the production
+#'   priors, starting from their shifts, on about `honest_pixels` pixels; saved as priors_holdout.rds and
+#'   reused), so that the held-out errors are honest; otherwise the priors have seen those scenes and the
+#'   errors are slightly optimistic, more so for the seasonal mode (its level priors) than for the flexible
+#'   alternative (level priors 0), which tilts the mode comparison towards seasonal. Costs one shorter run
+#'   of [cluster_priors()].
+#' @param honest_pixels Pixels for the held-out priors.
 #' @param workers Parallel workers (one block each).
 #' @param seed Random seed for the held-out scenes.
 #' @return A list: `lambda` (chosen value per variable), `rmse` (held-out RMSE, candidates x variables),
@@ -1859,7 +1905,7 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
                            tol_general = 0.02, compare_modes = TRUE, mode_margin = 0.03, mu = 0.1,
                            fixed = c(ndvi = 100),
                            scenes = NULL, share = 0.1, n_pixels = 4000, block_rows = 6, tol = 0.005, save = TRUE,
-                           workers = 1, seed = 1) {
+                           honest = TRUE, honest_pixels = 3e4, workers = 1, seed = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -1869,10 +1915,23 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
   if (is.null(vars)) vars <- priors$vars
   axis <- priors$axis
   k <- priors$k
-  honest <- is.null(scenes) && length(priors$settings$exclude_scenes) > 0
+  own <- is.null(scenes) && length(priors$settings$exclude_scenes) > 0
   if (is.null(scenes)) {
-    scenes <- if (honest) priors$settings$exclude_scenes else holdout_scenes(cube, share, seed)
+    scenes <- if (own) priors$settings$exclude_scenes else holdout_scenes(cube, share, seed)
   }
+  if (!own && honest) {
+    # priors refitted without the held-out scenes, so that no part of the model has seen them (kept as
+    # priors_holdout.rds and reused while newer than priors.rds and made for the same scenes)
+    hf <- file.path(cube$dir, "priors_holdout.rds")
+    hp <- if (file.exists(hf) && file.mtime(hf) > file.mtime(pf)) readRDS(hf) else NULL
+    if (is.null(hp) || !identical(sort(hp$settings$exclude_scenes), sort(scenes))) {
+      message("Refitting the cluster priors without the ", length(scenes), " held-out scenes")
+      hp <- holdout_priors(cube, priors, scenes, honest_pixels, workers)
+    }
+    priors <- hp
+    own <- TRUE
+  }
+  honest <- own
   lambda <- sort(unique(lambda))
   lambda_g <- sort(unique(c(lambda_general, lambda)))
   nb <- max(1, min(floor(cube$meta$nrow / block_rows), ceiling(n_pixels / (block_rows * cube$meta$ncol))))
@@ -2172,6 +2231,27 @@ progress_message <- function(..., t_start, frac) {
   el <- as.numeric(Sys.time() - t_start, units = "mins")
   left <- if (frac > 0 && frac < 1) paste0(", about ", format_minutes(el / frac - el), " left") else ""
   message(..., " done (", format_minutes(el), left, ")")
+}
+
+# Internal: the cluster priors refitted without the given scenes, with the production priors' settings,
+# starting from their shifts (for honest tuning, tune_smoothing())
+holdout_priors <- function(cube, priors, scenes, max_pixels, workers) {
+  st <- priors$settings
+  gen <- priors$general
+  gcl <- if (is.logical(gen) && any(gen)) which(gen) else NULL
+  args <- list(cube, vars = priors$vars, k = priors$k, k_level = priors$k_level, lambda = st$lambda, mu = st$mu,
+               timing = TRUE, timing_vars = st$timing_vars, timing_sd = st$timing_sd, rates = isTRUE(st$rates),
+               rate_sd = st$rate_sd, timing_scenes = st$timing_scenes, cluster_scenes = st$cluster_scenes,
+               min_info = st$min_info, max_step = st$max_step, max_rate_step = st$max_rate_step,
+               passes = st$passes, tol = st$tol, width = st$width,
+               typ_unimodal = st$typ$shape$unimodal, typ_valley = st$typ$shape$valley, typ_lambda = st$typ$lambda,
+               typ_robust = st$typ$robust, general = gcl, typ_lambda_general = st$typ$lambda_general,
+               level_amplitude = priors$amplitude, scene_offsets = isTRUE(st$scene_offsets),
+               exclude_scenes = scenes, min_n = st$min_n, max_pixels = max_pixels,
+               uncertain_weight = st$uncertain_weight, screen_args = st$screen_args, workers = workers,
+               init = priors$timing, file = "priors_holdout.rds")
+  args <- args[!vapply(args, is.null, TRUE)]
+  suppressMessages(do.call(cluster_priors, args))
 }
 
 format_minutes <- function(m) {

@@ -576,6 +576,28 @@ ruska starts from snowman's output files.
   shared by `pixel_fit(state = , series = FALSE)`): Kilpisjarvi 100 points 22 s (was ~10 s per point via
   pixel_series(), which reads whole cube rows). terra 1.7.65 segfaulted writing a GeoPackage in a session
   after the fitting steps (tests write the points first); reading works.
+- Round 2026-12-05 (maintainer: proceed with the ranked list, parsimoniously):
+  - Haze episodes: `scene_check()` (regular sample of 300 px via extract_points(); per scene the median of
+    (kept obs - fitted curve) / pixel resid_sd; scene flagged below `z` -2 with >= 20 sampled obs; episodes =
+    >= 2 flagged scenes within 7 d, with their share of the season-year's observations), ~20 s, run by
+    `site_report(haze = TRUE)` (table `haze`, years$haze_scenes / haze_share, a warning per episode). Real
+    damage does not show (the curves follow it), haze does (transient). Varangerbotn: 2020-08-13..17 (3 scenes,
+    z -4.8, 5 % of the year's obs), 2019-06-11..16 (-2.4), 2021-08-17..19 (-3.3), 2021-08-27..29 (-3.3); 5 % of
+    scenes are below -2.4 (single low scenes are common, hence the 2-scene rule). Report only, no reweighting.
+  - Weak seasons / evergreen: `fit_pixels(min_rel_amp = 0.2)`: where (max - min) / max of the pixel's stage-1
+    NDVI baseline in the season window is below 0.2, peak_doy and down_doy (also s1_/s2_ and their SEs) of
+    the non-colour indices are NA (`mask_low_season()`); the ratio is written as `typical_ndvi_rel_amp` in
+    metrics of non-colour indices. Share below 0.2: Oulanka 35 %, Ambanizana 50 %, Kilpisjarvi and Utsjoki 1 %,
+    Varangerbotn, GreenMountain, Serengeti 0 (medians 0.23 / 0.20 / 0.28-0.32 / 0.47-0.68).
+  - Boundary SEs at no-gap sites left as they are (season-year systems); per-season metrics still without SEs.
+  - Honest tuning: `tune_smoothing(honest = TRUE)` (default) refits the priors without the held-out scenes
+    (`holdout_priors()`: production settings, started from their shifts via `cluster_priors(init = )`, about
+    `honest_pixels` 3e4 px, saved as priors_holdout.rds via `cluster_priors(file = )`, reused while newer than
+    priors.rds and for the same scenes). Same 2000 px and scenes as before: Kilpisjarvi held-out RMSE +1..3 %
+    (more for stiff candidates), NIRv lambda 100 -> 30, mARI 300 -> 10 (flat), modes all seasonal, 11 min
+    (priors ~4); Serengeti (all-seasonal priors) +3..8 %, lambdas unchanged, flexible/seasonal ratios 2-5 %
+    lower, cluster 3 0.971 -> 0.948 (now flexible), 6 stays seasonal; 9.7 min. (Code changes since the old
+    runs, e.g. the flexible ridge, also enter the ratio differences.)
 - No trend analysis with Sentinel-2 (maintainer 2026-12-04): stage 5 = anomaly products and validation.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense

@@ -39,7 +39,7 @@ object. Reprojected to the cube's coordinate system. Polygons are reduced to the
 \value{
 A list of data frames: \code{curves} (id, var, season_year, date, doy, value, typical (the pixel's
 typical curve), spring_shift, autumn_shift, resid_sd, n_eff, days_to_obs, se), \code{obs} (id, var,
-date, season_year, value, fitted, screening code), \code{metrics} (id, var, season_year (NA for the
+date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), \code{metrics} (id, var, season_year (NA for the
 typical curve), metric, value, se, support), and \code{points} (id, cell, x, y in the cube's system;
 cell NA outside the cube). Points outside the cube or on unfitted pixels (water, no data) get no curves.
 }
