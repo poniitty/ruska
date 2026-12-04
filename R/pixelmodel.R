@@ -1380,7 +1380,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
     mets <- if (timing && is_colour_index(v)) {
       c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
     } else {
-      c("mean", "peak", "peak_doy", "up_doy", "down_doy", "n_peaks", "peak2", "peak2_doy", "trough", "trough_doy")
+      c("mean", "peak", "peak_doy", "up_doy", "down_doy", colnames(peak_metrics(matrix(0, 0, 1), 1, 1)))
     }
     ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
     c(paste0("typical_", mets), as.vector(t(outer(years, ymets, paste, sep = "_"))))
@@ -1540,7 +1540,8 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     cf <- d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
     base_g <- cf %*% t(Xbg)
     sc <- d$bv[, paste0(v, "_scale")]
-    met <- function(cv) cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
+    spl <- season_split(base_g)
+    met <- function(cv) cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy, spl))
     mv <- met(base_g)
     gv <- matrix(NA_real_, npix, ny * k)
     bv <- rep(NA_real_, npix)
@@ -1592,46 +1593,95 @@ drops_matrix <- function(dd, ny) {
   m
 }
 
-# Internal: peaks of curves on the season grid, for curves of any shape (general mode): the number of
-# peaks (local maxima over +-7 grid points whose prominence, the drop to the lowest point between them
-# and a higher peak or the window edge, is at least min_prom of the curve's amplitude), the second
-# highest of them and its day, and the lowest point between the two highest peaks (the dry spell of a
-# bimodal year; the window minimum when there is one peak) and its day
-peak_metrics <- function(cv, sg, start_doy, min_prom = 0.25, half = 7) {
+# Internal: the prominent peaks of one curve x (grid values), highest first: local maxima over +-half
+# grid points whose prominence, the drop to the lowest point between them and a higher peak or the
+# window edge, is at least min_prom of the curve's amplitude (the highest point always counts).
+curve_peaks <- function(x, min_prom = 0.25, half = 7) {
+  ng <- length(x)
+  amp <- max(x) - min(x)
+  if (anyNA(x) || !(amp > 0)) return(integer(0))
+  pad <- c(rep(-Inf, half), x, rep(-Inf, half))
+  mx <- x
+  for (o in seq_len(half)) mx <- pmax(mx, pad[half + seq_len(ng) - o], pad[half + seq_len(ng) + o])
+  cand <- which(x >= mx)
+  cand <- cand[!duplicated(x[cand])]
+  prom <- vapply(cand, function(j) {
+    hi <- which(x > x[j])
+    lft <- hi[hi < j]
+    rgt <- hi[hi > j]
+    lmin <- min(x[(if (length(lft)) max(lft) else 1):j])
+    rmin <- min(x[j:(if (length(rgt)) min(rgt) else ng)])
+    x[j] - max(lmin, rmin)
+  }, 0)
+  pk <- cand[prom >= min_prom * amp | x[cand] == max(x)]
+  pk[order(-x[pk])]
+}
+
+# Internal: where to split each pixel's season-year into two growing seasons: the grid index of the
+# lowest point between the two highest peaks of its typical curve, with peaks at a lower prominence
+# (min_prom 0.1) than for single years, because the typical curve averages years in which the seasons
+# come at different times (Serengeti: the dip between the short and long rains is 10-15 % of the
+# amplitude in the typical curves, while single years show it clearly or merge the seasons). NA: one
+# season.
+season_split <- function(tv, min_prom = 0.1) {
+  vapply(seq_len(nrow(tv)), function(i) {
+    pk <- curve_peaks(tv[i, ], min_prom)
+    if (length(pk) < 2) return(NA_real_)
+    r <- sort(pk[1:2])
+    r[1] - 1 + which.min(tv[i, r[1]:r[2]])
+  }, 0)
+}
+
+# Internal: peaks and growing seasons of curves on the season grid, for curves of any shape: the number
+# of prominent peaks (curve_peaks()); per growing season s1 and s2 (in time order) its mean, peak, peak
+# day and half-way days (up: first day after the season's minimum before its peak where the curve
+# reaches half-way from that minimum to the peak; down: last day before the minimum after the peak above
+# half-way); and the trough between the seasons and its day. The seasons are the two parts of the
+# season-year split at `split` (grid index per curve, from the pixel's typical curve, season_split()), so
+# that a season keeps its calendar meaning in years where the rains merge into one long season or one of
+# them fails (Serengeti, between-year SD of the half-way days: 20 / 10 d for the end of the first and the
+# start of the second season, against 55 / 26 d when seasons were the peaks found in each year). Without
+# a split (NA: one season), s1 is the whole window, s2 NA, and the trough is the lowest point between the
+# year's two highest peaks (or the window minimum).
+peak_metrics <- function(cv, sg, start_doy, split = NULL, min_prom = 0.25, half = 7) {
   n <- nrow(cv)
   ng <- ncol(cv)
-  out <- matrix(NA_real_, n, 5, dimnames = list(NULL, c("n_peaks", "peak2", "peak2_doy", "trough", "trough_doy")))
+  if (is.null(split)) split <- rep(NA_real_, n)
+  cn <- c("n_peaks", paste0(rep(c("s1_", "s2_"), each = 5), c("mean", "peak", "peak_doy", "up_doy", "down_doy")),
+          "trough", "trough_doy")
+  out <- matrix(NA_real_, n, length(cn), dimnames = list(NULL, cn))
+  sdoy <- function(j) season_doy(sg[j], start_doy)
+  part <- function(x, ix) {
+    xs <- x[ix]
+    j <- which.max(xs)
+    lm <- which.min(xs[1:j])
+    rm <- j - 1 + which.min(xs[j:length(xs)])
+    up <- lm - 1 + which(xs[lm:j] >= (xs[lm] + xs[j]) / 2)[1]
+    dn <- j - 1 + utils::tail(which(xs[j:rm] >= (xs[rm] + xs[j]) / 2), 1)
+    c(mean(xs), xs[j], sdoy(ix[j]), sdoy(ix[up]), sdoy(ix[dn]))
+  }
   for (i in seq_len(n)) {
     x <- cv[i, ]
-    if (anyNA(x)) next
-    amp <- max(x) - min(x)
-    if (!(amp > 0)) next
-    pad <- c(rep(-Inf, half), x, rep(-Inf, half))
-    mx <- x
-    for (o in seq_len(half)) mx <- pmax(mx, pad[half + seq_len(ng) - o], pad[half + seq_len(ng) + o])
-    cand <- which(x >= mx)
-    cand <- cand[!duplicated(x[cand])]
-    prom <- vapply(cand, function(j) {
-      hi <- which(x > x[j])
-      lft <- hi[hi < j]
-      rgt <- hi[hi > j]
-      lmin <- min(x[(if (length(lft)) max(lft) else 1):j])
-      rmin <- min(x[j:(if (length(rgt)) min(rgt) else ng)])
-      x[j] - max(lmin, rmin)
-    }, 0)
-    pk <- cand[prom >= min_prom * amp | x[cand] == max(x)]
-    pk <- pk[order(-x[pk])]
+    pk <- curve_peaks(x, min_prom, half)
+    if (!length(pk)) next
     out[i, 1] <- length(pk)
-    if (length(pk) >= 2) {
-      out[i, 2] <- x[pk[2]]
-      out[i, 3] <- season_doy(sg[pk[2]], start_doy)
-      r <- sort(pk[1:2])
-      tj <- r[1] - 1 + which.min(x[r[1]:r[2]])
+    sp <- split[i]
+    if (!is.na(sp) && sp > 1 && sp < ng) {
+      p1 <- part(x, seq_len(sp))
+      p2 <- part(x, sp:ng)
+      out[i, 2:11] <- c(p1, p2)
+      a <- which.max(x[seq_len(sp)])
+      b <- sp - 1 + which.max(x[sp:ng])
+      tj <- a - 1 + which.min(x[a:b])
     } else {
-      tj <- which.min(x)
+      out[i, 2:6] <- part(x, seq_len(ng))
+      if (length(pk) >= 2) {
+        r <- sort(pk[1:2])
+        tj <- r[1] - 1 + which.min(x[r[1]:r[2]])
+      } else tj <- which.min(x)
     }
-    out[i, 4] <- x[tj]
-    out[i, 5] <- season_doy(sg[tj], start_doy)
+    out[i, "trough"] <- x[tj]
+    out[i, "trough_doy"] <- sdoy(tj)
   }
   out
 }
@@ -1644,84 +1694,114 @@ peak_metrics <- function(cv, sg, start_doy, min_prom = 0.25, half = 7) {
 #' @param cube A `ruska_cube` with pixel models ([fit_pixels()]).
 #' @param cell Cell number of the pixel (or `x`, `y`).
 #' @param x,y Coordinates of the pixel.
-#' @param var Variable (default "ndvi").
+#' @param var Variable or variables (default "ndvi"; with several, `curves` gets a column `var`).
 #' @param step Spacing (days) of the curves.
+#' @param state,series Internal (shared reads and no observation series, see [extract_points()]).
 #' @return A list: `curves` (data frame: season-year, date, day of year, fitted value, typical value,
 #'   the typical curve shifted by the season-year's timing (`shifted`; with timing, otherwise the typical
 #'   curve), the level-prior part `b * A_c`, the spring and autumn shifts in days, and with drop
 #'   detection the day and size of a drop in that season-year) and `obs` (the pixel series of [pixel_series()] with `season_year`).
 #' @export
-pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1) {
-  cube <- open_cube(cube)
-  priors <- readRDS(file.path(cube$dir, "priors.rds"))
-  ss <- read_screening(cube)
-  obs <- pixel_series(cube, x = x, y = y, cell = cell, indices = priors$vars)
-  cell <- obs$cell[1]
+pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1, state = NULL, series = TRUE) {
+  st <- if (is.null(state)) pixel_fit_state(cube) else state
+  cube <- st$cube
+  priors <- st$priors
+  ss <- st$ss
   axis <- priors$axis
   k <- priors$k
-  bv <- terra::extract(terra::rast(file.path(cube$dir, "baseline.tif")), cell)
-  fv <- unlist(terra::extract(terra::rast(file.path(cube$dir, paste0("fit_", var, ".tif"))), cell))
-  clf <- file.path(cube$dir, "cluster.tif")
-  cl <- if (file.exists(clf)) unlist(terra::extract(terra::rast(clf), cell)) else NA
+  pf <- st$pf
+  timing <- isTRUE(pf$timing)
+  obs <- NULL
+  if (series) {
+    obs <- pixel_series(cube, x = x, y = y, cell = cell, indices = priors$vars)
+    cell <- obs$cell[1]
+  } else if (is.null(cell)) cell <- terra::cellFromXY(st$baseline, cbind(x, y))
+  # pre-read rows of all requested cells (extract_points()), else read now
+  pre <- function(nm, r) {
+    i <- if (!is.null(st$pre)) match(cell, st$pre$cells) else NA
+    if (!is.na(i)) st$pre[[nm]][i, , drop = FALSE] else terra::extract(r, cell)
+  }
+  bv <- pre("baseline", st$baseline)
+  cl <- if (!is.null(st$cluster)) unlist(pre("cluster", st$cluster)) else NA
   cl <- ifelse(is.na(cl), 0L, as.integer(cl))
-  cf <- as.matrix(bv[, paste0(var, sprintf("_c%02d", seq_len(ss$k)))])
-  sc <- bv[[paste0(var, "_scale")]]
   sg <- seq(axis$window[1], axis$window[2], by = step)
   doy_g <- season_doy(sg, axis$start_doy)
-  pf <- readRDS(file.path(cube$dir, "pixelfit.rds"))
-  timing <- isTRUE(pf$timing)
   if (timing) {
-    cf <- matrix(fv[paste0("t", sprintf("%02d", seq_len(ss$k)))], 1)
     hs <- spring_weight(pixel_peak(season_coef(as.matrix(bv), ss), axis), sg, pf$width)
-    s0 <- if (dim(priors$timing[[var]])[3] >= 4) pixel_limbs(season_coef(as.matrix(bv), ss), axis) else NULL
+    s0 <- if (dim(priors$timing[[var[1]]])[3] >= 4) pixel_limbs(season_coef(as.matrix(bv), ss), axis) else NULL
   }
-  base_g <- as.vector(cf %*% t(cyclic_basis(doy_g, ss$k)))
-  curves <- list()
-  # continuous own curve: its coefficients fill the g slots of the season-years in order
-  gc <- NULL
-  if (timing && isTRUE(pf$continuous)) {
-    priors$fade <- 20
-    gn <- as.vector(t(outer(axis$years, sprintf("_g%02d", seq_len(k)), paste0)))
-    gc <- fv[gn]
-    nk <- ncol(series_basis(0, series_range(axis), k))
-    gc <- gc[seq_len(nk)]
-  }
-  for (yi in seq_along(axis$years)) {
-    yr <- axis$years[yi]
-    A <- prior_at(priors, var, rep(yr, length(sg)), sg)[cl + 1, ]
-    pri <- fv["b"] * A
-    if (timing) {
-      g <- fv[paste0(yr, "_g", sprintf("%02d", seq_len(k)))]
-      own_sp <- ifelse(is.na(fv[paste0(yr, "_dsp")]), 0, fv[paste0(yr, "_dsp")])
-      own_au <- ifelse(is.na(fv[paste0(yr, "_dau")]), 0, fv[paste0(yr, "_dau")])
-      d_sp <- fv["tau"] * priors$timing[[var]][cl + 1, yi, 1] + own_sp
-      d_au <- fv["tau"] * priors$timing[[var]][cl + 1, yi, 2] + own_au
-      sh <- fv["tau"] * cluster_shift(priors$timing[[var]], rep(cl + 1, length(sg)), rep(yi, length(sg)), hs, sg, s0) +
-        own_sp * hs + own_au * (1 - hs)
-      shifted <- as.vector(cyclic_eval(cf, matrix(doy_g - as.vector(sh), 1), deriv = FALSE)$val)
-      if (var %in% priors$amplitude && !general_pixels(priors, cl)) pri <- pri * (shifted - curve_floor(cf))
-    } else {
-      g <- fv[1 + (yi - 1) * k + seq_len(k)]
-      shifted <- base_g
-      d_sp <- d_au <- NA_real_
+  cont <- timing && isTRUE(pf$continuous)
+  if (cont) priors$fade <- 20
+  out <- list()
+  for (v in var) {
+    fr <- st$fit[[v]]
+    if (is.null(fr)) fr <- terra::rast(file.path(cube$dir, paste0("fit_", v, ".tif")))
+    fv <- unlist(pre(paste0("fit_", v), fr))
+    cf <- as.matrix(bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k)))])
+    sc <- bv[[paste0(v, "_scale")]]
+    if (timing) cf <- matrix(fv[paste0("t", sprintf("%02d", seq_len(ss$k)))], 1)
+    base_g <- as.vector(cf %*% t(cyclic_basis(doy_g, ss$k)))
+    # continuous own curve: its coefficients fill the g slots of the season-years in order
+    gc <- NULL
+    if (cont) {
+      gn <- as.vector(t(outer(axis$years, sprintf("_g%02d", seq_len(k)), paste0)))
+      gc <- fv[gn]
+      nk <- ncol(series_basis(0, series_range(axis), k))
+      gc <- gc[seq_len(nk)]
     }
-    own <- if (!is.null(gc)) {
-      as.vector(series_basis(season_dates(axis, yr, sg), series_range(axis), k) %*% ifelse(is.na(gc), 0, gc)) * sc
-    } else if (all(is.na(g))) 0 else as.vector(year_basis(sg, k) %*% g) * sc
-    start <- as.Date(sprintf("%d-01-01", yr)) + (axis$start_doy - 1)
-    curves[[yi]] <- data.frame(season_year = yr, date = start + sg - 1, doy = doy_g,
-                               fitted = shifted + pri + own, typical = base_g, shifted = shifted, prior = pri,
-                               spring_shift = unname(d_sp), autumn_shift = unname(d_au))
+    curves <- list()
+    for (yi in seq_along(axis$years)) {
+      yr <- axis$years[yi]
+      A <- prior_at(priors, v, rep(yr, length(sg)), sg)[cl + 1, ]
+      pri <- fv["b"] * A
+      if (timing) {
+        g <- fv[paste0(yr, "_g", sprintf("%02d", seq_len(k)))]
+        own_sp <- ifelse(is.na(fv[paste0(yr, "_dsp")]), 0, fv[paste0(yr, "_dsp")])
+        own_au <- ifelse(is.na(fv[paste0(yr, "_dau")]), 0, fv[paste0(yr, "_dau")])
+        d_sp <- fv["tau"] * priors$timing[[v]][cl + 1, yi, 1] + own_sp
+        d_au <- fv["tau"] * priors$timing[[v]][cl + 1, yi, 2] + own_au
+        sh <- fv["tau"] * cluster_shift(priors$timing[[v]], rep(cl + 1, length(sg)), rep(yi, length(sg)), hs, sg, s0) +
+          own_sp * hs + own_au * (1 - hs)
+        shifted <- as.vector(cyclic_eval(cf, matrix(doy_g - as.vector(sh), 1), deriv = FALSE)$val)
+        if (v %in% priors$amplitude && !general_pixels(priors, cl)) pri <- pri * (shifted - curve_floor(cf))
+      } else {
+        g <- fv[1 + (yi - 1) * k + seq_len(k)]
+        shifted <- base_g
+        d_sp <- d_au <- NA_real_
+      }
+      own <- if (!is.null(gc)) {
+        as.vector(series_basis(season_dates(axis, yr, sg), series_range(axis), k) %*% ifelse(is.na(gc), 0, gc)) * sc
+      } else if (all(is.na(g))) 0 else as.vector(year_basis(sg, k) %*% g) * sc
+      curves[[yi]] <- data.frame(season_year = yr, date = as.Date(season_dates(axis, yr, sg), origin = "1970-01-01"), doy = doy_g,
+                                 fitted = shifted + pri + own, typical = base_g, shifted = shifted, prior = pri,
+                                 spring_shift = unname(d_sp), autumn_shift = unname(d_au))
+    }
+    curves <- do.call(rbind, curves)
+    if (timing && !is.null(st$drops)) {
+      dv <- unlist(pre("drops", st$drops))
+      curves$drop_doy <- unname(dv[paste0(curves$season_year, "_drop_doy")])
+      curves$drop_size <- unname(dv[paste0(curves$season_year, "_drop_size")])
+    }
+    if (length(var) > 1) curves <- cbind(var = v, curves)
+    out[[v]] <- curves
   }
-  obs$season_year <- axis$season_year
-  curves <- do.call(rbind, curves)
-  dfile <- file.path(cube$dir, "drops.tif")
-  if (timing && file.exists(dfile)) {
-    dv <- unlist(terra::extract(terra::rast(dfile), cell))
-    curves$drop_doy <- unname(dv[paste0(curves$season_year, "_drop_doy")])
-    curves$drop_size <- unname(dv[paste0(curves$season_year, "_drop_size")])
-  }
-  list(curves = curves, obs = obs)
+  if (!is.null(obs)) obs$season_year <- axis$season_year
+  list(curves = do.call(rbind, c(unname(out), make.row.names = FALSE)), obs = obs)
+}
+
+# Internal: what pixel_fit() reads once per cube (so that many pixels can share it).
+pixel_fit_state <- function(cube) {
+  cube <- open_cube(cube)
+  f <- function(n) file.path(cube$dir, n)
+  if (!file.exists(f("pixelfit.rds"))) stop("Run fit_pixels() first", call. = FALSE)
+  priors <- readRDS(f("priors.rds"))
+  pf <- readRDS(f("pixelfit.rds"))
+  vars <- intersect(priors$vars, sub("^fit_(.*)\\.tif$", "\\1", list.files(cube$dir, "^fit_.*\\.tif$")))
+  list(cube = cube, priors = priors, ss = read_screening(cube), pf = pf,
+       baseline = terra::rast(f("baseline.tif")),
+       cluster = if (file.exists(f("cluster.tif"))) terra::rast(f("cluster.tif")),
+       drops = if (file.exists(f("drops.tif"))) terra::rast(f("drops.tif")),
+       fit = stats::setNames(lapply(vars, function(v) terra::rast(f(paste0("fit_", v, ".tif")))), vars))
 }
 
 #' Tune the smoothness of the pixel models on held-out scenes

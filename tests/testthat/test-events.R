@@ -20,13 +20,24 @@ test_that("detect_steps finds persistent drops and ignores single dark scenes an
   expect_gt(st$size[1, 1], 0.15)
 })
 
-test_that("peak_metrics counts peaks and finds the trough between them", {
+test_that("peak_metrics counts peaks and gives two seasons split at the typical trough", {
   sg <- seq(1, 361, by = 2)
   one <- 0.2 + 0.5 * exp(-((sg - 180) / 40)^2)
   two <- 0.2 + 0.5 * exp(-((sg - 100) / 25)^2) + 0.35 * exp(-((sg - 260) / 25)^2)
-  m <- ruska:::peak_metrics(rbind(one, two), sg, start_doy = 1)
-  expect_equal(unname(m[, "n_peaks"]), c(1, 2))
-  expect_true(is.na(m[1, "peak2"]))
-  expect_equal(unname(m[2, "peak2_doy"]), 260, tolerance = 0.01)
-  expect_true(m[2, "trough_doy"] > 120 && m[2, "trough_doy"] < 240)
+  merged <- 0.2 + 0.5 * exp(-((sg - 150) / 25)^2) + 0.45 * exp(-((sg - 210) / 25)^2)
+  spl <- ruska:::season_split(rbind(one, two))
+  expect_true(is.na(spl[1]))
+  expect_true(sg[spl[2]] > 140 && sg[spl[2]] < 230)
+  m <- ruska:::peak_metrics(rbind(one, two, merged), sg, start_doy = 1, split = c(spl, spl[2]))
+  expect_equal(unname(m[1:2, "n_peaks"]), c(1, 2))
+  expect_true(is.na(m[1, "s2_peak"]))
+  expect_equal(unname(m[1, c("s1_up_doy", "s1_peak_doy", "s1_down_doy")]),
+               c(180 - 40 * sqrt(log(2)), 180, 180 + 40 * sqrt(log(2))), tolerance = 0.02)
+  expect_equal(unname(m[2, c("s1_peak_doy", "s2_peak_doy")]), c(100, 260), tolerance = 0.01)
+  expect_equal(unname(m[2, "s1_up_doy"]), 100 - 25 * sqrt(log(2)), tolerance = 0.03)
+  expect_equal(unname(m[2, "s2_down_doy"]), 260 + 25 * sqrt(log(2)), tolerance = 0.03)
+  expect_true(m[2, "s1_down_doy"] < m[2, "trough_doy"] && m[2, "trough_doy"] < m[2, "s2_up_doy"])
+  # a year whose seasons merge still gets both parts, split where the pixel's seasons usually part
+  expect_true(all(is.finite(m[3, c("s1_peak", "s2_peak", "s1_mean", "s2_mean")])))
+  expect_true(m[3, "s1_peak_doy"] <= sg[spl[2]] && m[3, "s2_peak_doy"] >= sg[spl[2]])
 })

@@ -912,9 +912,10 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     colour <- is_colour_index(v)
     met <- function(cv, ref) {
       if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc)
-      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
+      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy, spl))
     }
     tv <- cyclic_eval(typ, Dg, deriv = FALSE)$val
+    spl <- if (colour) NULL else season_split(tv)
     mv <- met(tv, ref_s$typical)
     if (v == ref_var) ref_s$typical <- curve_peak_s(tv, sg)
     cf_out <- matrix(NA_real_, npix, 2 + ss$k + ny * (k + 2))

@@ -559,6 +559,23 @@ ruska starts from snowman's output files.
   alone still 0.020 (the jumps came from the cluster level curves, the own part was already continuous).
   Shifts are still estimated per season-year (the boundary is at the greenness minimum, where the curve is
   flat), and the posterior draws (SEs) still use the season-year systems.
+- Two growing seasons per season-year (2026-12-04): `peak_metrics()` gives per season s1 / s2 (time order)
+  mean, peak, peak_doy, up_doy, down_doy (half-way from the season's own minimum on each side), replacing
+  peak2 / peak2_doy; the season-year is split at the trough of the pixel's typical curve
+  (`season_split()`, two peaks at prominence >= 0.1; NA = one season, s2 NA). Seasons defined by the
+  peaks found in each year mixed the short and long rains at Serengeti (rains merge into one season or
+  one fails in many years; typical-curve dip only 10-15 % of the amplitude): between-year SD of the
+  half-way days (80 sampled px, NDVI) s1 down 55 -> 20 d, s2 up 26 -> 10 d, s2 down 8 -> 10 d, s1 up 29 d
+  both ways; 55 of 80 pixels have a split. No SEs for these (the draws compute the main metrics only).
+- `extract_points(cube, points)` (2026-12-04): points (GeoPackage path, SpatVector or sf; reprojected,
+  polygons to centroids) -> curves (daily fitted values per season-year window, typical curve, shifts,
+  resid_sd = MAD of the pixel's kept residuals, n_eff = triangular-weighted kept obs within +-15 d,
+  days_to_obs, se = resid_sd / sqrt(max(n_eff, 1)): a support-based rough SE, not the posterior), kept
+  observations (as the models used them: cached screening codes 1/2 minus the low-sun rule), metrics
+  with SEs and support. Reads only the points' cells (`point_obs()`, `pixel_fit_state()` and pre-read rows
+  shared by `pixel_fit(state = , series = FALSE)`): Kilpisjarvi 100 points 22 s (was ~10 s per point via
+  pixel_series(), which reads whole cube rows). terra 1.7.65 segfaulted writing a GeoPackage in a session
+  after the fitting steps (tests write the points first); reading works.
 - No trend analysis with Sentinel-2 (maintainer 2026-12-04): stage 5 = anomaly products and validation.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense

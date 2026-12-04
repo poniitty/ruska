@@ -4,7 +4,16 @@
 \alias{pixel_fit}
 \title{Fitted curves of one pixel}
 \usage{
-pixel_fit(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1)
+pixel_fit(
+  cube,
+  cell = NULL,
+  x = NULL,
+  y = NULL,
+  var = "ndvi",
+  step = 1,
+  state = NULL,
+  series = TRUE
+)
 }
 \arguments{
 \item{cube}{A \code{ruska_cube} with pixel models (\code{\link[=fit_pixels]{fit_pixels()}}).}
@@ -13,9 +22,11 @@ pixel_fit(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1)
 
 \item{x, y}{Coordinates of the pixel.}
 
-\item{var}{Variable (default "ndvi").}
+\item{var}{Variable or variables (default "ndvi"; with several, \code{curves} gets a column \code{var}).}
 
 \item{step}{Spacing (days) of the curves.}
+
+\item{state, series}{Internal (shared reads and no observation series, see \code{\link[=extract_points]{extract_points()}}).}
 }
 \value{
 A list: \code{curves} (data frame: season-year, date, day of year, fitted value, typical value,
