@@ -1052,13 +1052,38 @@ prior_obs <- function(priors, v, cols) {
 }
 
 # Internal: prior anomalies of every cluster (rows, cluster 0 first) at given scenes or days
-prior_at <- function(priors, v, season_year, s) {
+prior_at <- function(priors, v, season_year, s, fade = priors$fade) {
   yi <- match(season_year, priors$axis$years)
-  X <- year_basis(s, if (is.null(priors$k_level)) priors$k else priors$k_level)
-  out <- matrix(0, priors$n_clusters + 1, length(s))
-  for (y in unique(yi[!is.na(yi)])) {
-    j <- which(yi == y)
-    out[, j] <- matrix(priors$coef[[v]][, y, ], priors$n_clusters + 1) %*% t(X[j, , drop = FALSE])
+  kl <- if (is.null(priors$k_level)) priors$k else priors$k_level
+  ev <- function(yi, s) {
+    X <- year_basis(s, kl)
+    out <- matrix(0, priors$n_clusters + 1, length(s))
+    for (y in unique(yi[!is.na(yi)])) {
+      j <- which(yi == y)
+      out[, j] <- matrix(priors$coef[[v]][, y, ], priors$n_clusters + 1) %*% t(X[j, , drop = FALSE])
+    }
+    out
+  }
+  out <- ev(yi, s)
+  if (!is.null(fade) && fade > 0) {
+    # continuous curves (no winter gap): within `fade` days of a season-year boundary the level curves of
+    # the two season-years are blended (half and half at the boundary), so that they join
+    ax <- priors$axis
+    ny <- length(ax$years)
+    len <- vapply(ax$years, function(y) season_dates(ax, y + 1, 1) - season_dates(ax, y, 1), 0)
+    L <- len[yi]
+    w_next <- ifelse(!is.na(yi) & yi < ny, pmax(0, 0.5 * (1 - (L - s + 0.5) / fade)), 0)
+    w_prev <- ifelse(!is.na(yi) & yi > 1, pmax(0, 0.5 * (1 - (s - 0.5) / fade)), 0)
+    jn <- which(w_next > 0)
+    jp <- which(w_prev > 0)
+    if (length(jn)) {
+      an <- ev(yi[jn] + 1, s[jn] - L[jn])
+      out[, jn] <- sweep(out[, jn, drop = FALSE], 2, 1 - w_next[jn], "*") + sweep(an, 2, w_next[jn], "*")
+    }
+    if (length(jp)) {
+      ap <- ev(yi[jp] - 1, s[jp] + len[yi[jp] - 1])
+      out[, jp] <- sweep(out[, jp, drop = FALSE], 2, 1 - w_prev[jp], "*") + sweep(ap, 2, w_prev[jp], "*")
+    }
   }
   out
 }
@@ -1266,6 +1291,10 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   clear-cut). Only flagged: the curves follow the observations either way.
 #'   GoldenGate (grassland with fires every 1-4 years): burn years with steps in 37-76 % of the pixels,
 #'   other years 0-2 %; Ampelonas (cropland): 40-75 % every year.
+#' @param continuous Fit each pixel's own curve as one continuous curve over the whole series instead of one
+#'   per season-year, so that the curves join at the season-year boundaries (timing model). Default: where
+#'   the year has no winter gap in the observations (`season_axis()` rule "greenness"); with a winter gap the
+#'   season-years stay separate (plant activity is shut down; nothing to join).
 #' @param general_weight Weight of the data of general-mode pixels (see `cluster_priors(general = )`)
 #'   against the smoothness of their season-year curves (dividing their lambda; their shrinkage mu towards
 #'   the typical curve and the priors keeps its strength, so that curves return to them in data gaps): a
@@ -1294,7 +1323,7 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
-                       drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL,
+                       drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
                        colour_min = 0.5,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
@@ -1334,6 +1363,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                                                            collapse = " "))
   sg <- seq(axis$window[1], axis$window[2], by = step)
   if (is.null(timing)) timing <- !is.null(priors$timing)
+  continuous <- timing && (if (is.null(continuous)) identical(priors$axis$rule, "greenness") else isTRUE(continuous))
+  if (continuous) priors$fade <- 20
   if (timing && is.null(priors$timing)) stop("The priors have no timing shifts: run cluster_priors(timing = TRUE)",
                                             call. = FALSE)
   if (!timing && !is.null(priors$timing)) {
@@ -1395,6 +1426,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
                    colour_min = colour_min, n_draws = n_draws, general_weight = general_weight,
+                   continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
   old_cache <- limit_gdal_cache()
@@ -1645,6 +1677,15 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
   }
   base_g <- as.vector(cf %*% t(cyclic_basis(doy_g, ss$k)))
   curves <- list()
+  # continuous own curve: its coefficients fill the g slots of the season-years in order
+  gc <- NULL
+  if (timing && isTRUE(pf$continuous)) {
+    priors$fade <- 20
+    gn <- as.vector(t(outer(axis$years, sprintf("_g%02d", seq_len(k)), paste0)))
+    gc <- fv[gn]
+    nk <- ncol(series_basis(0, series_range(axis), k))
+    gc <- gc[seq_len(nk)]
+  }
   for (yi in seq_along(axis$years)) {
     yr <- axis$years[yi]
     A <- prior_at(priors, var, rep(yr, length(sg)), sg)[cl + 1, ]
@@ -1664,7 +1705,9 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
       shifted <- base_g
       d_sp <- d_au <- NA_real_
     }
-    own <- if (all(is.na(g))) 0 else as.vector(year_basis(sg, k) %*% g) * sc
+    own <- if (!is.null(gc)) {
+      as.vector(series_basis(season_dates(axis, yr, sg), series_range(axis), k) %*% ifelse(is.na(gc), 0, gc)) * sc
+    } else if (all(is.na(g))) 0 else as.vector(year_basis(sg, k) %*% g) * sc
     start <- as.Date(sprintf("%d-01-01", yr)) + (axis$start_doy - 1)
     curves[[yi]] <- data.frame(season_year = yr, date = start + sg - 1, doy = doy_g,
                                fitted = shifted + pri + own, typical = base_g, shifted = shifted, prior = pri,

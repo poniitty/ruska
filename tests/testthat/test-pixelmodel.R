@@ -393,3 +393,22 @@ test_that("the cached screening codes equal the computed ones and go stale with 
   expect_null(ruska:::screen_cache_valid(test_cube, list(local = TRUE, radius = 600, max_share = 0.5, min_eval = 30,
                                                          local_blue = 1, scene_share = 0.8, scene_blue = 2)))
 })
+
+test_that("continuous own curves join the season-years and keep the metrics close", {
+  d3 <- file.path(tempdir(), "ruska_continuous_test")
+  dir.create(d3, showWarnings = FALSE)
+  for (f in list.files(test_cube$dir)) {
+    if (!grepl("^(pixelfit)\\.rds$|^(metrics|fit|uncertainty)_|^drops|^events|^support", f)) {
+      file.copy(file.path(test_cube$dir, f), d3, overwrite = TRUE)
+    }
+  }
+  suppressMessages(fit_pixels(d3, max_cells = 100, n_draws = 0, continuous = TRUE, events = FALSE))
+  expect_true(isTRUE(readRDS(file.path(d3, "pixelfit.rds"))$continuous))
+  m3 <- terra::values(terra::rast(file.path(d3, "metrics_ndvi.tif")))
+  m0 <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  ok <- is.finite(m3[, "2021_peak"]) & is.finite(m0[, "2021_peak"])
+  expect_gt(mean(ok), 0.9)
+  expect_lt(median(abs(m3[ok, "2021_peak"] - m0[ok, "2021_peak"])), 0.02)
+  pf <- pixel_fit(d3, cell = which(ok)[1])
+  expect_true(all(is.finite(pf$curves$fitted)))
+})

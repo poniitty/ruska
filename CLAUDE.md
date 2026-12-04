@@ -529,8 +529,8 @@ ruska starts from snowman's output files.
   - Flexible pixels keep their shrinkage: the data weight divides the smoothness penalty only; an extra
     per-pixel ridge mu (gw - 1) (`band_system(ridge = )`) keeps mu, so curves return to the typical curve
     and the priors in data gaps (before, mu was divided too and gaps were bridged by free extrapolation);
-    tuning and production now agree (tuning fits used lambda with mu undivided). The posterior draws do
-    not include this ridge yet (SEs of flexible pixels slightly too large).
+    tuning and production now agree (tuning fits used lambda with mu undivided). The posterior draws use
+    the same weights and ridge.
   - `site_report()`: modes per cluster (with the diagnosis values and the held-out ratio), a warning when
     the fitted modes differ from tune_smoothing()'s, when > 70 % of the pixels are flexible and the timing
     did not settle, event shares per season-year (step_share, step_doy, step_dark) with a warning above
@@ -542,11 +542,24 @@ ruska starts from snowman's output files.
     strips) + codes.rds (arguments); read_screen() uses it while newer than screen.tif / water.tif /
     screen_scenes.csv and made with the same arguments; cluster_priors() writes it when missing or stale.
     Varanger block of 6 rows: 4.1 -> 0.05 s; the cache took 27 s for 22 500 px x 1027 scenes.
-  - Not done, for discussion: continuity across season-year boundaries (each year's g_y, shifts and level
-    curves are separate; joining needs the overlap observations evaluated with the fitting year's typical
-    curve, shift and level, or a coupled solve), honest tuning on scenes the priors never saw, per-season
+  - Not done, for discussion: honest tuning on scenes the priors never saw, per-season
     timing metrics for two rainy seasons, sun-angle correction in evergreen canopies, stage 5 (anomalies,
     trends).
+- Continuous curves without a winter gap (2026-12-04; maintainer: keep the winter gap where plant
+  activity shuts down - nothing to join -, but join the season-years where there is no winter break, and
+  let the data lead as in a continuous GAM): `fit_pixels(continuous = NULL)` -> TRUE where
+  `axis$rule == "greenness"` (timing model only). In the last round, after the timing, tau and b, each
+  pixel's own curve is refitted as one B-spline over the whole series (`series_basis()`, the knot spacing
+  of the season-year basis, same lambda and mu per day, same weights incl. robust / drop boost / flexible
+  weight and ridge): one extra banded solve per variable (Serengeti fit 11.4 min on one worker, about the
+  same as before). Its coefficients fill the season-years' g slots in order (pixel_fit() rebuilds them).
+  The cluster level curves are blended across boundaries (`prior_at(fade = 20)`: half and half at the
+  boundary, weights falling linearly to 0 at 20 d). Serengeti one-day jumps at the boundaries (NDVI,
+  6 x 12 sampled pixels): 0.020 median / 0.065 p90 before -> 0.001 / 0.004; with the continuous own curve
+  alone still 0.020 (the jumps came from the cluster level curves, the own part was already continuous).
+  Shifts are still estimated per season-year (the boundary is at the greenness minimum, where the curve is
+  flat), and the posterior draws (SEs) still use the season-year systems.
+- No trend analysis with Sentinel-2 (maintainer 2026-12-04): stage 5 = anomaly products and validation.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense
   vegetation (seen in Kilpisjarvi: most peak-season observations dropped were SCL 3). The screening
@@ -591,7 +604,9 @@ ruska starts from snowman's output files.
 2. Screening (`screen_cube()`, `read_screen()`) and clusters from the baselines (`cluster_pixels()`).
 3. Season axis and cluster priors (`season_axis()`, `cluster_priors()`).
 4. Pixel models, metrics and support layers (`fit_pixels()`, `pixel_fit()`, `calibrate_pixel_model()`).
-5. Anomaly products, trends, validation on real data (PhenoCam, field data).
+5. Anomaly products and validation on real data (PhenoCam, field data). No trend analysis with
+   Sentinel-2 (too short; maintainer 2026-12-04): trends come with Landsat, for natural (mostly tundra)
+   areas only.
 
 Later: Landsat 1984- with local sensor harmonisation (sensor offsets as functions of NDVI level,
 illumination and acquisition geometry, identified from overlap periods). A separate future package

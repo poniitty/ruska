@@ -22,6 +22,7 @@ fit_pixels(
   drop_boost = 10,
   events = TRUE,
   general_weight = NULL,
+  continuous = NULL,
   colour_min = 0.5,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -98,6 +99,11 @@ other years 0-2 \%; Ampelonas (cropland): 40-75 \% every year.}
 against the smoothness of their season-year curves (dividing their lambda; their shrinkage mu towards
 the typical curve and the priors keeps its strength, so that curves return to them in data gaps): a
 number or a named vector by variable; from \code{\link[=tune_smoothing]{tune_smoothing()}} when it has been run, else 10.}
+
+\item{continuous}{Fit each pixel's own curve as one continuous curve over the whole series instead of one
+per season-year, so that the curves join at the season-year boundaries (timing model). Default: where
+the year has no winter gap in the observations (\code{season_axis()} rule "greenness"); with a winter gap the
+season-years stay separate (plant activity is shut down; nothing to join).}
 
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default
