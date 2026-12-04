@@ -296,7 +296,7 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # NDVI's curves for the other variables.
 pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
                           n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL,
-                          post = NULL, general_weight = 1) {
+                          post = NULL, general_weight = 1, continuous = NULL) {
   vars <- names(d$z)
   vars <- c(intersect("ndvi", vars), setdiff(vars, "ndvi"))
   post_out <- list()
@@ -310,6 +310,9 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   hs <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), axis$s[cols], width)
   s0 <- if (dim(priors$timing[[vars[1]]])[3] >= 4) pixel_limbs(season_coef(d$bv, ss), axis) else NULL
   Xb <- cyclic_basis(doy_all[cols], ss$k)
+  # continuous own curves (sites without a winter gap): one B-spline over the whole series instead of one
+  # per season-year, fitted after the timing in the last round (continuous$dates: the scenes' dates)
+  Xc <- if (!is.null(continuous)) series_basis(continuous$dates[cols], continuous$range, ncol(Xy[[1]])) else NULL
   # pixels of clusters in the general mode: no timing shifts (own shifts fixed at 0), no shape constraint
   # on the typical curve, additive level, and their data weighted up against the smoothness and shrinkage
   # of their season-year curves (general_weight), so that the observations lead
@@ -460,14 +463,26 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         rm(pre)
         sh <- shift_of(p, Tc)
       }
+      if (last && !is.null(Xc)) {
+        # continuous own curve across the season-year boundaries, at the final timing, tau and b: the
+        # same smoothness and shrinkage per day as the season-year curves
+        evc <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)
+        Pc <- Afr * level_factor(amp, evc$val, typ_v, gpx, fl) / sc
+        Pc[!is.finite(Pc)] <- 0
+        zr <- (yv - evc$val) / sc - p$b * Pc
+        zr[!is.finite(zr)] <- 0
+        pn <- if (is.list(pen)) pen[[v]] else pen
+        mu_v <- mean(rowSums(pn))
+        penc <- year_penalty(ncol(Xc), pn[1, 1] - mu_v, mu_v)
+        rdg <- if (gw[[v]] != 1) ifelse(gpx, mu_v * (gw[[v]] - 1), 0) else NULL
+        Lc <- chol_band_many(band_system(W, Xc, penc, ridge = rdg))
+        p$gc <- chol_band_solve(Lc, list((W * zr) %*% Xc))[[1]]
+        rm(evc, Pc, zr, Lc)
+      }
       # residuals and predictions at the final shifts (not linearised)
       if (!last || keep_pred) {
         ev <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)
-        own <- matrix(0, npix, nc)
-        for (y in seq_len(ny)) {
-          j <- jy[[y]]
-          if (length(j) && !is.null(p$g[[y]])) own[, j] <- p$g[[y]] %*% t(Xy[[y]])
-        }
+        own <- own_curve(p, Xc, Xy, jy, npix, nc)
         pv <- ev$val + sc * (p$b * P + own)
         if (!last) {
           e <- (yv - pv) / sc
@@ -492,23 +507,20 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         # posterior of the season-year parameters (own level curve and own shifts) at the final shifts
         ev <- cyclic_eval(typ_v, doy - sh)
         if (amp) {
-          P <- Afr * (ev$val - fl) / sc
+          P <- Afr * level_factor(TRUE, ev$val, typ_v, gpx, fl) / sc
           P[!is.finite(P)] <- 0
         }
-        own <- matrix(0, npix, nc)
-        for (y in seq_len(ny)) {
-          j <- jy[[y]]
-          if (length(j) && !is.null(p$g[[y]])) own[, j] <- p$g[[y]] %*% t(Xy[[y]])
-        }
+        own <- own_curve(p, Xc, Xy, jy, npix, nc)
         e <- (yv - ev$val - sc * (p$b * P + own)) / sc
         e[!is.finite(e)] <- 0
         qd <- -ev$der / sc
         qd[!is.finite(qd)] <- 0
         rm(ev, own)
         s2 <- posterior_sigma2(e, W)
+        rdg_v <- if (gw[[v]] != 1) ifelse(gpx, mean(rowSums(pens[[v]])) * (gw[[v]] - 1), 0) else NULL
         U <- function(y) {
           u <- posterior_year(W[, jy[[y]], drop = FALSE], qd[, jy[[y]], drop = FALSE],
-                              hs[, jy[[y]], drop = FALSE], Xy[[y]], pens[[v]], nu)
+                              hs[, jy[[y]], drop = FALSE], Xy[[y]], pens[[v]], nu, ridge = rdg_v)
           if (!is.null(u)) u$s2 <- s2
           u
         }
@@ -574,10 +586,10 @@ posterior_sigma2 <- function(e, W) {
 # estimate. Returns the banded Cholesky factor L of g's block, V = B^-1 C' (pixel x k, one per shift; C
 # the cross-products of g and the shifts) and the Schur complement of the shifts (s11, s12, s22):
 # Cov(shifts) = sigma^2 S^-1, and g given the shifts has covariance sigma^2 B^-1 and mean -V (shifts).
-posterior_year <- function(W, q, hs, X, pen, nu) {
+posterior_year <- function(W, q, hs, X, pen, nu, ridge = NULL) {
   if (!ncol(W)) return(NULL)
   Wj <- W
-  L <- chol_band_many(band_system(Wj, X, pen))
+  L <- chol_band_many(band_system(Wj, X, pen, ridge = ridge))
   Q1 <- q * hs
   Q2 <- q - Q1
   WQ1 <- Wj * Q1
@@ -868,6 +880,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       r$out
     }
   }
+  cont <- if (isTRUE(settings$continuous)) list(dates = as.numeric(cube$scenes$date), range = series_range(axis))
   if (length(d$cols)) {
     cols <- d$cols
     sy <- axis$season_year[cols]
@@ -881,7 +894,8 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     fit <- pm_fit_timing(d, priors, axis, ss, cube$scenes$doy, Xy, jy, pen, settings$rho, typ = priors$settings$typ,
                          rho_tau = settings$rho_tau, own_sd = settings$own_sd, robust = settings$robust,
                          width = settings$width, drops = dset, post = post_fun,
-                         general_weight = if (is.null(settings$general_weight)) 1 else settings$general_weight)
+                         general_weight = if (is.null(settings$general_weight)) 1 else settings$general_weight,
+                         continuous = cont)
     inwin <- axis$s[cols] >= axis$window[1] & axis$s[cols] <= axis$window[2]
     for (y in seq_len(ny)) support[, y] <- rowSums(d$w[, jy[[y]][inwin[jy[[y]]]], drop = FALSE] > 0)
   }
@@ -921,7 +935,17 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       Ag <- prior_at(priors, v, rep(years[y], length(sg)), sg)[d$cl + 1, , drop = FALSE]
       sv <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
       cv <- sv + b * Ag * level_factor(v %in% priors$amplitude, sv, typ, gpx_b)
-      if (!is.null(p) && !is.null(p$g[[y]])) {
+      if (!is.null(p) && !is.null(p$gc)) {
+        # continuous own curve: evaluated on the season-year's days; its coefficients are stored in the
+        # g slots of the season-years in order (pixel_fit() rebuilds it with series_basis())
+        cv <- cv + sc * (p$gc %*% t(series_basis(season_dates(axis, years[y], sg), cont$range, k)))
+        off <- 2 + ss$k + (y - 1) * (k + 2)
+        cf_out[, off + 1] <- dsp
+        cf_out[, off + 2] <- dau
+        idx <- (y - 1) * k + seq_len(k)
+        idx <- idx[idx <= ncol(p$gc)]
+        if (length(idx)) cf_out[, off + 2 + seq_along(idx)] <- p$gc[, idx]
+      } else if (!is.null(p) && !is.null(p$g[[y]])) {
         cv <- cv + sc * (p$g[[y]] %*% t(Xg))
         off <- 2 + ss$k + (y - 1) * (k + 2)
         cf_out[, off + 1] <- dsp
@@ -1077,4 +1101,35 @@ general_weight_of <- function(gw, v) {
   if (v %in% names(gw)) return(gw[[v]])
   dflt <- gw[names(gw) == ""]
   if (length(dflt)) dflt[[1]] else 1
+}
+
+# Internal: the own curve of every pixel at its observations: the continuous one (p$gc, basis Xc) where it
+# was fitted, else the season-year curves
+own_curve <- function(p, Xc, Xy, jy, npix, nc) {
+  if (!is.null(p$gc) && !is.null(Xc)) return(p$gc %*% t(Xc))
+  own <- matrix(0, npix, nc)
+  for (y in seq_along(jy)) {
+    j <- jy[[y]]
+    if (length(j) && !is.null(p$g[[y]])) own[, j] <- p$g[[y]] %*% t(Xy[[y]])
+  }
+  own
+}
+
+# Internal: B-spline basis over the whole series (dates t, numeric days) with the knot spacing of the
+# season-year basis with k functions (367 / (k - 3) days), from range[1] - 3 spacings to range[2] + 3
+series_basis <- function(t, range, k = 48) {
+  h <- 367 / (k - 3)
+  n <- ceiling((range[2] - range[1]) / h)
+  knots <- range[1] + h * seq(-3, n + 3)
+  splines::splineDesign(knots, t, ord = 4, outer.ok = TRUE)
+}
+
+# Internal: dates (numeric days) of the days s of season-year y
+season_dates <- function(axis, y, s) {
+  as.numeric(as.Date(sprintf("%d-01-01", y))) + axis$start_doy - 2 + s
+}
+
+# Internal: the date range covered by the season-years of an axis (for series_basis())
+series_range <- function(axis) {
+  c(season_dates(axis, min(axis$years), 1), season_dates(axis, max(axis$years), 366))
 }
