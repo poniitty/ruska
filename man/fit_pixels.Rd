@@ -24,6 +24,9 @@ fit_pixels(
   general_weight = NULL,
   continuous = NULL,
   colour_min = 0.5,
+  colour_canopy = 0.25,
+  colour_canopy_vars = "psri",
+  colour_rel_vars = c("mari", "ari"),
   min_rel_amp = 0.2,
   n_draws = 20,
   uncertain_weight = NULL,
@@ -109,6 +112,19 @@ season-years stay separate (plant activity is shut down; nothing to join).}
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default
 0.5); the intensity (\code{amp}) is reported everywhere.}
+
+\item{colour_canopy, colour_canopy_vars}{For the colour indices in \code{colour_canopy_vars} (default PSRI),
+the autumn peak is searched only on days when the NDVI year curve is still at least \code{colour_canopy}
+(0.25) of the way from its post-peak minimum to its peak: after leaf fall, litter and ground keep
+PSRI high, and a later "peak" would be litter rather than yellow leaves. (Not for mARI: tundra heath
+keeps its red leaves, and reddening itself lowers NDVI.)}
+
+\item{colour_rel_vars}{Colour indices with \code{amp_rel} (amp / summer level; default mARI and ARI, whose
+NIR factor follows canopy density); NA for the others (PSRI's small summer level makes it unstable).
+All colour indices get \code{amp_norm}, amp per unit of the pixel's typical seasonal NDVI amplitude, and
+per season-year \code{peak_gap} (days from the modelled colour peak to the nearest kept observation; a
+large gap means the peak was not observed and the intensity is likely underestimated) and \code{aut_n}
+(kept observations after the NDVI peak).}
 
 \item{min_rel_amp}{Where the relative seasonal amplitude of the pixel's stage-1 NDVI baseline in the
 season window, (max - min) / max, is below this (default 0.2; 0 disables), the peak day and the end

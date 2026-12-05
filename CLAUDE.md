@@ -598,6 +598,47 @@ ruska starts from snowman's output files.
     (priors ~4); Serengeti (all-seasonal priors) +3..8 %, lambdas unchanged, flexible/seasonal ratios 2-5 %
     lower, cluster 3 0.971 -> 0.948 (now flexible), 6 stays seasonal; 9.7 min. (Code changes since the old
     runs, e.g. the flexible ridge, also enter the ratio differences.)
+- Products for the maintainer's three uses (2026-12-05): (1) site dynamics linked to weekly sampling and
+  local data, (2) landscape patterns of autumn colour (onset, intensity, red vs yellow; ending less
+  important), (3) typical patterns as predictors of vegetation classes / parameters. Tundra first, but
+  general. Anomalies relative to the typical curve (maintainer's choice), split into shared vs local.
+  - `typical_features()`: typical curve every `step` days per index, typical metrics, between-year SD of
+    annual metrics (years with >= 5 obs; days as season days), tau, b, n_years, and melt_median / melt_sd /
+    melt_n when snow.tif exists. Kilpisjarvi 22 500 px: 145 layers, 14 s (up_doy SD median 6.3 d, peak SD
+    0.035, tau 0.88-1.13).
+  - `extract_points()` curves: anomaly = value - typical = anom_timing_shared (typical shifted by tau x the
+    cluster's shifts, minus typical) + anom_timing_local (own shifts) + anom_level_shared (b x cluster level)
+    + anom_level_local (own g_y); exact (4e-16). `pixel_fit()` returns `shifted_shared` and `own`.
+    State: rate (slope per day), stage (position between the season's minimum on that side of the peak and
+    the peak), phase (before / green-up / peak >= 0.9 / senescence / after, 15 % thresholds as MCD12Q2 /
+    MS-LSP), days_since_up; NA state for colour indices. `summarise_periods(ex, periods)`: means over
+    sampling intervals per point and index, phase at the middle, kept obs. With snow.tif also `ex$snow`.
+  - Colour fixes in `fit_pixels()` (timing mode): PSRI peak only while the canopy is present (NDVI year
+    curve >= `colour_canopy` 0.25 of the way from its post-peak minimum to its peak; `canopy_days()`; not
+    for mARI: heath keeps red leaves and reddening lowers NDVI); amp_rel only for `colour_rel_vars` (mARI,
+    ARI; Kilpisjarvi PSRI summer level 0.04-0.11, ratio unstable); new amp_norm = amp / typical NDVI
+    amplitude (> 0.05; SE = amp SE / NDVI amplitude); per season-year peak_gap (days from the modelled
+    colour peak to the nearest kept observation) and aut_n (kept obs after the NDVI peak). Draws do not use
+    the canopy limit. Kilpisjarvi refit 9.2 min (2 workers, n_draws 10): PSRI peak_gap median 6 d (p90 23).
+  - `colour_summary()`: colour.tif (per year balance = log2 of red / yellow intensity, each over the
+    landscape median of all years' intensities, offset 10 % of the median; typical_balance with the typical
+    medians; balance_se from the intensity SEs; reliable = peak_gap <= 10 for both indices and onsets
+    defined; snow_cut = snow-on <= later colour peak + 7 d) and colour_summary.csv per season-year and
+    cluster. Kilpisjarvi: redder 2019-2022 (balance +0.53..+0.74), less 2016-2018, 2023-2024, 2026 (as found
+    earlier); snow cut 2020 53 %, 2023 54 %, 2024 85 % (snow-on medians ~268-270, colour peaks ~262), reliable
+    shares 0.01 (2016) to 0.89 (2025). Cluster balance 2020 from -0.38 (cluster 3, yellow) to +1.16.
+    (A first snow-cut rule against the colour end flagged > 90 %: PSRI rarely fades, litter.)
+  - `snow_dates()` (output only, not a model input): per pixel and season-year melt-out = midpoint of the
+    last spring snow observation and the first snow-free one after it (spring = until the pixel's stage-1
+    NDVI peak), snow-on mirrored after the peak; snowman p_snow >= 50 snow, < 20 snow-free, in between
+    skipped, clear = p_cloud <= 30, sun >= 5; SCL (11 / 4-5) only for scenes without classification;
+    lone snow observations between snow-free ones within 10 d ignored; SE = bracket width / sqrt(12);
+    flags 0 bracketed, 1 before the first obs (hi only), 2 not by the end (lo only). Synthetic (30 x 30,
+    3 years, revisit 3): 96 % bracketed, RMSE 3.1-3.4 d, bias +1.4..+2.2 d (mostly snow-free = after the
+    50 % cover point), truth within bracket +-4 d 100 %, +-1.96 SE coverage 0.92-0.97. Kilpisjarvi (23 s):
+    all bracketed, median bracket 2-18 d by year (2023 cloudy), pixel median melt doy 140-162, between-year
+    SD 10.5 d (green-up 6.3 d); landscape melt anomaly vs NDVI spring shift r 0.78, pixel-year melt vs
+    up_doy anomalies r 0.55; green-up a median 28 d after melt-out.
 - No trend analysis with Sentinel-2 (maintainer 2026-12-04): stage 5 = anomaly products and validation.
 - Observation classes (`qa_classes()`): 0 rejected, 1 clear, 2 uncertain. Uncertain = SCL 3 (shadow),
   10 (cirrus), 2 (dark area) or within the cloud buffer; Sen2Cor flags these often over dark dense

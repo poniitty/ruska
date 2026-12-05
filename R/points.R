@@ -17,6 +17,24 @@
 #'   treat it as a ranking of data support; the posterior SEs of the metrics (`n_draws` in [fit_pixels()])
 #'   are the model-based ones.
 #'
+#' Anomalies are relative to the pixel's typical curve and split into four additive parts,
+#' `anomaly = anom_timing_shared + anom_timing_local + anom_level_shared + anom_level_local`:
+#' * timing, shared: the typical curve shifted by the pixel's cluster's spring and autumn shifts of that
+#'   season-year (scaled by the pixel's sensitivity tau), minus the typical curve: an earlier or later
+#'   season common to similar vegetation in the landscape (weather, snowmelt);
+#' * timing, local: the further change from the pixel's own shifts;
+#' * level, shared: the cluster's level anomaly of the season-year (greener or browner year for that
+#'   vegetation, scaled by the pixel's sensitivity b);
+#' * level, local: the pixel's own deviation from that (site conditions, damage, microclimate).
+#' Flexible-mode pixels have no timing parts.
+#'
+#' The phenological state (greenness and moisture indices; NA for colour indices) describes where the
+#' season-year curve is on the date: `stage` is the position between the season's minimum on that side
+#' of the peak (0) and the peak (1); `phase` is "before" (stage < 0.15 before the peak), "green-up",
+#' "peak" (stage >= 0.9), "senescence" or "after" (stage < 0.15 after the peak), with the 15 / 90 %
+#' thresholds of the MODIS and HLS phenology products; `days_since_up` counts from the day the curve
+#' passed half-way to the peak (the season-year's `up_doy`). `rate` is the slope of the curve.
+#'
 #' @param cube A `ruska_cube` with pixel models ([fit_pixels()]).
 #' @param points Points: a path to a vector file (e.g. GeoPackage; see `layer`), a `SpatVector` or an `sf`
 #'   object. Reprojected to the cube's coordinate system. Polygons are reduced to their centroids.
@@ -28,10 +46,14 @@
 #' @param metrics Also return the season metrics (and their SEs and the support, where present).
 #' @param obs Also return the kept observations.
 #' @return A list of data frames: `curves` (id, var, season_year, date, doy, value, typical (the pixel's
-#'   typical curve), spring_shift, autumn_shift, resid_sd, n_eff, days_to_obs, se), `obs` (id, var,
+#'   typical curve: its normal year), the anomaly `value - typical` and its additive parts (see Details),
+#'   rate (index units per day), stage, phase, days_since_up (see Details), spring_shift, autumn_shift,
+#'   resid_sd, n_eff, days_to_obs, se), `obs` (id, var,
 #'   date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), `metrics` (id, var, season_year (NA for the
 #'   typical curve), metric, value, se, support), and `points` (id, cell, x, y in the cube's system;
-#'   cell NA outside the cube). Points outside the cube or on unfitted pixels (water, no data) get no curves.
+#'   cell NA outside the cube), and, when [snow_dates()] has been run, `snow` (per point and season-year
+#'   melt-out and snow-on days with their brackets, SE and flags). Points outside the cube or on unfitted
+#'   pixels (water, no data) get no curves.
 #' @export
 extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, step = 1, window = 15,
                            metrics = TRUE, obs = TRUE) {
@@ -100,9 +122,14 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
         neff[r] <- rowSums(matrix(pmax(0, 1 - d / window), nrow(d)))
         dto[r] <- apply(d, 1, min)
       }
+      stt <- curve_state(c1$fitted, c1$season_year, as.numeric(c1$date), state = !is_colour_index(v))
       cv_all[[length(cv_all) + 1]] <- data.frame(
         id = ids[i], var = v, season_year = c1$season_year, date = c1$date, doy = c1$doy,
-        value = c1$fitted, typical = c1$typical, spring_shift = c1$spring_shift, autumn_shift = c1$autumn_shift,
+        value = c1$fitted, typical = c1$typical, anomaly = c1$fitted - c1$typical,
+        anom_timing_shared = c1$shifted_shared - c1$typical, anom_timing_local = c1$shifted - c1$shifted_shared,
+        anom_level_shared = c1$prior, anom_level_local = c1$own,
+        rate = stt$rate, stage = stt$stage, phase = stt$phase, days_since_up = stt$days_since_up,
+        spring_shift = c1$spring_shift, autumn_shift = c1$autumn_shift,
         resid_sd = rsd, n_eff = neff, days_to_obs = dto, se = rsd / sqrt(pmax(neff, 1)))
       if (obs && any(ko)) {
         ob_all[[length(ob_all) + 1]] <- data.frame(
@@ -118,6 +145,8 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
   }
   res <- list(curves = bind(cv_all), obs = if (obs) bind(ob_all), points = ptab)
   if (metrics && length(ok)) res$metrics <- point_metrics(cube, cells[ok], ids[ok], idn, vars)
+  snf <- file.path(cube$dir, "snow.tif")
+  if (length(ok) && file.exists(snf)) res$snow <- point_snow(terra::rast(snf), cells[ok], ids[ok], idn, axis$years)
   res
 }
 
@@ -256,4 +285,91 @@ scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20
                                                  z = numeric(0), obs_share = numeric(0))
   rownames(ep) <- NULL
   list(scenes = sc, episodes = ep)
+}
+
+# Internal: rate, stage, phase and days since half-way green-up of season-year curves (x on dates t)
+curve_state <- function(x, sy, t, state = TRUE, low = 0.15, high = 0.9) {
+  n <- length(x)
+  rate <- stage <- dsu <- rep(NA_real_, n)
+  phase <- rep(NA_character_, n)
+  for (yr in unique(sy)) {
+    r <- which(sy == yr & is.finite(x))
+    if (length(r) < 3) next
+    xr <- x[r]
+    tr <- t[r]
+    rate[r] <- c((xr[2] - xr[1]) / (tr[2] - tr[1]), (xr[-(1:2)] - xr[seq_len(length(r) - 2)]) /
+                   (tr[-(1:2)] - tr[seq_len(length(r) - 2)]),
+                 (xr[length(r)] - xr[length(r) - 1]) / (tr[length(r)] - tr[length(r) - 1]))
+    if (!state) next
+    j <- which.max(xr)
+    lo1 <- min(xr[seq_len(j)])
+    lo2 <- min(xr[j:length(xr)])
+    before <- seq_along(xr) <= j
+    base <- ifelse(before, lo1, lo2)
+    sg <- (xr - base) / pmax(xr[j] - base, 1e-9)
+    stage[r] <- sg
+    phase[r] <- ifelse(sg >= high, "peak", ifelse(before, ifelse(sg < low, "before", "green-up"),
+                                                  ifelse(sg < low, "after", "senescence")))
+    u <- which(before & sg >= 0.5)[1]
+    if (!is.na(u)) dsu[r] <- tr - tr[u]
+  }
+  list(rate = rate, stage = stage, phase = phase, days_since_up = dsu)
+}
+
+#' Summaries of the point curves over sampling periods
+#'
+#' Summarises the output of [extract_points()] over given periods per point, for example the weekly
+#' intervals of biodiversity sampling: for each period and index the mean of the fitted value, of its
+#' anomaly and the anomaly's four parts, of the rate, the stage and phase at the period's middle, the
+#' kept observations within the period, and the mean local standard error.
+#'
+#' @param ex The result of [extract_points()].
+#' @param periods A data frame with the point identifier (the `id` column of `extract_points()`, or
+#'   `point`), `start` and `end` (dates; inclusive), and any other columns (kept).
+#' @return A data frame: one row per period and index.
+#' @export
+summarise_periods <- function(ex, periods) {
+  cv <- ex$curves
+  idn <- names(cv)[1]
+  if (!idn %in% names(periods)) stop("periods needs the point identifier column ", idn, call. = FALSE)
+  if (!all(c("start", "end") %in% names(periods))) stop("periods needs columns start and end", call. = FALSE)
+  periods$start <- as.Date(periods$start)
+  periods$end <- as.Date(periods$end)
+  num <- c("value", "anomaly", "anom_timing_shared", "anom_timing_local", "anom_level_shared",
+           "anom_level_local", "rate", "se")
+  out <- list()
+  for (i in seq_len(nrow(periods))) {
+    p <- periods[i, , drop = FALSE]
+    sel <- cv[[idn]] == p[[idn]] & cv$date >= p$start & cv$date <= p$end
+    if (!any(sel)) next
+    d <- cv[sel, , drop = FALSE]
+    mid <- p$start + as.numeric(p$end - p$start) / 2
+    for (v in unique(d$var)) {
+      dv <- d[d$var == v, , drop = FALSE]
+      m <- vapply(num, function(cn) mean(dv[[cn]], na.rm = TRUE), 0)
+      k <- which.min(abs(as.numeric(dv$date - mid)))
+      nobs <- if (!is.null(ex$obs)) {
+        sum(ex$obs[[idn]] == p[[idn]] & ex$obs$var == v & ex$obs$date >= p$start & ex$obs$date <= p$end)
+      } else NA_integer_
+      out[[length(out) + 1]] <- cbind(p, data.frame(var = v, t(m), stage_mid = dv$stage[k],
+                                                    phase_mid = dv$phase[k], n_obs = nobs, days_covered = nrow(dv)))
+    }
+  }
+  res <- do.call(rbind, c(out, make.row.names = FALSE))
+  if (!is.null(res)) names(res)[names(res) %in% num] <- paste0("mean_", names(res)[names(res) %in% num])
+  res
+}
+
+# Internal: snow dates at the given cells, one row per point and season-year
+point_snow <- function(sr, cells, ids, idn, years) {
+  v <- terra::extract(sr, cells)
+  out <- do.call(rbind, lapply(years, function(y) {
+    nm <- paste0(y, c("_melt_doy", "_melt_lo", "_melt_hi", "_melt_se", "_melt_flag", "_snowon_doy",
+                      "_snowon_lo", "_snowon_hi", "_snowon_flag"))
+    if (!all(nm %in% names(v))) return(NULL)
+    d <- data.frame(id = ids, season_year = y, v[, nm])
+    names(d) <- c(idn, "season_year", sub(paste0("^", y, "_"), "", nm))
+    d
+  }))
+  out[order(out[[1]], out$season_year), ]
 }

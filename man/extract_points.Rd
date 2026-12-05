@@ -38,10 +38,14 @@ object. Reprojected to the cube's coordinate system. Polygons are reduced to the
 }
 \value{
 A list of data frames: \code{curves} (id, var, season_year, date, doy, value, typical (the pixel's
-typical curve), spring_shift, autumn_shift, resid_sd, n_eff, days_to_obs, se), \code{obs} (id, var,
+typical curve: its normal year), the anomaly \code{value - typical} and its additive parts (see Details),
+rate (index units per day), stage, phase, days_since_up (see Details), spring_shift, autumn_shift,
+resid_sd, n_eff, days_to_obs, se), \code{obs} (id, var,
 date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), \code{metrics} (id, var, season_year (NA for the
 typical curve), metric, value, se, support), and \code{points} (id, cell, x, y in the cube's system;
-cell NA outside the cube). Points outside the cube or on unfitted pixels (water, no data) get no curves.
+cell NA outside the cube), and, when \code{\link[=snow_dates]{snow_dates()}} has been run, \code{snow} (per point and season-year
+melt-out and snow-on days with their brackets, SE and flags). Points outside the cube or on unfitted
+pixels (water, no data) get no curves.
 }
 \description{
 For each point (e.g. field plots or PhenoCam sites in a GeoPackage), takes the pixel the point falls
@@ -63,4 +67,24 @@ the priors (which narrow it in data gaps) and errors shared by a cluster-year (w
 treat it as a ranking of data support; the posterior SEs of the metrics (\code{n_draws} in \code{\link[=fit_pixels]{fit_pixels()}})
 are the model-based ones.
 }
+
+Anomalies are relative to the pixel's typical curve and split into four additive parts,
+\code{anomaly = anom_timing_shared + anom_timing_local + anom_level_shared + anom_level_local}:
+\itemize{
+\item timing, shared: the typical curve shifted by the pixel's cluster's spring and autumn shifts of that
+season-year (scaled by the pixel's sensitivity tau), minus the typical curve: an earlier or later
+season common to similar vegetation in the landscape (weather, snowmelt);
+\item timing, local: the further change from the pixel's own shifts;
+\item level, shared: the cluster's level anomaly of the season-year (greener or browner year for that
+vegetation, scaled by the pixel's sensitivity b);
+\item level, local: the pixel's own deviation from that (site conditions, damage, microclimate).
+Flexible-mode pixels have no timing parts.
+}
+
+The phenological state (greenness and moisture indices; NA for colour indices) describes where the
+season-year curve is on the date: \code{stage} is the position between the season's minimum on that side
+of the peak (0) and the peak (1); \code{phase} is "before" (stage < 0.15 before the peak), "green-up",
+"peak" (stage >= 0.9), "senescence" or "after" (stage < 0.15 after the peak), with the 15 / 90 \%
+thresholds of the MODIS and HLS phenology products; \code{days_since_up} counts from the day the curve
+passed half-way to the peak (the season-year's \code{up_doy}). \code{rate} is the slope of the curve.
 }

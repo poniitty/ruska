@@ -1280,6 +1280,17 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param timing Model timing shifts (default: if the priors have them).
 #' @param rho_tau Shrinkage of the timing sensitivity `tau` towards 1.
 #' @param own_sd Prior standard deviation (days) of the pixels' own shifts around `tau * D_c`.
+#' @param colour_canopy,colour_canopy_vars For the colour indices in `colour_canopy_vars` (default PSRI),
+#'   the autumn peak is searched only on days when the NDVI year curve is still at least `colour_canopy`
+#'   (0.25) of the way from its post-peak minimum to its peak: after leaf fall, litter and ground keep
+#'   PSRI high, and a later "peak" would be litter rather than yellow leaves. (Not for mARI: tundra heath
+#'   keeps its red leaves, and reddening itself lowers NDVI.)
+#' @param colour_rel_vars Colour indices with `amp_rel` (amp / summer level; default mARI and ARI, whose
+#'   NIR factor follows canopy density); NA for the others (PSRI's small summer level makes it unstable).
+#'   All colour indices get `amp_norm`, amp per unit of the pixel's typical seasonal NDVI amplitude, and
+#'   per season-year `peak_gap` (days from the modelled colour peak to the nearest kept observation; a
+#'   large gap means the peak was not observed and the intensity is likely underestimated) and `aut_n`
+#'   (kept observations after the NDVI peak).
 #' @param min_rel_amp Where the relative seasonal amplitude of the pixel's stage-1 NDVI baseline in the
 #'   season window, (max - min) / max, is below this (default 0.2; 0 disables), the peak day and the end
 #'   of the season (peak_doy, down_doy, also per growing season, and their SEs) of the greenness and
@@ -1342,7 +1353,8 @@ curve_metrics <- function(cv, sg, start_doy) {
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
-                       colour_min = 0.5, min_rel_amp = 0.2,
+                       colour_min = 0.5, colour_canopy = 0.25, colour_canopy_vars = "psri",
+                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1395,12 +1407,13 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   # tiles of hundreds of layers in memory
   wopt <- setdiff(cube_gdal_options(), "TILED=YES")
   metric_names <- function(v) {
-    mets <- if (timing && is_colour_index(v)) {
-      c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+    col <- timing && is_colour_index(v)
+    mets <- if (col) {
+      colour_metric_names()
     } else {
       c("mean", "peak", "peak_doy", "up_doy", "down_doy", colnames(peak_metrics(matrix(0, 0, 1), 1, 1)))
     }
-    ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"))
+    ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"), if (col) c("peak_gap", "aut_n"))
     c(paste0("typical_", mets), if (!(timing && is_colour_index(v))) "typical_ndvi_rel_amp",
       as.vector(t(outer(years, ymets, paste, sep = "_"))))
   }
@@ -1444,7 +1457,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    own_sd = own_sd, width = if (is.null(priors$settings$width)) 10 else priors$settings$width,
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
-                   colour_min = colour_min, min_rel_amp = min_rel_amp, n_draws = n_draws, general_weight = general_weight,
+                   colour_min = colour_min, colour_canopy = colour_canopy, colour_canopy_vars = colour_canopy_vars,
+                   colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
@@ -1738,7 +1752,9 @@ peak_metrics <- function(cv, sg, start_doy, split = NULL, min_prom = 0.25, half 
 #' @param state,series Internal (shared reads and no observation series, see [extract_points()]).
 #' @return A list: `curves` (data frame: season-year, date, day of year, fitted value, typical value,
 #'   the typical curve shifted by the season-year's timing (`shifted`; with timing, otherwise the typical
-#'   curve), the level-prior part `b * A_c`, the spring and autumn shifts in days, and with drop
+#'   curve), shifted by the cluster's timing only (`shifted_shared`, i.e. tau times the cluster shifts,
+#'   without the pixel's own shifts), the level-prior part `b * A_c` (`prior`), the pixel's own level
+#'   curve (`own`), the spring and autumn shifts in days, and with drop
 #'   detection the day and size of a drop in that season-year) and `obs` (the pixel series of [pixel_series()] with `season_year`).
 #' @export
 pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1, state = NULL, series = TRUE) {
@@ -1799,20 +1815,22 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
         own_au <- ifelse(is.na(fv[paste0(yr, "_dau")]), 0, fv[paste0(yr, "_dau")])
         d_sp <- fv["tau"] * priors$timing[[v]][cl + 1, yi, 1] + own_sp
         d_au <- fv["tau"] * priors$timing[[v]][cl + 1, yi, 2] + own_au
-        sh <- fv["tau"] * cluster_shift(priors$timing[[v]], rep(cl + 1, length(sg)), rep(yi, length(sg)), hs, sg, s0) +
-          own_sp * hs + own_au * (1 - hs)
+        sh_c <- fv["tau"] * cluster_shift(priors$timing[[v]], rep(cl + 1, length(sg)), rep(yi, length(sg)), hs, sg, s0)
+        sh <- sh_c + own_sp * hs + own_au * (1 - hs)
         shifted <- as.vector(cyclic_eval(cf, matrix(doy_g - as.vector(sh), 1), deriv = FALSE)$val)
+        shifted_c <- as.vector(cyclic_eval(cf, matrix(doy_g - as.vector(sh_c), 1), deriv = FALSE)$val)
         if (v %in% priors$amplitude && !general_pixels(priors, cl)) pri <- pri * (shifted - curve_floor(cf))
       } else {
         g <- fv[1 + (yi - 1) * k + seq_len(k)]
-        shifted <- base_g
+        shifted <- shifted_c <- base_g
         d_sp <- d_au <- NA_real_
       }
       own <- if (!is.null(gc)) {
         as.vector(series_basis(season_dates(axis, yr, sg), series_range(axis), k) %*% ifelse(is.na(gc), 0, gc)) * sc
       } else if (all(is.na(g))) 0 else as.vector(year_basis(sg, k) %*% g) * sc
       curves[[yi]] <- data.frame(season_year = yr, date = as.Date(season_dates(axis, yr, sg), origin = "1970-01-01"), doy = doy_g,
-                                 fitted = shifted + pri + own, typical = base_g, shifted = shifted, prior = pri,
+                                 fitted = shifted + pri + own, typical = base_g, shifted = shifted,
+                                 shifted_shared = shifted_c, prior = pri, own = own,
                                  spring_shift = unname(d_sp), autumn_shift = unname(d_au))
     }
     curves <- do.call(rbind, curves)
