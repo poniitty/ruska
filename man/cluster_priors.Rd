@@ -41,7 +41,9 @@ cluster_priors(
   screen_args = list(),
   memmax = 2,
   max_cells = NULL,
-  workers = 1
+  workers = 1,
+  init = NULL,
+  file = "priors.rds"
 )
 }
 \arguments{
@@ -180,6 +182,11 @@ colour curves dive at the end of the season.}
 \item{max_cells}{Pixels per block, overriding \code{memmax}.}
 
 \item{workers}{Number of parallel workers.}
+
+\item{init}{Timing arrays of earlier priors (\code{priors$timing}) to start the shifts from instead of the
+grid search (used by \code{\link[=tune_smoothing]{tune_smoothing()}} for its held-out copy).}
+
+\item{file}{File name of the priors in the cube folder (default priors.rds, which the later stages read).}
 }
 \value{
 The priors (invisibly), also saved as \code{priors.rds} in the cube directory: \code{coef} (level

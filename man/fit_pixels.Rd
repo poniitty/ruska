@@ -24,6 +24,7 @@ fit_pixels(
   general_weight = NULL,
   continuous = NULL,
   colour_min = 0.5,
+  min_rel_amp = 0.2,
   n_draws = 20,
   uncertain_weight = NULL,
   robust = TRUE,
@@ -108,6 +109,14 @@ season-years stay separate (plant activity is shut down; nothing to join).}
 \item{colour_min}{Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 reported only where the colour intensity exceeds this many residual scales of the index (default
 0.5); the intensity (\code{amp}) is reported everywhere.}
+
+\item{min_rel_amp}{Where the relative seasonal amplitude of the pixel's stage-1 NDVI baseline in the
+season window, (max - min) / max, is below this (default 0.2; 0 disables), the peak day and the end
+of the season (peak_doy, down_doy, also per growing season, and their SEs) of the greenness and
+moisture indices are NA: evergreen canopies and other weakly seasonal pixels, whose summer plateau
+puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
+The ratio is written as \code{typical_ndvi_rel_amp}. Share of pixels below 0.2 (stage-1 baselines):
+Oulanka 35 \%, Ambanizana 50 \%, Kilpisjarvi and Utsjoki 1 \%, Varangerbotn, GreenMountain, Serengeti 0.}
 
 \item{n_draws}{Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 for none; timing model only).}

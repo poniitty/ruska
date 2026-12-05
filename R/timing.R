@@ -905,6 +905,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   ref_var <- if ("ndvi" %in% vars) "ndvi" else ""
   pk0 <- pixel_peak(season_coef(d$bv, ss), axis)
   ref_s <- list(typical = pk0, years = rep(list(pk0), ny))
+  rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
   for (v in c(intersect(ref_var, vars), setdiff(vars, ref_var))) {
     sc <- d$bv[, paste0(v, "_scale")]
     p <- if (!is.null(fit)) fit$par[[v]] else NULL
@@ -912,10 +913,12 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     colour <- is_colour_index(v)
     met <- function(cv, ref) {
       if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc)
-      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
+      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy, spl))
     }
     tv <- cyclic_eval(typ, Dg, deriv = FALSE)$val
+    spl <- if (colour) NULL else season_split(tv)
     mv <- met(tv, ref_s$typical)
+    if (!colour) mv <- cbind(mv, ndvi_rel_amp = rel)
     if (v == ref_var) ref_s$typical <- curve_peak_s(tv, sg)
     cf_out <- matrix(NA_real_, npix, 2 + ss$k + ny * (k + 2))
     cf_out[, 2 + seq_len(ss$k)] <- typ
@@ -955,7 +958,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       mv <- cbind(mv, met(cv, ref_s$years[[y]]), shift_sp, shift_au)
       if (v == ref_var) ref_s$years[[y]] <- curve_peak_s(cv, sg)
     }
-    metrics[[v]] <- mv
+    metrics[[v]] <- if (colour) mv else mask_low_season(mv, rel, settings$min_rel_amp)
     coef[[v]] <- cf_out
   }
   drops <- matrix(NA_real_, npix, 3 * ny)
@@ -973,6 +976,9 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
       matrix(NA_real_, npix, ny * length(uncertainty_names(v)))
     })
     names(unc) <- vars
+  }
+  if (!is.null(unc)) for (v in setdiff(vars, vars[vapply(vars, is_colour_index, TRUE)])) {
+    unc[[v]] <- mask_low_season(unc[[v]], rel, settings$min_rel_amp, rep(uncertainty_names(v), ny))
   }
   list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc)
 }

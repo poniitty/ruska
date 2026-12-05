@@ -20,6 +20,8 @@ tune_smoothing(
   block_rows = 6,
   tol = 0.005,
   save = TRUE,
+  honest = TRUE,
+  honest_pixels = 30000,
   workers = 1,
   seed = 1
 )
@@ -54,8 +56,8 @@ basis of drop detection, and a more flexible NDVI curve absorbs part of abrupt d
 defoliation detected in 117 instead of 159 of 166 pixels at 30); its held-out error is flat over
 lambda at the test sites (Varanger 0.0434-0.0437, Kilpisjarvi 0.0328-0.0333 over 1-300).}
 
-\item{scenes}{Scenes to hold out. Default: those the priors left out (\code{cluster_priors(exclude_scenes = )}), which gives honest errors; otherwise \code{share} of the season's scenes (\code{\link[=holdout_scenes]{holdout_scenes()}}), which
-the priors have seen. The cluster level curves are smooth (knots about 17 days apart), so this leak is
+\item{scenes}{Scenes to hold out. Default: those the priors left out (\code{cluster_priors(exclude_scenes = )}); otherwise \code{share} of the season's scenes (\code{\link[=holdout_scenes]{holdout_scenes()}}), for which the priors are refitted
+when \code{honest}. The cluster level curves are smooth (knots about 17 days apart), so this leak is
 small and the same for every candidate, but the errors are then a little optimistic.}
 
 \item{share}{Share of scenes held out when \code{scenes} is NULL and the priors left none out.}
@@ -69,6 +71,15 @@ held-out RMSE is chosen. Held-out errors are dominated by scene noise and change
 cent over the candidates, so a larger tolerance picks the stiffest candidate almost everywhere.}
 
 \item{save}{Save the result as smoothing.rds in the cube folder.}
+
+\item{honest}{Refit the cluster priors without the held-out scenes (with the settings of the production
+priors, starting from their shifts, on about \code{honest_pixels} pixels; saved as priors_holdout.rds and
+reused), so that the held-out errors are honest; otherwise the priors have seen those scenes and the
+errors are slightly optimistic, more so for the seasonal mode (its level priors) than for the flexible
+alternative (level priors 0), which tilts the mode comparison towards seasonal. Costs one shorter run
+of \code{\link[=cluster_priors]{cluster_priors()}}.}
+
+\item{honest_pixels}{Pixels for the held-out priors.}
 
 \item{workers}{Parallel workers (one block each).}
 
