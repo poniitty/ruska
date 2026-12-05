@@ -15,7 +15,8 @@
 #' pixel has fewer than `min_support` kept observations (their anomalies rest largely on the priors);
 #' season-years in which more than 1 % of the pixels have an abrupt drop (possible insect outbreak,
 #' frost damage or disturbance); small clusters (< 1 % of the pixels); many whole-scene flags; a
-#' short unobserved period (the start of the season-years is then less clear); and, with uncertainty
+#' short unobserved period (the start of the season-years is then less clear); possible haze episodes
+#' ([scene_check()]); and, with uncertainty
 #' layers ([fit_pixels()]), season-years whose spring or autumn timing rests mainly on the cluster
 #' priors (median data share < 0.3).
 #'
@@ -27,13 +28,15 @@
 #' @param min_support Season-years whose median pixel has fewer kept observations in the season window
 #'   are flagged as data-poor (default 5).
 #' @param sample Number of pixels sampled (regular grid) for the landscape medians (default 1e5).
+#' @param haze Look for haze episodes with [scene_check()] (about 20 s; table `haze`, columns
+#'   `haze_scenes`, `haze_share` of `years`, a warning per episode).
 #' @return A `ruska_report` (list): `site` (key facts), `years` (one row per season-year), `clusters`
 #'   (one row per cluster), `shifts` (cluster shifts per season-year), `convergence` (largest change of the
 #'   landscape's spring and autumn shifts and of any cluster's shift in every pass), `screening` (outcome shares) and `warnings`. Printing it shows the key facts
 #'   and the warnings; the plots are written to `dir`.
 #' @export
 site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi", screening = TRUE,
-                        min_support = 5, sample = 1e5) {
+                        min_support = 5, sample = 1e5, haze = TRUE) {
   cube <- open_cube(cube)
   fdir <- cube$dir
   has <- function(f) file.exists(file.path(fdir, f))
@@ -334,6 +337,22 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
                  "inform the landscape's timing, and the timing did not settle: consider fitting the whole site ",
                  "flexibly (cluster_priors(general = 1:", length(gen), "))")
       }
+    }
+  }
+  # --- haze episodes: runs of scenes below the fitted curves across the landscape ------------------
+  if (haze && has("pixelfit.rds") && has(paste0("metrics_", var, ".tif"))) {
+    hz <- scene_check(cube, var = var)
+    out$haze <- hz$episodes
+    if (!is.null(years) && nrow(years)) {
+      years$haze_scenes <- vapply(years$season_year, function(y) sum(hz$episodes$scenes[hz$episodes$season_year == y]), 0)
+      years$haze_share <- vapply(years$season_year, function(y) sum(hz$episodes$obs_share[hz$episodes$season_year == y]), 0)
+    }
+    for (i in seq_len(nrow(hz$episodes))) {
+      e <- hz$episodes[i, ]
+      add_warn("Possible haze episode ", format(e$start), if (e$end > e$start) paste0(" to ", format(e$end)), " (",
+               e$scenes, " scenes, ", round(100 * e$obs_share), " % of the season-year's observations): kept ",
+               var, " sits ", round(-e$z, 1), " residual SDs below the fitted curves across the landscape; ",
+               "anomalies of season-year ", e$season_year, " around these dates may be biased low")
     }
   }
   out$years <- years

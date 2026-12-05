@@ -347,7 +347,7 @@ test_that("observations with a low sun and blue above red are dropped from the p
 
 test_that("tune_smoothing() chooses a smoothness per variable from held-out scenes", {
   tn <- suppressMessages(tune_smoothing(test_cube, vars = c("ndvi", "psri"), lambda = c(3, 100), n_pixels = 200,
-                                        fixed = NULL, tol = 0.01, save = FALSE))
+                                        fixed = NULL, tol = 0.01, save = FALSE, honest = FALSE))
   expect_named(tn$lambda, c("ndvi", "psri"))
   expect_true(all(tn$lambda %in% c(3, 100)))
   expect_equal(dim(tn$rmse), c(2L, 2L))
@@ -359,10 +359,18 @@ test_that("tune_smoothing() chooses a smoothness per variable from held-out scen
     ok <- tn$rmse[, v] <= min(tn$rmse[, v]) * 1.01
     expect_equal(unname(tn$lambda[v]), max(c(3, 100)[ok]))
   }
-  # NDVI kept at its fixed value by default
+  # NDVI kept at its fixed value by default; honest by default: priors refitted without the held-out
+  # scenes, in their own file (the production priors stay as they are)
+  pf <- file.path(test_cube$dir, "priors.rds")
+  t0 <- file.mtime(pf)
   tf <- suppressMessages(tune_smoothing(test_cube, vars = c("ndvi", "psri"), lambda = c(3, 100), n_pixels = 200,
-                                        save = FALSE))
+                                        save = FALSE, compare_modes = FALSE))
   expect_equal(unname(tf$lambda["ndvi"]), 100)
+  expect_true(tf$honest)
+  expect_equal(file.mtime(pf), t0)
+  hp <- readRDS(file.path(test_cube$dir, "priors_holdout.rds"))
+  expect_setequal(hp$settings$exclude_scenes, tf$scenes)
+  expect_equal(dim(hp$timing$ndvi), dim(readRDS(pf)$timing$ndvi))
 })
 
 test_that("clusters in the general mode get no timing and still get curves", {
@@ -411,4 +419,17 @@ test_that("continuous own curves join the season-years and keep the metrics clos
   expect_lt(median(abs(m3[ok, "2021_peak"] - m0[ok, "2021_peak"])), 0.02)
   pf <- pixel_fit(d3, cell = which(ok)[1])
   expect_true(all(is.finite(pf$curves$fitted)))
+})
+
+test_that("peak day and end of season are left out where the season is weak (evergreen)", {
+  m <- matrix(1:12, 3, 4, dimnames = list(NULL, c("peak", "peak_doy", "s1_down_doy", "up_doy")))
+  r <- ruska:::mask_low_season(m, c(0.1, 0.3, NA), 0.2)
+  expect_true(all(is.na(r[1, c("peak_doy", "s1_down_doy")])))
+  expect_equal(r[1, c("peak", "up_doy")], m[1, c("peak", "up_doy")])
+  expect_equal(r[2:3, ], m[2:3, ])
+  expect_equal(ruska:::mask_low_season(m, c(0.1, 0.3, NA), 0), m)
+  mr <- terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif"))
+  expect_true("typical_ndvi_rel_amp" %in% names(mr))
+  ra <- terra::values(mr[["typical_ndvi_rel_amp"]])
+  expect_true(all(ra[is.finite(ra)] > 0 & ra[is.finite(ra)] < 1))
 })

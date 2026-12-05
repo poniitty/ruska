@@ -10,7 +10,8 @@ site_report(
   var = "ndvi",
   screening = TRUE,
   min_support = 5,
-  sample = 1e+05
+  sample = 1e+05,
+  haze = TRUE
 )
 }
 \arguments{
@@ -27,6 +28,9 @@ site_report(
 are flagged as data-poor (default 5).}
 
 \item{sample}{Number of pixels sampled (regular grid) for the landscape medians (default 1e5).}
+
+\item{haze}{Look for haze episodes with \code{\link[=scene_check]{scene_check()}} (about 20 s; table \code{haze}, columns
+\code{haze_scenes}, \code{haze_share} of \code{years}, a warning per episode).}
 }
 \value{
 A \code{ruska_report} (list): \code{site} (key facts), \code{years} (one row per season-year), \code{clusters}
@@ -51,7 +55,8 @@ undetermined spring or autumn phases; landscape shifts beyond 20 days; season-ye
 pixel has fewer than \code{min_support} kept observations (their anomalies rest largely on the priors);
 season-years in which more than 1 \% of the pixels have an abrupt drop (possible insect outbreak,
 frost damage or disturbance); small clusters (< 1 \% of the pixels); many whole-scene flags; a
-short unobserved period (the start of the season-years is then less clear); and, with uncertainty
+short unobserved period (the start of the season-years is then less clear); possible haze episodes
+(\code{\link[=scene_check]{scene_check()}}); and, with uncertainty
 layers (\code{\link[=fit_pixels]{fit_pixels()}}), season-years whose spring or autumn timing rests mainly on the cluster
 priors (median data share < 0.3).
 }

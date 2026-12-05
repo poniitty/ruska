@@ -797,18 +797,28 @@ curve_peak_s <- function(cv, sg) {
   out
 }
 
+# Internal: names of the curve-based autumn colour metrics
+colour_metric_names <- function() {
+  c("summer", "peak", "peak_doy", "amp", "amp_rel", "amp_norm", "up_doy", "down_doy", "days")
+}
+
 # Internal: autumn colour metrics of curves (pixel x day on the season days sg) of an index such as PSRI
 # (yellowing) or mARI (reddening), relative to each curve's mid-summer: `ref` is the season day of the
 # pixel's NDVI peak in that season-year. summer: the index at the NDVI peak; peak, peak_doy: its maximum
-# after the NDVI peak; amp: peak - summer (colour intensity); amp_rel: amp / summer (relative to the
-# pixel's own summer level, comparable across canopy densities for mARI, whose NIR factor follows them); up_doy, down_doy: first and last day after
-# the NDVI peak on which the curve is above half the intensity (NA for down_doy and days when the colour
-# has not faded below it by the end of the window); days: down_doy - up_doy. The timing metrics are NA
-# where amp <= min_amp (no clear colour peak).
-colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0) {
+# after the NDVI peak (within `canopy`, a logical pixel x day matrix of days with the canopy still
+# present, if given: for PSRI, whose post-leaf-fall litter and ground stay "yellow"); amp: peak - summer
+# (colour intensity); amp_rel: amp / summer (relative to the pixel's own summer level, comparable across
+# canopy densities for mARI, whose NIR factor follows them; NA unless `rel`: PSRI's small, background-
+# dependent summer level makes the ratio unstable); amp_norm: amp / `ndvi_amp`, the pixel's typical
+# seasonal NDVI amplitude (intensity per unit of deciduous greenness that can turn colour: comparable
+# between mixed, sparse and dense canopies); up_doy, down_doy: first and last day after the NDVI peak on
+# which the curve is above half the intensity (NA for down_doy and days when the colour has not faded
+# below it by the end of the window); days: down_doy - up_doy. The timing metrics are NA where amp <=
+# min_amp (no clear colour peak).
+colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0, canopy = NULL, rel = TRUE, ndvi_amp = NULL) {
   n <- nrow(cv)
   ng <- ncol(cv)
-  nm <- c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+  nm <- colour_metric_names()
   min_amp <- rep_len(min_amp, n)
   out <- matrix(NA_real_, n, length(nm), dimnames = list(NULL, nm))
   ok <- stats::complete.cases(cv) & is.finite(ref)
@@ -819,6 +829,13 @@ colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0) {
   r <- pmin(pmax(findInterval(ref[ok], sg), 1), ng)
   summer <- x[cbind(seq_len(m), r)]
   aut <- idx >= r
+  if (!is.null(canopy)) {
+    cn <- canopy[ok, , drop = FALSE]
+    cn[is.na(cn)] <- TRUE
+    # keep at least the reference day, so that every curve has a search range
+    cn[cbind(seq_len(m), r)] <- TRUE
+    aut <- aut & cn
+  }
   xa <- x
   xa[!aut] <- -Inf
   pk <- max.col(xa, ties.method = "first")
@@ -826,8 +843,7 @@ colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0) {
   amp <- peak - summer
   thr <- summer + 0.5 * amp
   above <- x >= thr
-  up <- max.col(above & aut & idx <= pk, ties.method = "first")
-  after <- above & idx >= pk
+  up <- max.col(above & idx >= r & idx <= pk, ties.method = "first")
   # last day above the threshold in the run that contains the peak
   below_after <- !above & idx > pk
   first_below <- ifelse(rowSums(below_after) > 0, max.col(below_after, ties.method = "first"), NA)
@@ -839,11 +855,46 @@ colour_metrics <- function(cv, sg, start_doy, ref, min_amp = 0) {
   out[ok, "peak"] <- peak
   out[ok, "peak_doy"] <- ifelse(good, season_doy(sg[pk], start_doy), NA)
   out[ok, "amp"] <- amp
-  out[ok, "amp_rel"] <- ifelse(summer > 0, amp / summer, NA)
+  out[ok, "amp_rel"] <- if (rel) ifelse(summer > 0, amp / summer, NA) else NA
+  if (!is.null(ndvi_amp)) {
+    na <- ndvi_amp[ok]
+    out[ok, "amp_norm"] <- ifelse(is.finite(na) & na > 0.05, amp / na, NA)
+  }
   out[ok, "up_doy"] <- ifelse(good, season_doy(sg[up], start_doy), NA)
   out[ok, "down_doy"] <- ifelse(good & !is.na(dn), season_doy(sg[pmax(dn, 1)], start_doy), NA)
   out[ok, "days"] <- ifelse(good & !is.na(dn), sg[pmax(dn, 1)] - sg[up], NA)
   out
+}
+
+# Internal: days on which the canopy is still present after the NDVI peak: the NDVI year curve (pixel x
+# day) at least `frac` of the way from its post-peak minimum to its peak (before the peak: TRUE)
+canopy_days <- function(ncv, frac = 0.25) {
+  ng <- ncol(ncv)
+  idx <- matrix(seq_len(ng), nrow(ncv), ng, byrow = TRUE)
+  pk <- max.col(ncv, ties.method = "first")
+  after <- idx >= pk
+  xa <- ncv
+  xa[!after] <- Inf
+  lo <- apply(xa, 1, min)
+  hi <- ncv[cbind(seq_len(nrow(ncv)), pk)]
+  !after | ncv >= lo + frac * (hi - lo)
+}
+
+# Internal: autumn data support of a colour peak: days from the modelled colour peak to the nearest kept
+# observation of the season-year (peak_gap) and the kept observations after the NDVI peak (aut_n)
+colour_support <- function(w, s_obs, jy_y, peak_s, ref_s) {
+  npix <- nrow(w)
+  gap <- rep(NA_real_, npix)
+  na <- rep(0, npix)
+  if (!length(jy_y)) return(cbind(peak_gap = gap, aut_n = na))
+  wy <- w[, jy_y, drop = FALSE] > 0
+  sy <- s_obs[jy_y]
+  dmat <- abs(outer(peak_s, sy, "-"))
+  dmat[!wy] <- Inf
+  gap <- apply(dmat, 1, min)
+  gap[!is.finite(gap)] <- NA
+  na <- rowSums(wy & outer(ref_s, sy, "<="))
+  cbind(peak_gap = gap, aut_n = na)
 }
 
 # Internal: pixel models with timing shifts of one block, with metrics, coefficients and support
@@ -905,18 +956,31 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   ref_var <- if ("ndvi" %in% vars) "ndvi" else ""
   pk0 <- pixel_peak(season_coef(d$bv, ss), axis)
   ref_s <- list(typical = pk0, years = rep(list(pk0), ny))
+  rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
+  # for the colour metrics: the pixel's typical NDVI amplitude and, per season-year, the days with the
+  # canopy still present (from the NDVI year curves)
+  ndvi_amp <- NULL
+  canopy_y <- vector("list", ny)
   for (v in c(intersect(ref_var, vars), setdiff(vars, ref_var))) {
     sc <- d$bv[, paste0(v, "_scale")]
     p <- if (!is.null(fit)) fit$par[[v]] else NULL
     typ <- if (!is.null(p)) p$typ else d$bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
     colour <- is_colour_index(v)
-    met <- function(cv, ref) {
-      if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc)
-      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy))
+    use_canopy <- colour && v %in% settings$colour_canopy_vars
+    met <- function(cv, ref, y = NULL) {
+      if (colour) colour_metrics(cv, sg, axis$start_doy, ref, min_amp = settings$colour_min * sc,
+                                 canopy = if (use_canopy && !is.null(y)) canopy_y[[y]],
+                                 rel = v %in% settings$colour_rel_vars, ndvi_amp = ndvi_amp)
+      else cbind(curve_metrics(cv, sg, axis$start_doy), peak_metrics(cv, sg, axis$start_doy, spl))
     }
     tv <- cyclic_eval(typ, Dg, deriv = FALSE)$val
+    spl <- if (colour) NULL else season_split(tv)
     mv <- met(tv, ref_s$typical)
-    if (v == ref_var) ref_s$typical <- curve_peak_s(tv, sg)
+    if (!colour) mv <- cbind(mv, ndvi_rel_amp = rel)
+    if (v == ref_var) {
+      ref_s$typical <- curve_peak_s(tv, sg)
+      ndvi_amp <- apply(tv, 1, max) - apply(tv, 1, min)
+    }
     cf_out <- matrix(NA_real_, npix, 2 + ss$k + ny * (k + 2))
     cf_out[, 2 + seq_len(ss$k)] <- typ
     if (!is.null(p)) {
@@ -952,10 +1016,21 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
         cf_out[, off + 2] <- dau
         cf_out[, off + 2 + seq_len(k)] <- p$g[[y]]
       }
-      mv <- cbind(mv, met(cv, ref_s$years[[y]]), shift_sp, shift_au)
-      if (v == ref_var) ref_s$years[[y]] <- curve_peak_s(cv, sg)
+      if (colour) {
+        cm <- met(cv, ref_s$years[[y]], y)
+        pk_s <- sg[1] + (((cm[, "peak_doy"] - season_doy(sg[1], axis$start_doy)) %% 365))
+        cs <- if (length(d$cols)) colour_support(d$w, axis$s[d$cols], jy[[y]], pk_s, ref_s$years[[y]]) else
+          cbind(peak_gap = rep(NA_real_, npix), aut_n = rep(0, npix))
+        mv <- cbind(mv, cm, shift_sp, shift_au, cs)
+      } else {
+        mv <- cbind(mv, met(cv, ref_s$years[[y]]), shift_sp, shift_au)
+      }
+      if (v == ref_var) {
+        ref_s$years[[y]] <- curve_peak_s(cv, sg)
+        canopy_y[[y]] <- canopy_days(cv, settings$colour_canopy)
+      }
     }
-    metrics[[v]] <- mv
+    metrics[[v]] <- if (colour) mv else mask_low_season(mv, rel, settings$min_rel_amp)
     coef[[v]] <- cf_out
   }
   drops <- matrix(NA_real_, npix, 3 * ny)
@@ -974,13 +1049,23 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     })
     names(unc) <- vars
   }
+  if (!is.null(unc) && !is.null(ndvi_amp)) for (v in vars[vapply(vars, is_colour_index, TRUE)]) {
+    un <- rep(uncertainty_names(v), ny)
+    ia <- which(un == "amp_se")
+    inr <- which(un == "amp_norm_se")
+    for (j in seq_along(ia)) unc[[v]][, inr[j]] <- ifelse(ndvi_amp > 0.05, unc[[v]][, ia[j]] / ndvi_amp, NA)
+    if (!(v %in% settings$colour_rel_vars)) unc[[v]][, which(un == "amp_rel_se")] <- NA
+  }
+  if (!is.null(unc)) for (v in setdiff(vars, vars[vapply(vars, is_colour_index, TRUE)])) {
+    unc[[v]] <- mask_low_season(unc[[v]], rel, settings$min_rel_amp, rep(uncertainty_names(v), ny))
+  }
   list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc)
 }
 
 # Internal: per season-year layer names of the uncertainty output of a variable (with timing)
 uncertainty_names <- function(v) {
   mets <- if (is_colour_index(v)) {
-    c("summer", "peak", "peak_doy", "amp", "amp_rel", "up_doy", "down_doy", "days")
+    colour_metric_names()
   } else {
     c("mean", "peak", "peak_doy", "up_doy", "down_doy")
   }
