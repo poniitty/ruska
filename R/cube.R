@@ -378,6 +378,46 @@ job_cpus <- function() {
   parse(sub("^Cpus_allowed_list:\\s*", "", grep("^Cpus_allowed_list:", st, value = TRUE)))
 }
 
+# Internal: memory (GB) of this job: Slurm's allocation (SLURM_MEM_PER_NODE, or SLURM_MEM_PER_CPU x
+# CPUs), else the cgroup limit (v2 memory.max, v1 memory.limit_in_bytes); NA where unknown
+job_memory_gb <- function() {
+  num <- function(x) suppressWarnings(as.numeric(x))
+  mpn <- num(Sys.getenv("SLURM_MEM_PER_NODE"))
+  if (is.finite(mpn) && mpn > 0) return(mpn / 1024)
+  mpc <- num(Sys.getenv("SLURM_MEM_PER_CPU"))
+  ncpu <- num(Sys.getenv("SLURM_CPUS_ON_NODE"))
+  if (!is.finite(ncpu)) ncpu <- num(Sys.getenv("SLURM_CPUS_PER_TASK"))
+  if (is.finite(mpc) && mpc > 0 && is.finite(ncpu)) return(mpc * ncpu / 1024)
+  cg <- tryCatch(sub("^[^:]*:[^:]*:", "", suppressWarnings(readLines("/proc/self/cgroup"))),
+                 error = function(e) character(0))
+  files <- unique(c(file.path("/sys/fs/cgroup", cg, "memory.max"), "/sys/fs/cgroup/memory.max",
+                    file.path("/sys/fs/cgroup/memory", cg, "memory.limit_in_bytes"),
+                    "/sys/fs/cgroup/memory/memory.limit_in_bytes"))
+  for (f in files) {
+    v <- num(tryCatch(suppressWarnings(readLines(f, n = 1)), error = function(e) NA))
+    if (is.finite(v) && v > 0 && v < 2^60) return(v / 1e9)
+  }
+  NA_real_
+}
+
+# Internal: memmax (GB per worker) such that the workers and the main R session together stay within
+# the job's memory: (workers + 1) x memmax <= 80 % of it. The main session holds the results of a batch
+# of blocks and RStudio's own memory, so it counts as one more worker. Lowers memmax with a message.
+check_memmax <- function(memmax, workers) {
+  mem <- job_memory_gb()
+  if (!is.finite(mem)) return(memmax)
+  workers <- max(1, workers)
+  cores <- length(job_cpus())
+  if (cores > 0) workers <- min(workers, max(cores, 1))
+  fit <- 0.8 * mem / (workers + 1)
+  if (memmax > fit) {
+    message(sprintf("  memmax %.1f GB x (%d workers + the main session) exceeds the job's %.0f GB: using memmax %.1f GB",
+                    memmax, workers, mem, fit))
+    memmax <- fit
+  }
+  memmax
+}
+
 # Internal: run at the start of every worker task: GDAL cache cap, and the process's CPU affinity
 # widened to the job's CPUs (RUSKA_CPUS, set by set_workers()). Worker processes inherit the affinity of
 # the R session that starts them; where the session has been pinned to one core (OpenMP binding, see

@@ -134,6 +134,7 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   terra::writeStart(bas, file.path(cube$dir, "baseline.tif"), overwrite = TRUE, datatype = "FLT4S",
                     gdal = wopt)
 
+  memmax <- check_memmax(memmax, workers)
   if (is.null(max_cells)) max_cells <- max(cube$meta$ncol, floor((memmax - 0.3) * 1e9 / (350 * ns)))
   blocks <- cube_blocks(cube, max_cells)
   restore <- set_workers(workers)
