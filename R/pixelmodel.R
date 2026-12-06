@@ -585,7 +585,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
     grid <- seq(-init_range, init_range, by = 3)
     v0 <- timing_vars[1]
     gp <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
-      if (par) limit_gdal_cache()
+      if (par) worker_setup()
       prior_block_grid(cube, blocks$row[b], blocks$nrows[b], v0, ss, axis, ncl, grid, width,
                        uncertain_weight, screen_args, exclude_scenes, gen = gen)
     }, future.seed = TRUE)
@@ -608,7 +608,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
     # the shifts need only the timing variables; the others' level curves only the final passes
     pv <- if (timing && !final) timing_vars else vars
     parts <- future.apply::future_lapply(seq_len(nrow(blocks)), function(b) {
-      if (par) limit_gdal_cache()
+      if (par) worker_setup()
       prior_block_stats(cube, blocks$row[b], blocks$nrows[b], pv, ss, axis, ncl, D, timing, width,
                         uncertain_weight, screen_args, typ, amplitude, exclude_scenes,
                         prev = prev_coef, k_level = k_level, prev_off = prev_off, gen = gen)
@@ -1483,7 +1483,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
-      if (par) limit_gdal_cache()
+      if (par) worker_setup()
       t0 <- proc.time()
       r <- if (timing) {
         fit_block_timing(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
@@ -1991,7 +1991,7 @@ tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300)
   priors_f$coef <- lapply(priors$coef, function(a) a * 0)
   lambda_c <- sort(unique(c(lambda_general, 1, 10)))
   parts <- future.apply::future_lapply(starts, function(r0) {
-    if (par) limit_gdal_cache()
+    if (par) worker_setup()
     nr <- min(block_rows, cube$meta$nrow - r0 + 1)
     d <- pm_block_data(cube, r0, nr, vars, ss, priors$settings$uncertain_weight, priors$settings$screen_args)
     sse <- matrix(0, length(lambda), length(vars), dimnames = list(NULL, vars))
