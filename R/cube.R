@@ -336,10 +336,22 @@ capped_distance <- function(m, max_buffer) {
 }
 
 # Internal: sets a multisession plan for `workers` > 1 unless a parallel plan is already active;
-# returns a function restoring the previous plan
+# returns a function restoring the previous plan. The workers start single-threaded (OpenMP, MKL,
+# OpenBLAS): the parallelism is one block per worker, and a threaded BLAS in every worker oversubscribes
+# the cores (Roihu: 8 workers x 8 OpenMP threads on 8 cores, about 4x slower than expected).
 set_workers <- function(workers) {
   if (workers > 1 && future::nbrOfWorkers() <= 1) {
-    old <- future::plan(future::multisession, workers = workers)
+    vars <- c("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "BLIS_NUM_THREADS",
+              "VECLIB_MAXIMUM_THREADS", "OMP_DISPLAY_AFFINITY")
+    prev <- Sys.getenv(vars, unset = NA)
+    one <- stats::setNames(c(rep("1", 5), "FALSE"), vars)
+    do.call(Sys.setenv, as.list(one))
+    old <- tryCatch(future::plan(future::multisession, workers = workers,
+                                 rscript_envs = one),
+                    finally = {
+                      for (v in vars) if (is.na(prev[[v]])) Sys.unsetenv(v) else
+                        do.call(Sys.setenv, stats::setNames(list(prev[[v]]), v))
+                    })
     return(function() future::plan(old))
   }
   function() invisible(NULL)

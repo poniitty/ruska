@@ -16,7 +16,8 @@ base_dir <- "/scratch/<project>/ruska_data/S2"      # snowman's base directory f
 workers  <- 8                                       # parallel workers (blocks of rows)
 memmax   <- 3                                       # GB per worker
 n_clusters <- 8                                     # clusters of similar pixels (8-12 for a 5 km site)
-n_draws  <- 20                                      # posterior draws per pixel-year for the SEs (0: none)
+n_draws  <- 10                                      # posterior draws per pixel-year for the SEs (0: none;
+                                                    # 10 gives SEs to about +-25 %, 20 to +-16 %, ~20 % slower)
 points_file <- NULL                                 # optional: a GeoPackage of sites, e.g. "plots.gpkg"
 points_id   <- "plot"                               # its identifier column
 
@@ -67,7 +68,8 @@ tn$modes[, c("cluster", "ratio", "mode")]
 # If some clusters predict better in the flexible mode (rain pulses, two rainy seasons, grazing, crops),
 # refit the priors with those clusters flexible. In tundra this normally does not happen.
 if (!is.null(tn$modes) && any(tn$modes$mode == "flexible")) {
-  priors <- cluster_priors(cube, general = "fit", workers = workers, memmax = memmax)
+  # started from the shifts just estimated (skips the grid search and most of the passes)
+  priors <- cluster_priors(cube, general = "fit", init = priors$timing, workers = workers, memmax = memmax)
 }
 
 # ---- 4. Pixel models, metrics and uncertainties -----------------------------------------------------
