@@ -240,7 +240,8 @@ point_obs <- function(st, cells, vars) {
 #' residual SD) and flags scenes whose median standardised residual is below `z`. Real abrupt damage
 #' (defoliation, fire) does not show here, because the curves follow it; haze is transient. Flagged scenes
 #' within `gap` days of each other form an episode (at least `min_scenes`). Metric anomalies late in the season of a year with an
-#' episode should be read with care (a slight early-senescence / low-level bias).
+#' episode should be read with care (a slight early-senescence / low-level bias). Only scenes in the
+#' season window are judged.
 #'
 #' @param cube A `ruska_cube` with pixel models.
 #' @param n_pixels Pixels in the regular sample.
@@ -263,6 +264,11 @@ scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20
   pts <- terra::vect(terra::xyFromCell(mr, cells), crs = terra::crs(mr))
   ex <- suppressWarnings(extract_points(cube, pts, vars = var, metrics = FALSE, obs = TRUE))
   o <- ex$obs[is.finite(ex$obs$fitted) & ex$obs$resid_sd > 0, ]
+  # only the season window: winter scenes (low sun, snow at the edges) are not used for the metrics,
+  # and their departures say nothing about the season-year's anomalies (Alps: a January episode)
+  axis <- season_axis(cube)
+  s_obs <- axis$s[match(o$date, cube$scenes$date)]
+  o <- o[is.finite(s_obs) & s_obs >= axis$window[1] & s_obs <= axis$window[2], ]
   o$z <- (o$value - o$fitted) / o$resid_sd
   sc <- do.call(rbind, lapply(split(o, o$date), function(d) {
     data.frame(date = d$date[1], season_year = d$season_year[1], n = nrow(d), z = stats::median(d$z),
