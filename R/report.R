@@ -206,7 +206,12 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
       pts <- terra::spatSample(sup[[1]], min(sample, terra::ncell(sup)), method = "regular", cells = TRUE)[, 1, drop = FALSE]
       names(pts) <- "cell"
     }
-    sv <- terra::extract(sup, pts$cell)
+    sv <- as.matrix(terra::extract(sup, pts$cell))
+    # pixels without a cluster (water, shores, no data) have no model: leave them out of the shares
+    if (has("cluster.tif")) {
+      clv <- terra::extract(terra::rast(file.path(fdir, "cluster.tif")), pts$cell)[, 1]
+      sv[!is.finite(clv) | clv < 1, ] <- NA
+    }
     years$support_median <- as.vector(apply(sv, 2, stats::median, na.rm = TRUE))
     years$support_low <- round(as.vector(colMeans(sv < min_support, na.rm = TRUE)), 3)
     poor <- yrs[years$support_median < min_support]
@@ -260,7 +265,12 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     for (ph in c("spring", "autumn")) {
       sh <- years[[paste0(ph, "_share")]]
       low <- yrs[is.finite(sh) & sh < 0.3]
-      if (length(low)) {
+      if (length(low) && length(low) == sum(is.finite(sh))) {
+        add_warn(tools::toTitleCase(ph), " timing rests mainly on the cluster priors in every season-year ",
+                 "(median data share ", paste(range(round(sh[is.finite(sh)], 2)), collapse = "-"),
+                 "; common for short northern autumns): use the cluster-level ", ph, " shifts; pixel-level ",
+                 ph, " shift anomalies are weak")
+      } else if (length(low)) {
         add_warn(tools::toTitleCase(ph), " timing of ", paste(low, collapse = ", "), " rests mainly on the cluster ",
                  "priors (median data share < 0.3): few ", ph, " observations, so pixel-level ", ph,
                  " anomalies there are weak")
