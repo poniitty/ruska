@@ -520,6 +520,7 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   ncl <- nrow(readRDS(file.path(cube$dir, "clusters.rds"))$centers)
   axis <- season_axis(cube)
   ny <- length(axis$years)
+  memmax <- check_memmax(memmax, workers)
   blocks <- pm_blocks(cube, memmax, if (timing) 400 else 130, screen_args = screen_args, max_cells = max_cells)
   npix_all <- cube$meta$nrow * cube$meta$ncol
   if (!is.null(max_pixels) && npix_all > max_pixels) {
@@ -1468,7 +1469,20 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
+  memmax <- check_memmax(memmax, workers)
   blocks <- pm_blocks(cube, memmax, if (timing) 420 else 170, 5000, ny, screen_args, max_cells)
+  if (is.null(max_cells)) {
+    # the main session receives the results of a whole batch of blocks (one per worker) before
+    # writing them: their size does not depend on the number of scenes, so sites with few scenes get
+    # big blocks and big batches (Alps, 611 scenes: 14-row blocks; the session ran out of memory)
+    n_out <- sum(vapply(vars, function(v) {
+      length(metric_names(v)) + length(fnames) +
+        if (n_draws > 0) ny * length(uncertainty_names(v)) else 0
+    }, numeric(1))) + ny * 8
+    nw0 <- max(1, min(workers, max(length(job_cpus()), tryCatch(as.integer(future::availableCores()), error = function(e) 1L))))
+    cap <- floor(memmax * 1e9 / (nw0 * n_out * 8 * 2.5))
+    if (max(blocks$nrows) * cube$meta$ncol > cap) blocks <- cube_blocks(cube, max(cube$meta$ncol, cap))
+  }
   old_cache <- limit_gdal_cache()
   on.exit(terra::gdalCache(old_cache), add = TRUE)
   restore <- set_workers(workers)

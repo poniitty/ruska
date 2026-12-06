@@ -420,6 +420,16 @@ ruska starts from snowman's output files.
   (first call in every worker task, with the GDAL cache cap) widens the affinity to the job's CPUs
   (`job_cpus()`: cgroup cpuset, else Cpus_allowed_list; passed as RUSKA_CPUS) with parallel::mcaffinity();
   workers are capped at max(availableCores(), job CPUs). Tested by pinning a session to one core.
+  Confirmed on Roihu (Alps 5 km, 611 scenes, 8 workers x memmax 3): screening 2 min, priors 6 min (12
+  passes), pixel fit 4 min per 14-row block at CPU 99 %, ~20 min in all (Kilpisjarvi before: fit 2.5 h).
+  The Alps fit then crashed the R session after 24 of 36 blocks (8 workers x memmax 3, 32 GB job):
+  the main session collects a whole batch of block results (one per worker) before writing, and their
+  size depends on pixels x output layers (~5000 doubles per pixel with 20 draws), not on scenes, so a
+  site with few scenes gets big blocks (14 rows) and ~2-4 GB of results in the main session on top of
+  RStudio's own (~6 GB seen at Utsjoki). Fixes: fit_pixels() caps block cells at memmax / (workers x
+  output bytes x 2.5); `check_memmax()` lowers memmax so that (workers + 1) x memmax <= 80 % of the
+  job's memory (`job_memory_gb()`: SLURM_MEM_PER_NODE / _PER_CPU, else cgroup memory.max), in
+  screen_cube(), cluster_priors() and fit_pixels().
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
