@@ -221,3 +221,13 @@ mean of the own level curve: near 0 the season-year of the pixel rests on its cl
 on its own observations. In a season-year without data a shift's standard error is \code{own_sd} times the
 pixel's residual scale (relative to its stage-1 scale, typically 0.5-0.8).
 }
+\section{Speed}{
+
+The progress lines report per block the time in the worker, the share of it that the worker spent
+on the CPU, the time spent reading and the time spent writing (also saved as \code{block_times} in
+pixelfit.rds). A CPU share near 100 \% means the work itself sets the pace (fewer \code{n_draws} helps,
+about 1.5x the fit without draws at 20). A low share means the workers waited: on a shared
+interactive node other jobs take the cores (fewer workers do not help; a partition with dedicated
+cores does), or a slow disk (a long reading time; a cube on node-local disk helps).
+}
+

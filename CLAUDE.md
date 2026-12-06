@@ -411,6 +411,15 @@ ruska starts from snowman's output files.
   fit ran ~4x slower than the per-block measurement (19 vs ~5 min per 9-row block). A plan set by the
   user is kept; its workers are checked once per session (message if threaded). A single process
   (workers = 1) keeps the session's BLAS threads (changing them needs RhpcBLASctl).
+  Then (Utsjoki, same day) no speed-up: top showed the 8 workers and rsession at 12.4 % CPU each (~1.1
+  cores for the job; node load 350 of 384 cores, 13 % idle, so not node contention). Confirmed: all 8
+  workers Cpus_allowed_list 278 (rsession 278-285); Roihu's environment sets OMP_PROC_BIND=close,
+  OMP_PLACES=cores, OMP_NUM_THREADS=8, OMP_DISPLAY_AFFINITY=true. Diagnosis: all on one core. With OMP_PROC_BIND set in the HPC environment, a single-threaded OpenMP runtime binds its
+  process to the first core of its list, and worker processes inherit the affinity of the session that
+  starts them. Fix: workers also get OMP_PROC_BIND=false, KMP_AFFINITY=disabled, and `worker_setup()`
+  (first call in every worker task, with the GDAL cache cap) widens the affinity to the job's CPUs
+  (`job_cpus()`: cgroup cpuset, else Cpus_allowed_list; passed as RUSKA_CPUS) with parallel::mcaffinity();
+  workers are capped at max(availableCores(), job CPUs). Tested by pinning a session to one core.
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

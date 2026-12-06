@@ -145,7 +145,9 @@ screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03
   message("Screening: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
   t_start <- Sys.time()
   for (bt in batches) {
+    par_w <- future::nbrOfWorkers() > 1
     res <- future.apply::future_lapply(bt, function(b) {
+      if (par_w) worker_setup()
       screen_block(cube, blocks$row[b], blocks$nrows[b], bands = bands, indices = indices,
                    settings = settings)
     }, future.seed = TRUE)

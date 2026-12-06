@@ -147,7 +147,9 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   on.exit(restore(), add = TRUE)
   dist_files <- cbind(cloud = file.path(tmp_dir, sprintf("cloud_%05d.tif", seq_len(nrow(st)))),
                       snow = file.path(tmp_dir, sprintf("snow_%05d.tif", seq_len(nrow(st)))))
+  par_w <- future::nbrOfWorkers() > 1
   stats <- future.apply::future_lapply(seq_len(nrow(st)), function(k) {
+    if (par_w) worker_setup()
     scene_masks(img_file = img_files[k], lnames = lnames[[k]], offset = st$offset[k],
                 cls_file = if (has_cls[k]) cls_files[k] else NA_character_, ndsi_snow = ndsi_snow,
                 out_cloud = dist_files[k, "cloud"], out_snow = dist_files[k, "snow"],
@@ -345,8 +347,54 @@ capped_distance <- function(m, max_buffer) {
 #   mc.cores), so asking for more than the allocation does not oversubscribe either.
 # - A plan the user set beforehand is kept; its workers are checked once and a message suggests the fix
 #   if they run threaded.
+# OMP_PROC_BIND = false and KMP_AFFINITY = disabled: with binding switched on in the environment (common
+# on HPC systems), a single-threaded OpenMP library binds each process to the first core of its list, so
+# all workers end up on the same core.
 thread_vars <- c(OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1",
-                 BLIS_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1", OMP_DISPLAY_AFFINITY = "FALSE")
+                 BLIS_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1", OMP_DISPLAY_AFFINITY = "FALSE",
+                 OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+
+# Internal: the CPUs (0-based) this job may use: the cgroup's cpuset (Slurm), else this process's
+# allowed list; NULL where unknown (not Linux)
+job_cpus <- function() {
+  parse <- function(x) {
+    x <- trimws(x[1])
+    if (is.na(x) || !nzchar(x)) return(NULL)
+    v <- unlist(lapply(strsplit(x, ",")[[1]], function(r) {
+      ab <- as.integer(strsplit(r, "-")[[1]])
+      if (length(ab) == 2) seq(ab[1], ab[2]) else ab
+    }))
+    v[is.finite(v)]
+  }
+  rd <- function(f) tryCatch(suppressWarnings(readLines(f, n = 1)), error = function(e) NA_character_)
+  cg <- tryCatch(sub("^[^:]*:[^:]*:", "", suppressWarnings(readLines("/proc/self/cgroup"))),
+                 error = function(e) character(0))
+  for (path in unique(c(file.path("/sys/fs/cgroup", cg, "cpuset.cpus.effective"),
+                        "/sys/fs/cgroup/cpuset.cpus.effective", file.path("/sys/fs/cgroup/cpuset", cg, "cpuset.cpus")))) {
+    v <- parse(rd(path))
+    if (length(v)) return(v)
+  }
+  st <- tryCatch(suppressWarnings(readLines("/proc/self/status")), error = function(e) character(0))
+  parse(sub("^Cpus_allowed_list:\\s*", "", grep("^Cpus_allowed_list:", st, value = TRUE)))
+}
+
+# Internal: run at the start of every worker task: GDAL cache cap, and the process's CPU affinity
+# widened to the job's CPUs (RUSKA_CPUS, set by set_workers()). Worker processes inherit the affinity of
+# the R session that starts them; where the session has been pinned to one core (OpenMP binding, see
+# thread_vars), all workers would otherwise share that core (Roihu: 9 processes at 12 % CPU each).
+worker_setup <- function() {
+  limit_gdal_cache()
+  if (isTRUE(getOption("ruska.affinity_set"))) return(invisible(NULL))
+  options(ruska.affinity_set = TRUE)
+  cpus <- suppressWarnings(as.integer(strsplit(Sys.getenv("RUSKA_CPUS"), ",")[[1]]))
+  cpus <- cpus[is.finite(cpus)]
+  if (length(cpus) > 1 && .Platform$OS.type == "unix") {
+    cur <- tryCatch(parallel::mcaffinity(), error = function(e) NULL)
+    if (!is.null(cur) && length(cur) < length(cpus))
+      tryCatch(parallel::mcaffinity(cpus + 1L), error = function(e) NULL)
+  }
+  invisible(NULL)
+}
 
 set_workers <- function(workers) {
   if (workers <= 1) return(function() invisible(NULL))
@@ -354,16 +402,23 @@ set_workers <- function(workers) {
     check_worker_threads()
     return(function() invisible(NULL))
   }
+  cpus <- job_cpus()
+  # availableCores() follows this session's affinity among others, which may be narrower than the job
   cores <- tryCatch(as.integer(future::availableCores()), error = function(e) NA_integer_)
+  if (length(cpus) && (is.na(cores) || length(cpus) > cores)) cores <- length(cpus)
   if (!is.na(cores) && workers > cores) {
     message(sprintf("  %d workers requested but %d cores available: using %d", workers, cores, cores))
     workers <- cores
   }
   if (workers <= 1) return(function() invisible(NULL))
-  vars <- names(thread_vars)
+  envs <- c(thread_vars, RUSKA_CPUS = paste(cpus, collapse = ","))
+  cur <- tryCatch(length(parallel::mcaffinity()), error = function(e) NA_integer_)
+  if (is.finite(cur) && length(cpus) > cur)
+    message(sprintf("  this R session is bound to %d of the job's %d CPUs; the workers are widened to all", cur, length(cpus)))
+  vars <- names(envs)
   prev <- Sys.getenv(vars, unset = NA)
-  do.call(Sys.setenv, as.list(thread_vars))
-  old <- tryCatch(future::plan(future::multisession, workers = workers, rscript_envs = thread_vars),
+  do.call(Sys.setenv, as.list(envs))
+  old <- tryCatch(future::plan(future::multisession, workers = workers, rscript_envs = envs),
                   finally = {
                     for (v in vars) if (is.na(prev[[v]])) Sys.unsetenv(v) else
                       do.call(Sys.setenv, stats::setNames(list(prev[[v]]), v))

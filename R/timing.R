@@ -903,7 +903,9 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   k <- priors$k
   years <- axis$years
   ny <- length(years)
-  d <- pm_block_data(cube, row, nrows, vars, ss, settings$uncertain_weight, settings$screen_args)
+  t_read <- system.time(
+    d <- pm_block_data(cube, row, nrows, vars, ss, settings$uncertain_weight, settings$screen_args)
+  )[["elapsed"]]
   npix <- d$npix
   gpx_b <- general_pixels(priors, d$cl)
   doy_g <- season_doy(sg, axis$start_doy)
@@ -1059,7 +1061,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   if (!is.null(unc)) for (v in setdiff(vars, vars[vapply(vars, is_colour_index, TRUE)])) {
     unc[[v]] <- mask_low_season(unc[[v]], rel, settings$min_rel_amp, rep(uncertainty_names(v), ny))
   }
-  list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc)
+  list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc, read_s = t_read)
 }
 
 # Internal: per season-year layer names of the uncertainty output of a variable (with timing)
