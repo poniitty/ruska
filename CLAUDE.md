@@ -420,6 +420,8 @@ ruska starts from snowman's output files.
   (first call in every worker task, with the GDAL cache cap) widens the affinity to the job's CPUs
   (`job_cpus()`: cgroup cpuset, else Cpus_allowed_list; passed as RUSKA_CPUS) with parallel::mcaffinity();
   workers are capped at max(availableCores(), job CPUs). Tested by pinning a session to one core.
+  Confirmed on Roihu (Alps 5 km, 611 scenes, 8 workers x memmax 3): screening 2 min, priors 6 min (12
+  passes), pixel fit 4 min per 14-row block at CPU 99 %, ~20 min in all (Kilpisjarvi before: fit 2.5 h).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
