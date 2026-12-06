@@ -412,8 +412,9 @@ ruska starts from snowman's output files.
   user is kept; its workers are checked once per session (message if threaded). A single process
   (workers = 1) keeps the session's BLAS threads (changing them needs RhpcBLASctl).
   Then (Utsjoki, same day) no speed-up: top showed the 8 workers and rsession at 12.4 % CPU each (~1.1
-  cores for the job; node load 350 of 384 cores, 13 % idle, so not node contention). Diagnosis: all on
-  one core. With OMP_PROC_BIND set in the HPC environment, a single-threaded OpenMP runtime binds its
+  cores for the job; node load 350 of 384 cores, 13 % idle, so not node contention). Confirmed: all 8
+  workers Cpus_allowed_list 278 (rsession 278-285); Roihu's environment sets OMP_PROC_BIND=close,
+  OMP_PLACES=cores, OMP_NUM_THREADS=8, OMP_DISPLAY_AFFINITY=true. Diagnosis: all on one core. With OMP_PROC_BIND set in the HPC environment, a single-threaded OpenMP runtime binds its
   process to the first core of its list, and worker processes inherit the affinity of the session that
   starts them. Fix: workers also get OMP_PROC_BIND=false, KMP_AFFINITY=disabled, and `worker_setup()`
   (first call in every worker task, with the GDAL cache cap) widens the affinity to the job's CPUs
