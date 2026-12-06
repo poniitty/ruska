@@ -403,6 +403,14 @@ ruska starts from snowman's output files.
   6 rows with a 300 m halo takes 4.5 s instead of 12.3 s (3 of 924 000 codes changed, float order of the
   tblue sums). Left: `%*%` and banded solves (~25 %), cube reads (~10 %, tiled cube), and the priors
   re-read every block in every pass (caching the final screening codes as a raster would save that).
+- Parallel set-up (2026-12-06): `set_workers()` (used by every parallel step) starts the future
+  multisession workers with OMP/MKL/OpenBLAS/BLIS/Accelerate threads 1 (env vars at worker start-up via
+  `rscript_envs`; thread counts are fixed when a library loads) and caps `workers` at
+  `future::availableCores()` (Slurm, cgroups). On Roihu each of 8 workers had started 8 OpenMP threads
+  on the job's 8 cores (affinity printout `Process ... level 1 thread 000-007 affinity 16-23`): the pixel
+  fit ran ~4x slower than the per-block measurement (19 vs ~5 min per 9-row block). A plan set by the
+  user is kept; its workers are checked once per session (message if threaded). A single process
+  (workers = 1) keeps the session's BLAS threads (changing them needs RhpcBLASctl).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

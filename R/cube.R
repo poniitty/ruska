@@ -336,25 +336,52 @@ capped_distance <- function(m, max_buffer) {
 }
 
 # Internal: sets a multisession plan for `workers` > 1 unless a parallel plan is already active;
-# returns a function restoring the previous plan. The workers start single-threaded (OpenMP, MKL,
-# OpenBLAS): the parallelism is one block per worker, and a threaded BLAS in every worker oversubscribes
-# the cores (Roihu: 8 workers x 8 OpenMP threads on 8 cores, about 4x slower than expected).
+# returns a function restoring the previous plan.
+# - The workers start single-threaded (OpenMP, MKL, OpenBLAS, BLIS, Accelerate): the parallelism is one
+#   block per worker, and a threaded BLAS in every worker oversubscribes the cores (Roihu: 8 workers x 8
+#   OpenMP threads on 8 cores, about 4x slower). The thread counts are fixed when a library loads, so they
+#   must be set in the worker's environment at start-up; the parent session's setting is left as it was.
+# - `workers` is capped at the cores this job may use (future::availableCores(): Slurm, cgroups,
+#   mc.cores), so asking for more than the allocation does not oversubscribe either.
+# - A plan the user set beforehand is kept; its workers are checked once and a message suggests the fix
+#   if they run threaded.
+thread_vars <- c(OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1",
+                 BLIS_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1", OMP_DISPLAY_AFFINITY = "FALSE")
+
 set_workers <- function(workers) {
-  if (workers > 1 && future::nbrOfWorkers() <= 1) {
-    vars <- c("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "BLIS_NUM_THREADS",
-              "VECLIB_MAXIMUM_THREADS", "OMP_DISPLAY_AFFINITY")
-    prev <- Sys.getenv(vars, unset = NA)
-    one <- stats::setNames(c(rep("1", 5), "FALSE"), vars)
-    do.call(Sys.setenv, as.list(one))
-    old <- tryCatch(future::plan(future::multisession, workers = workers,
-                                 rscript_envs = one),
-                    finally = {
-                      for (v in vars) if (is.na(prev[[v]])) Sys.unsetenv(v) else
-                        do.call(Sys.setenv, stats::setNames(list(prev[[v]]), v))
-                    })
-    return(function() future::plan(old))
+  if (workers <= 1) return(function() invisible(NULL))
+  if (future::nbrOfWorkers() > 1) {
+    check_worker_threads()
+    return(function() invisible(NULL))
   }
-  function() invisible(NULL)
+  cores <- tryCatch(as.integer(future::availableCores()), error = function(e) NA_integer_)
+  if (!is.na(cores) && workers > cores) {
+    message(sprintf("  %d workers requested but %d cores available: using %d", workers, cores, cores))
+    workers <- cores
+  }
+  if (workers <= 1) return(function() invisible(NULL))
+  vars <- names(thread_vars)
+  prev <- Sys.getenv(vars, unset = NA)
+  do.call(Sys.setenv, as.list(thread_vars))
+  old <- tryCatch(future::plan(future::multisession, workers = workers, rscript_envs = thread_vars),
+                  finally = {
+                    for (v in vars) if (is.na(prev[[v]])) Sys.unsetenv(v) else
+                      do.call(Sys.setenv, stats::setNames(list(prev[[v]]), v))
+                  })
+  function() future::plan(old)
+}
+
+# Internal: once per session, whether the workers of a user-set plan run threaded maths libraries
+check_worker_threads <- function() {
+  if (isTRUE(getOption("ruska.threads_checked"))) return(invisible(NULL))
+  options(ruska.threads_checked = TRUE)
+  env <- tryCatch(future::value(future::future(Sys.getenv("OMP_NUM_THREADS"), seed = NULL)),
+                  error = function(e) "1")
+  if (!identical(env, "1"))
+    message("  note: the workers of your future plan may run multithreaded maths libraries, which slows ",
+            "ruska's block-parallel steps; leave the plan to ruska (workers = ...), or set ",
+            "OMP_NUM_THREADS=1 (also MKL_ / OPENBLAS_NUM_THREADS) before starting the workers")
+  invisible(NULL)
 }
 
 #' Open an existing data cube
