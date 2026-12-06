@@ -1348,6 +1348,13 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   workers plan for about `w * memmax + 4` GB in total.
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.
+#' @section Speed:
+#'   The progress lines report per block the time in the worker, the share of it that the worker spent
+#'   on the CPU, the time spent reading and the time spent writing (also saved as `block_times` in
+#'   pixelfit.rds). A CPU share near 100 % means the work itself sets the pace (fewer `n_draws` helps,
+#'   about 1.5x the fit without draws at 20). A low share means the workers waited: on a shared
+#'   interactive node other jobs take the cores (fewer workers do not help; a partition with dedicated
+#'   cores does), or a slow disk (a long reading time; a cube on node-local disk helps).
 #' @return The cube, invisibly.
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
@@ -1472,18 +1479,26 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
           " at a time")
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   t_start <- Sys.time()
+  timing_log <- NULL
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
       if (par) limit_gdal_cache()
+      t0 <- proc.time()
       r <- if (timing) {
         fit_block_timing(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
       } else {
         fit_block(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, sg)
       }
       if (events) r$events <- block_steps(cube, blocks$row[b], blocks$nrows[b], ss, axis, settings)
+      tm <- proc.time() - t0
+      # time use of the block: elapsed, CPU of this process, reading the cube and screening codes
+      r$time <- c(elapsed = tm[["elapsed"]], cpu = tm[["user.self"]] + tm[["sys.self"]],
+                  read = if (is.null(r$read_s)) NA_real_ else r$read_s)
       r
     }, future.seed = TRUE)
+    tw <- proc.time()[["elapsed"]]
+    bt_time <- do.call(rbind, lapply(res, function(x) x$time))
     for (i in seq_along(bt)) {
       b <- bt[i]
       # water pixels and shore mixels (water_mask()) get no metrics
@@ -1510,7 +1525,10 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
       }
     }
     rm(res)
+    tw <- proc.time()[["elapsed"]] - tw
+    timing_log <- rbind(timing_log, cbind(bt_time, write = tw / length(bt)))
     progress_message("  ", max(bt), " of ", nrow(blocks), " blocks", t_start = t_start, frac = max(bt) / nrow(blocks))
+    if (bi == 1 || bi == length(batches)) message(block_time_note(timing_log))
   }
   for (v in vars) {
     terra::writeStop(out_m[[v]])
@@ -1520,7 +1538,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   terra::writeStop(out_s)
   if (detect) terra::writeStop(out_d)
   if (events) terra::writeStop(out_e)
-  saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "pixelfit.rds"))
+  saveRDS(c(settings, list(created = Sys.time(), block_times = timing_log)), file.path(cube$dir, "pixelfit.rds"))
   message("Pixel models written: ", length(vars), " variables, ", ny, " season-years")
   invisible(cube)
 }
@@ -2296,4 +2314,21 @@ general_clusters <- function(cube, general, ncl) {
   general <- as.integer(general)
   gen[general[general >= 1 & general <= ncl]] <- TRUE
   gen
+}
+
+# Internal: one line on where the time of the blocks so far went (per block, medians): elapsed in the
+# worker, the share of it that the worker's process spent on the CPU, reading the cube and screening
+# codes, and writing the outputs in the main process. A low CPU share means the workers waited: for
+# the disk (reading) or for CPU time on a shared node (other jobs, threads).
+block_time_note <- function(tl) {
+  if (is.null(tl) || !nrow(tl)) return("")
+  md <- function(x) stats::median(x, na.rm = TRUE)
+  el <- md(tl[, "elapsed"])
+  cpu <- md(tl[, "cpu"] / pmax(tl[, "elapsed"], 1e-6))
+  msg <- sprintf("  per block: %.1f min in the worker (CPU %.0f %% of it, reading %.1f min), writing %.1f min",
+                 el / 60, 100 * cpu, md(tl[, "read"]) / 60, md(tl[, "write"]) / 60)
+  if (is.finite(cpu) && cpu < 0.7)
+    msg <- paste0(msg, "\n  note: the workers got only ", round(100 * cpu), " % of a CPU each: the node is ",
+                  "busy (other jobs) or the disk is slow; see ?fit_pixels (Speed)")
+  msg
 }
