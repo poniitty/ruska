@@ -10,6 +10,8 @@ test_that("QA_PIXEL is translated into scene classes and back", {
   # 23888 cloud shadow, 30048 snow, 1 fill
   expect_equal(landsat_scl(c(21824, 21952, 22280, 23888, 30048, 1)), c(4L, 6L, 9L, 3L, 11L, 0L))
   expect_equal(landsat_scl(21824, radsat = 2), 1L)
+  expect_equal(landsat_scl(30048, radsat = 2), 11L)        # saturated snow stays snow
+  expect_equal(landsat_scl(21824, radsat = 512), 0L)       # dropped pixel
 })
 
 test_that("Landsat file names are parsed", {
@@ -44,4 +46,36 @@ test_that("screening and clustering run on a Landsat cube", {
   expect_gt(mean(scr[clean] %in% 1:2), 0.8)
   cl <- suppressMessages(cluster_pixels(ls_cube, n_clusters = 3, min_kept = 5))
   expect_true(file.exists(file.path(ls_cube$dir, "cluster.tif")))
+})
+
+test_that("subset_site() crops a site into the same layout", {
+  tf <- suppressMessages(subset_site("synthetic_ls", ls_base, size = 6, workers = 1))
+  expect_true(file.exists(tf))
+  sub <- file.path(ls_base, "synthetic_ls_sub")
+  f <- list.files(file.path(sub, "imagery"), "\\.tif$", full.names = TRUE)
+  expect_equal(length(f), nrow(ls_truth$scenes))
+  r <- terra::rast(f[1])
+  expect_equal(dim(r)[1:2], c(6, 6))
+  expect_true("QA_PIXEL" %in% names(r))
+  expect_true(file.exists(file.path(sub, "imagery", "lss_final.csv")))
+  cb <- suppressMessages(build_cube("synthetic_ls_sub", ls_base))
+  expect_equal(c(cb$meta$nrow, cb$meta$ncol), c(6, 6))
+})
+
+test_that("sensor_offsets() recovers a simulated sensor bias and none where there is none", {
+  b2 <- file.path(tempdir(), "ruska_test_ls_gain")
+  suppressMessages(simulate_landsat_site(b2, nrow = 20, ncol = 20, years = 2021:2022, revisit = 2, seed = 3,
+                                         sats = c("LE07", "LC08", "LT05"),
+                                         sensor_gain = list(LE07 = c(B08 = 0.94))))
+  cb <- suppressMessages(build_cube("synthetic_ls", b2))
+  suppressMessages(screen_cube(cb, workers = 1))
+  suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
+  so <- sensor_offsets(cb, vars = "ndvi", effects = "year")
+  etm <- so[so$sensor == "ETM", ]
+  tm <- so[so$sensor == "TM", ]
+  # NIR x 0.94 lowers NDVI by about 0.06 x NIR x red / (NIR + red)^2 x 2, ~0.02-0.03 at NDVI 0.5-0.7
+  expect_lt(etm$offset, -0.012)
+  expect_gt(etm$offset, -0.045)
+  expect_lt(abs(tm$offset), 0.008)
+  expect_true(file.exists(file.path(cb$dir, "sensors.rds")))
 })
