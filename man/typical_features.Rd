@@ -47,7 +47,9 @@ crossing New Year is no problem);
 \item the pixel's sensitivities from the timing model: \verb{<var>_tau} (how strongly its timing follows its
 cluster's early and late years) and \verb{<var>_b} (how strongly its level follows the cluster's good and
 poor years);
-and once \code{n_years}, the number of season-years with enough support, and, when \code{\link[=snow_dates]{snow_dates()}} has
+and once \code{n_years}, the number of season-years with enough support, \code{class} (0 water, 1 static, 2 weak
+season, 3 seasonal, 4 flexible; see \code{\link[=cluster_pixels]{cluster_pixels()}}; static pixels have the stage-1 baseline as
+their typical curve, and no timing or colour features), and, when \code{\link[=snow_dates]{snow_dates()}} has
 been run, the pixel's median melt-out day, its between-year SD and the number of years behind them
 (\code{melt_median}, \code{melt_sd}, \code{melt_n}): snow regime is a strong predictor of tundra vegetation.
 }

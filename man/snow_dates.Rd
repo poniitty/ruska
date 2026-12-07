@@ -11,6 +11,9 @@ snow_dates(
   max_p_cloud = 30,
   min_sun = 5,
   ephemeral = 10,
+  dark_nir = 0.03,
+  max_bracket = 30,
+  min_years = 3,
   file = "snow.tif",
   rows = 25
 )
@@ -25,7 +28,13 @@ snow_dates(
 \item{min_sun}{Lowest sun elevation (degrees).}
 
 \item{ephemeral}{Days: a lone snow observation with snow-free ones this close on both sides is
-ignored.}
+ignored (and a short snow episode between snow-free runs at most twice this far apart).}
+
+\item{dark_nir}{Observations darker than this in B08 (reflectance) are treated as unknown (0: off).}
+
+\item{max_bracket}{Widest bracket (days) for a dated melt-out or snow-on.}
+
+\item{min_years}{Least bracketed years for \code{melt_median} (\code{melt_n} holds the count either way).}
 
 \item{file}{Output file name in the cube folder.}
 
@@ -42,15 +51,24 @@ and the day persistent snow returned in autumn (snow-on), with the interval that
 snow state of every clear observation comes from the snowman snow probability (\code{p_snow}; snow at= p_snow_min, snow-free below p_snow_free, in between ambiguous and skipped); scenes without asnowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.Clear means a snowman cloud probability <= max_p_cloud (SCL not cloud, shadow, cirrus or no datafor unclassified scenes) and the sun at least min_sun degrees high.
 }
 \details{
-Melt-out is searched in spring (from the start of the season-year to the pixel's typical NDVI peak):
-the last snow observation (\code{melt_lo}) and the first snow-free one after it (\code{melt_hi}) bracket it,
-and \code{melt_doy} is their midpoint. A single snow observation with snow-free ones within \code{ephemeral}
-days on both sides is a passing snowfall and does not count. \code{melt_se} = (melt_hi - melt_lo) /
-sqrt(12), the standard deviation of a date spread evenly over the bracket. When the first clear spring
-observation is already snow-free, the melt-out was earlier (\code{melt_flag} 1, only \code{melt_hi}); when
-snow lasts through spring (\code{melt_flag} 2, only \code{melt_lo}); bracketed: \code{melt_flag} 0. Snow-on is the
-mirror image after the NDVI peak (\verb{snowon_*}; flag 1: snow already at the first clear autumn
-observation after the peak, 2: no snow observed by the end of the season-year).
+The snow-free season of a pixel-year is its longest run of snow-free observations (by the days it
+spans). Melt-out is bracketed by the last snow observation before that run (\code{melt_lo}) and the run's
+first observation (\code{melt_hi}), \code{melt_doy} being their midpoint; snow-on is the mirror image after the
+run (\verb{snowon_*}). The run does not depend on the vegetation: an earlier rule searched melt-out only up
+to the pixel's NDVI peak, which on bare rock and in deep shadow (flat, noisy NDVI) can fall on any
+day, so melt-out was missed or read far too early. A false snow-free observation in winter (shadowed
+snow) makes a short run, not the summer. Passing snowfalls do not split the summer: a single snow
+observation with snow-free ones within \code{ephemeral} days on both sides, and an episode of up to two
+snow observations between runs of at least two snow-free observations each, the two runs at most
+2 x \code{ephemeral} days apart, count as snow-free. Very dark observations (B08 < \code{dark_nir}: deep
+shadow, where the snow class is unreliable) are treated as unknown.
+
+\code{melt_se} = (melt_hi - melt_lo) / sqrt(12), the standard deviation of a date spread evenly over the
+bracket. Flags: 0 bracketed; 1 no snow observed before the run (melt-out before the first clear
+observation: only \code{melt_hi}) or, for snow-on, no snow-free observation at all; 2 no snow-free run
+(snow all season: only \code{melt_lo}) or, for snow-on, no snow after the run by the end of the season-year;
+3 bracketed, but the bracket is wider than \code{max_bracket} days (dates NA, bounds kept). The medians
+over the years use the bracketed years only and need at least \code{min_years} of them.
 
 This is an output only: the phenology models use snow only to exclude observations. Melt-out here is
 the day the pixel became mostly snow-free (snowman's snow class), so sub-pixel snow patches can

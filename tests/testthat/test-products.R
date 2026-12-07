@@ -76,16 +76,25 @@ test_that("typical features hold the typical curves, metrics, between-year SDs a
   expect_equal(v[, "ndvi_typ_peak"], m[, "typical_peak"], tolerance = 1e-6)
 })
 
-test_that("melt-out and snow-on transitions are bracketed by the observations", {
-  # pixel 1: snow, snow, free, free; pixel 2: lone snowfall after melt-out; pixel 3: free from the start
-  st <- rbind(c(1, 1, 0, 0, 0), c(1, 0, 1, 0, 0), c(0, 0, 0, NA, 0))
-  s <- c(100, 110, 120, 125, 135)
-  st2 <- ruska:::drop_ephemeral(st, s, days = 10)
-  expect_equal(st2[2, 3], 0)
-  b <- ruska:::bracket_transition(st2, s, matrix(TRUE, 3, 5), from = 1)
-  expect_equal(b$lo, c(110, 100, NA))
-  expect_equal(b$hi, c(120, 110, 100))   # melted before the first observation: upper bound only
-  expect_equal(b$flag, c(0, 0, 1))
+test_that("the snow-free season is the longest snow-free run", {
+  s <- c(10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130)
+  st <- rbind(
+    c(1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1),        # false snow-free in winter: melt (60, 70)
+    c(1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1),        # two-observation summer snowfall: one season
+    c(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),        # glacier
+    c(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1),        # snow-free from the start
+    c(1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1))        # single snow-free observation is not a run
+  st2 <- ruska:::drop_ephemeral(st, s, 10)
+  st2 <- ruska:::drop_snow_episodes(st2, s, 30)
+  expect_equal(st2[2, 7:8], c(0, 0))
+  expect_equal(st2[5, 4], 1)
+  r <- ruska:::snow_free_season(st2, s)
+  expect_equal(r$melt_lo, c(60, 30, 130, NA, 60))
+  expect_equal(r$melt_hi, c(70, 40, NA, 10, 70))
+  expect_equal(r$melt_flag, c(0, 0, 2, 1, 0))
+  expect_equal(r$on_lo, c(110, 120, NA, 90, 90))
+  expect_equal(r$on_hi, c(120, 130, NA, 100, 100))
+  expect_equal(r$on_flag, c(0, 0, 1, 0, 0))
 })
 
 test_that("snow_dates() recovers the simulated melt-out", {

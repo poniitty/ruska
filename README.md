@@ -102,10 +102,26 @@ against the pixel's own data.
 - **Water mask**: pixels mostly classed water, plus a one-pixel shore ring, are excluded downstream.
 - **Low sun**: late-season observations with the sun below 20° and blue above red (a low-sun colour
   artefact over snow-free ground) are left out of the models.
+- **Darkness**: observations with NIR (B08) below 0.03, or for the colour indices green or red-edge
+  below 0.01, are left out of the models. In deep terrain shadow, mostly over bare ground, the ratio
+  indices jump about (mARI divides by green and red-edge reflectance); sunlit vegetation is never that
+  dark in NIR. The screening already removes nearly all such observations (South Alps subset: 15 of
+  5700 dark observations were kept); this rule is a safety net.
 
 `cluster_pixels()` groups pixels with similar baselines (k-means on several indices). Clusters let
 pixels share information: what a year looked like for similar vegetation in the same landscape is the
 prior for each pixel, and carries data-poor pixel-years.
+
+Before clustering, every pixel gets a class (`class.tif`): water, **static** (bare rock, scree,
+glacier, bare soil: typical NDVI peak below 0.15, or seasonal amplitude below 0.04 with a peak below
+0.25), weak season (relative amplitude below 0.2: evergreen, sparse vegetation), seasonal, and later
+flexible. Static pixels get no cluster, take no part in the priors and are not modelled dynamically;
+they still get each year's mean and peak (their typical curve plus the year's median departure), so
+level maps stay complete, but no timing or colour metrics. Why: on bare ground, often in shadow, the
+curves are flat noise, so their timing values were random and they diluted the clusters' timing. The
+rule uses absolute NDVI rather than a signal-to-noise ratio of the stage-1 fit, whose residual scale is
+inflated by the blurred baselines (a ratio rule would have classed 18 % of the vegetated Kilpisjärvi
+pixels as static). South Alps subset: 12 % static (the bare centre); Kilpisjärvi subset: none.
 
 ### Stage 3: season axis and cluster priors
 
@@ -216,13 +232,32 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
     PSRI high.
   - `peak_gap` (days from the colour peak to the nearest kept observation) and `aut_n` show whether
     the short colour peak was actually observed; an unobserved peak is underestimated.
+- **Plausibility rules** leave timing metrics (days and shifts) out where they cannot be trusted, while
+  the curves and level metrics stay:
+  - everywhere where the typical seasonal amplitude is below 3 times the pixel's robust residual scale
+    (no season to time);
+  - per season-year where the metric's standard error exceeds 10 days;
+  - at sites with a dormant winter, for sparse pixels (typical NDVI peak below 0.3) whose typical
+    NDVI peak falls in the last third of the season window: an autumn artefact at the edge of bare
+    ground, not a season (South Alps: 1.2 % of the modelled pixels, which held 89 % of the green-up
+    dates later than day 220).
+  A rule on the number of observations in each half of the season (`min_obs`) is available but off:
+  at 3 it removed 16-29 % of the Kilpisjärvi and 61 % of the South Alps green-up dates, values with
+  standard errors of about 2 days that rest on the cluster priors rather than outliers. The support
+  and data-share layers tell how much of a value is the pixel's own data.
 
 ### Products
 
 - **`snow_dates()`**: melt-out and snow-on per pixel and season-year from snowman's snow probabilities
   (SCL only for scenes without them).
-  - Melt-out is bracketed by the last snow and the first snow-free observation; brief snowfalls are
-    ignored, and the bracket width gives the standard error.
+  - The snow-free season is the pixel-year's longest run of snow-free observations; melt-out is
+    bracketed by the last snow observation before it and its first observation, snow-on mirrored
+    after it. Brief snowfalls (one observation, or two between snow-free runs at most 20 days apart)
+    do not split it, a single false snow-free observation in winter (shadowed snow) does not start
+    it, and very dark observations count as unknown. The bracket width gives the standard error;
+    brackets wider than 30 days are not dated, and the median over years needs at least 3 dated years.
+  - An earlier rule searched melt-out only up to the pixel's NDVI peak. On bare rock and in deep shadow
+    that peak can fall on any day, so melt-out was missed (holes) or read far too early (speckle).
   - It is an output only, never a model input, so that phenology and snow stay independent for later
     analyses.
   - Synthetic site: error about 3 days, truth inside the bracket. At Kilpisjärvi the melt-out
@@ -281,6 +316,11 @@ Known limitations:
 - **What the SEs cover:** they are conditional on the cluster priors.
 - **Gaps in the SEs:** the two-season metrics have no SEs.
 - **Melt-out under canopy:** under dense canopy, melt-out may read early.
+- **Terrain shadow:** there is no DEM-based illumination correction. Shadow that varies between scenes
+  is screened out, deep shadow is dropped by the darkness rule, and bare ground is static; shadow that
+  recurs every year on the same slopes at the same time of the season enters the typical curves.
+  `inst/scripts/shadow_check.R` measures with the site's DEM whether kept observations on weakly lit
+  slopes are still biased.
 
 ## Trying it without data
 

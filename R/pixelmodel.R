@@ -281,9 +281,53 @@ chol_band_solve_multi <- function(L, b) {
 # observations get weight 0 for every index (`screen_args$low_sun_blue`, sun elevation in degrees,
 # default 20; 0 to switch off). In summer, blue above red is common over dense canopy (red ~0.02) and
 # harmless, hence the sun condition.
+#
+# Dark observations (deep terrain shadow, mostly over bare ground) are dropped too: the indices are ratios,
+# and with reflectances near 0.01 they jump about (mARI divides by green and red-edge reflectance).
+# Sunlit vegetation is never that dark in the near infrared. `screen_args$dark_nir` (default 0.03): B08
+# below it drops the observation; `screen_args$dark_vis` (default 0.01): for the colour indices, also
+# B03, B05 (mARI, ARI) or B06 (PSRI) below it. 0 switches either off.
+model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis")
+
+# Internal: the settings of the model-stage observation rules (low sun, darkness) from screen_args
+model_rules <- function(screen_args) {
+  g <- function(n, d) if (is.null(screen_args[[n]])) d else screen_args[[n]]
+  list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01))
+}
+
+# Internal: the bands the model-stage observation rules need for these variables
+rule_bands <- function(rules, vars) {
+  b <- character(0)
+  if (rules$low_sun_blue > 0) b <- c(b, "B02", "B04")
+  if (rules$dark_nir > 0) b <- c(b, "B08")
+  if (rules$dark_vis > 0) {
+    if (any(c("mari", "ari") %in% vars)) b <- c(b, "B03", "B05")
+    if ("psri" %in% vars) b <- c(b, "B06")
+  }
+  unique(b)
+}
+
+# Internal: observations dropped by the model-stage rules (pixel x scene logical); refl: list of band
+# matrices (reflectance), sun: sun elevation per scene (columns)
+rule_drop <- function(refl, sun, rules, vars) {
+  npix <- nrow(refl[[1]])
+  drop <- matrix(FALSE, npix, ncol(refl[[1]]))
+  lt <- function(b, x) !is.na(refl[[b]]) & refl[[b]] < x
+  if (rules$low_sun_blue > 0) {
+    low <- matrix(!is.na(sun) & sun < rules$low_sun_blue, npix, length(sun), byrow = TRUE)
+    drop <- drop | (low & !is.na(refl$B02) & !is.na(refl$B04) & refl$B02 > refl$B04)
+  }
+  if (rules$dark_nir > 0) drop <- drop | lt("B08", rules$dark_nir)
+  if (rules$dark_vis > 0) {
+    if (any(c("mari", "ari") %in% vars)) drop <- drop | lt("B03", rules$dark_vis) | lt("B05", rules$dark_vis)
+    if ("psri" %in% vars) drop <- drop | lt("B06", rules$dark_vis)
+  }
+  drop
+}
+
 pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_args = list()) {
-  low_sun_blue <- if (is.null(screen_args$low_sun_blue)) 20 else screen_args$low_sun_blue
-  screen_args$low_sun_blue <- NULL
+  rules <- model_rules(screen_args)
+  screen_args <- screen_args[setdiff(names(screen_args), model_rule_names)]
   codes <- do.call(read_screen, c(list(cube, row = row, nrows = nrows), screen_args))
   npix <- nrow(codes)
   ns <- ncol(codes)
@@ -298,19 +342,19 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     terra::values(terra::rast(cl_file), row = row, nrows = nrows, mat = FALSE)
   } else rep(NA, npix)
   cl[is.na(cl)] <- 0
-  out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv)
+  cls_file <- file.path(cube$dir, "class.tif")
+  cls <- if (file.exists(cls_file)) {
+    terra::values(terra::rast(cls_file, lyrs = 1), row = row, nrows = nrows, mat = FALSE)
+  } else rep(3L, npix)
+  static <- !is.na(cls) & cls == 1L
+  out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv, static = static)
   if (length(cols) == 0) return(out)
   w <- w[, cols, drop = FALSE]
-  rb <- index_bands(vars)
-  if (low_sun_blue > 0) rb <- union(rb, c("B02", "B04"))
+  rb <- union(index_bands(vars), rule_bands(rules, vars))
   refl <- read_cube(cube, row = row, nrows = nrows, bands = rb, qa = FALSE)$refl
   if (length(cols) < ns) for (b in names(refl)) refl[[b]] <- refl[[b]][, cols, drop = FALSE]
-  if (low_sun_blue > 0) {
-    sun <- cube$scenes$sun_elevation[cols]
-    low <- matrix(!is.na(sun) & sun < low_sun_blue, npix, length(cols), byrow = TRUE)
-    w[low & !is.na(refl$B02) & !is.na(refl$B04) & refl$B02 > refl$B04] <- 0
-    refl <- refl[intersect(names(refl), index_bands(vars))]
-  }
+  w[rule_drop(refl, cube$scenes$sun_elevation[cols], rules, vars)] <- 0
+  refl <- refl[intersect(names(refl), index_bands(vars))]
   ind <- calc_indices(refl, vars)
   rm(refl)
   Xb <- cyclic_basis(cube$scenes$doy[cols], ss$k)
@@ -326,6 +370,13 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     }
   rm(ind)
   for (v in vars) z[[v]][w == 0] <- 0
+  # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside
+  # for the level metrics of fit_pixels()
+  if (any(static)) {
+    out$static_obs <- list(w = w[static, , drop = FALSE], z = lapply(z, function(m) m[static, , drop = FALSE]))
+    w[static, ] <- 0
+    for (v in vars) z[[v]][static, ] <- 0
+  }
   c(out, list(w = w, z = z, scale = scale))
 }
 
@@ -490,7 +541,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   `low_sun_blue`: sun elevation (degrees, default 20; 0 switches it off) below which observations with
 #'   blue above red (B02 > B04) are dropped. With a low sun Sen2Cor often leaves blue too high over
 #'   snow-free ground; PSRI then falls 2-3 residual scales below normal (Varanger, late autumn) and the
-#'   colour curves dive at the end of the season.
+#'   colour curves dive at the end of the season. `dark_nir` (default 0.03) and `dark_vis` (default
+#'   0.01): observations darker than this in the near infrared (B08), or for the colour indices in the
+#'   bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ratio indices are
+#'   unstable); 0 switches either off.
 #' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.
@@ -558,10 +612,10 @@ cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24,
   # final screening codes cached once instead of recomputed in every pass
   sa_def <- utils::modifyList(list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1,
                                    scene_share = 0.8, scene_blue = 2),
-                              screen_args[setdiff(names(screen_args), "low_sun_blue")])
+                              screen_args[setdiff(names(screen_args), model_rule_names)])
   if (is.null(screen_cache_valid(cube, sa_def))) {
     message("  caching the screening codes")
-    cache_screen(cube, screen_args[setdiff(names(screen_args), "low_sun_blue")])
+    cache_screen(cube, screen_args[setdiff(names(screen_args), model_rule_names)])
   }
   gen <- general_clusters(cube, general, ncl)
   if (any(gen)) message("  flexible mode in clusters ", paste(which(gen), collapse = ", "))
@@ -1299,6 +1353,20 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
 #'   The ratio is written as `typical_ndvi_rel_amp`. Share of pixels below 0.2 (stage-1 baselines):
 #'   Oulanka 35 %, Ambanizana 50 %, Kilpisjarvi and Utsjoki 1 %, Varangerbotn, GreenMountain, Serengeti 0.
+#' @param min_snr,max_se,min_obs Plausibility rules for the timing metrics (days of year, shifts; seasonal
+#'   model): NA where the typical seasonal amplitude is below `min_snr` times the pixel's robust residual
+#'   scale (default 3: no season to time); per season-year where the metric's standard error exceeds
+#'   `max_se` days (default 10, with `n_draws` > 0); optionally where the half of the season it
+#'   describes has fewer than `min_obs` kept observations (green-up and spring shift before the
+#'   season-year's NDVI peak, end of season and autumn shift after it, colour timing after it; default
+#'   0, off: at 3 it removed 16-29 % of the Kilpisjarvi and 61 % of the South Alps green-up dates, values
+#'   with standard errors of about 2 days that rest on the cluster priors rather than outliers; the data
+#'   share layers describe that dependence). At sites with a dormant winter, the timing of sparse pixels
+#'   (typical NDVI peak < 0.3) whose typical NDVI peak falls in the last third of the season window is
+#'   left out too (an autumn artefact at the edge of bare ground, not a season). Level metrics (mean,
+#'   peak, amplitudes) are kept, and the curves themselves are unchanged. Static pixels (class 1 of
+#'   [cluster_pixels()], bare ground) get only each season-year's mean and peak (typical curve plus the
+#'   year's median departure, with standard errors from the departures' spread).
 #' @param colour_min Colour timing metrics (peak day, onset, end, duration) of the autumn colour indices are
 #'   reported only where the colour intensity exceeds this many residual scales of the index (default
 #'   0.5); the intensity (`amp`) is reported everywhere.
@@ -1362,7 +1430,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
                        colour_min = 0.5, colour_canopy = 0.25, colour_canopy_vars = "psri",
-                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2,
+                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1414,17 +1482,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   # striped, not tiled: blocks of rows then complete whole strips instead of keeping partly written
   # tiles of hundreds of layers in memory
   wopt <- setdiff(cube_gdal_options(), "TILED=YES")
-  metric_names <- function(v) {
-    col <- timing && is_colour_index(v)
-    mets <- if (col) {
-      colour_metric_names()
-    } else {
-      c("mean", "peak", "peak_doy", "up_doy", "down_doy", colnames(peak_metrics(matrix(0, 0, 1), 1, 1)))
-    }
-    ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"), if (col) c("peak_gap", "aut_n"))
-    c(paste0("typical_", mets), if (!(timing && is_colour_index(v))) "typical_ndvi_rel_amp",
-      as.vector(t(outer(years, ymets, paste, sep = "_"))))
-  }
+  metric_names <- function(v) metric_layer_names(v, years, timing)
   fnames <- if (timing) {
     c("b", "tau", sprintf("t%02d", seq_len(ss$k)),
       as.vector(t(outer(years, c("dsp", "dau", sprintf("g%02d", seq_len(k))), paste, sep = "_"))))
@@ -1466,7 +1524,8 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    drop_var = if (detect) drop_var else NULL, drop_k = drop_k, drop_min = drop_min,
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
                    colour_min = colour_min, colour_canopy = colour_canopy, colour_canopy_vars = colour_canopy_vars,
-                   colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, n_draws = n_draws, general_weight = general_weight,
+                   colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, min_snr = min_snr, max_se = max_se,
+                   min_obs = min_obs, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   memmax <- check_memmax(memmax, workers)
@@ -1552,6 +1611,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   terra::writeStop(out_s)
   if (detect) terra::writeStop(out_d)
   if (events) terra::writeStop(out_e)
+  update_class_flexible(cube, priors)
   saveRDS(c(settings, list(created = Sys.time(), block_times = timing_log)), file.path(cube$dir, "pixelfit.rds"))
   message("Pixel models written: ", length(vars), " variables, ", ny, " season-years")
   invisible(cube)
@@ -1627,6 +1687,14 @@ fit_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, sg) {
     metrics[[v]] <- mask_low_season(mv, rel, settings$min_rel_amp)
     coef[[v]] <- cbind(bv, gv)
   }
+  if (any(d$static)) {
+    stm <- static_metrics(d, ss, axis, sg, vars, years, if (length(d$cols)) jy else NULL, timing = FALSE)
+    for (v in vars) {
+      metrics[[v]][d$static, ] <- stm$metrics[[v]]
+      coef[[v]][d$static, ] <- NA
+    }
+    support[d$static, ] <- stm$support
+  }
   out <- list(metrics = metrics, coef = coef, support = support)
   if (!is.null(settings$drop_var) && length(settings$drop_var)) {
     if (!exists("drops", inherits = FALSE)) drops <- list(doy = matrix(NA_real_, npix, ny),
@@ -1667,6 +1735,39 @@ ndvi_rel_amp <- function(bv, ss, axis, sg) {
   cv <- bv[, cn, drop = FALSE] %*% t(cyclic_basis(season_doy(sg, axis$start_doy), ss$k))
   mx <- apply(cv, 1, max)
   (mx - apply(cv, 1, min)) / mx
+}
+
+# Internal: class.tif with the pixels of flexible clusters (priors$general) marked 4 (seasonal and weak
+# ones that are flexible; static and water stay); back to 3 / 2 where a cluster is no longer flexible
+update_class_flexible <- function(cube, priors) {
+  cf <- file.path(cube$dir, "class.tif")
+  if (!file.exists(cf) || !file.exists(file.path(cube$dir, "cluster.tif"))) return(invisible(NULL))
+  r <- terra::rast(cf)
+  if (terra::nlyr(r) < 2) return(invisible(NULL))
+  base <- terra::values(r[[2]])[, 1]
+  cl <- terra::values(terra::rast(file.path(cube$dir, "cluster.tif")))[, 1]
+  flex <- general_pixels(priors, ifelse(is.na(cl), 0L, cl))
+  cls <- base
+  cls[flex & !is.na(base) & base %in% 2:3] <- 4L
+  out <- c(terra::setValues(r[[1]], cls), r[[2]] * 1)
+  names(out) <- c("class", "class_stage1")
+  tmp <- tempfile(fileext = ".tif")
+  terra::writeRaster(out, tmp, datatype = "INT1U", NAflag = 255, overwrite = TRUE)
+  file.copy(tmp, cf, overwrite = TRUE)
+  invisible(NULL)
+}
+
+# Internal: names of the layers of metrics_<v>.tif (typical metrics, then per season-year)
+metric_layer_names <- function(v, years, timing = TRUE) {
+  col <- timing && is_colour_index(v)
+  mets <- if (col) {
+    colour_metric_names()
+  } else {
+    c("mean", "peak", "peak_doy", "up_doy", "down_doy", colnames(peak_metrics(matrix(0, 0, 1), 1, 1)))
+  }
+  ymets <- c(mets, if (timing) c("spring_shift", "autumn_shift"), if (col) c("peak_gap", "aut_n"))
+  c(paste0("typical_", mets), if (!col) "typical_ndvi_rel_amp",
+    as.vector(t(outer(years, ymets, paste, sep = "_"))))
 }
 
 # Internal: peak day and end of season (and their SEs) set NA where the relative amplitude is low

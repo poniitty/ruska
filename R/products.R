@@ -12,7 +12,9 @@
 #' * the pixel's sensitivities from the timing model: `<var>_tau` (how strongly its timing follows its
 #'   cluster's early and late years) and `<var>_b` (how strongly its level follows the cluster's good and
 #'   poor years);
-#' and once `n_years`, the number of season-years with enough support, and, when [snow_dates()] has
+#' and once `n_years`, the number of season-years with enough support, `class` (0 water, 1 static, 2 weak
+#' season, 3 seasonal, 4 flexible; see [cluster_pixels()]; static pixels have the stage-1 baseline as
+#' their typical curve, and no timing or colour features), and, when [snow_dates()] has
 #' been run, the pixel's median melt-out day, its between-year SD and the number of years behind them
 #' (`melt_median`, `melt_sd`, `melt_n`): snow regime is a strong predictor of tundra vegetation.
 #'
@@ -58,7 +60,8 @@ typical_features <- function(cube, vars = NULL, step = 10,
   lnames <- c(unlist(lapply(vars, function(v) {
     c(paste0(v, "_d", doyf), paste0(v, "_typ_", plan[[v]]$typ), paste0(v, "_sd_", plan[[v]]$sdm),
       paste0(v, "_", plan[[v]]$sens))
-  })), "n_years", if (!is.null(snow)) names(snow))
+  })), "n_years", "class", if (!is.null(snow)) names(snow))
+  clsr <- if (file.exists(f("class.tif"))) terra::rast(f("class.tif"), lyrs = 1)
   tmpl <- st$baseline
   out <- terra::rast(tmpl, nlyrs = length(lnames))
   names(out) <- lnames
@@ -88,12 +91,18 @@ typical_features <- function(cube, vars = NULL, step = 10,
     sp <- rv(sup)
     okyr <- sp >= min_support
     okyr[is.na(okyr)] <- FALSE
-    bv <- if (!timing) rv(tmpl)
+    bv <- rv(tmpl)
+    cls <- if (!is.null(clsr)) terra::values(clsr, row = r0, nrows = nrr, mat = FALSE) else rep(NA, nrow(bv))
+    static <- !is.na(cls) & cls == 1L
     blk <- list()
     for (v in vars) {
       fv <- rv(st$fit[[v]])
       cf <- if (timing) fv[, paste0("t", sprintf("%02d", seq_len(ss$k))), drop = FALSE] else
         bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+      # static pixels (bare ground) are not modelled: their typical curve is the stage-1 baseline (not
+      # for the colour indices, which describe leaves)
+      if (timing && any(static) && !is_colour_index(v))
+        cf[static, ] <- bv[static, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
       cv <- cf %*% t(Xf)
       mv <- rv(mets[[v]])
       tm <- mv[, paste0("typical_", plan[[v]]$typ), drop = FALSE]
@@ -110,7 +119,7 @@ typical_features <- function(cube, vars = NULL, step = 10,
       sens <- fv[, plan[[v]]$sens, drop = FALSE]
       blk[[v]] <- cbind(cv, tm, sdv, sens)
     }
-    vals <- cbind(do.call(cbind, blk), n_years = rowSums(okyr), if (!is.null(snow)) rv(snow))
+    vals <- cbind(do.call(cbind, blk), n_years = rowSums(okyr), class = cls, if (!is.null(snow)) rv(snow))
     terra::writeValues(out, vals, r0, nrr)
   }
   terra::writeStop(out)

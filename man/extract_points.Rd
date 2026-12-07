@@ -42,10 +42,12 @@ typical curve: its normal year), the anomaly \code{value - typical} and its addi
 rate (index units per day), stage, phase, days_since_up (see Details), spring_shift, autumn_shift,
 resid_sd, n_eff, days_to_obs, se), \code{obs} (id, var,
 date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), \code{metrics} (id, var, season_year (NA for the
-typical curve), metric, value, se, support), and \code{points} (id, cell, x, y in the cube's system;
-cell NA outside the cube), and, when \code{\link[=snow_dates]{snow_dates()}} has been run, \code{snow} (per point and season-year
-melt-out and snow-on days with their brackets, SE and flags). Points outside the cube or on unfitted
-pixels (water, no data) get no curves.
+typical curve), metric, value, se, support), and \code{points} (id, cell, x, y in the cube's system,
+class of \code{\link[=cluster_pixels]{cluster_pixels()}}; cell NA outside the cube), and, when \code{\link[=snow_dates]{snow_dates()}} has been run, \code{snow}
+(per point and season-year melt-out and snow-on days with their brackets, SE and flags). Points
+outside the cube or on unfitted pixels (water, no data) get no curves. Static pixels (class 1, bare
+ground) get their stage-1 baseline as the typical curve, raised or lowered per season-year by its
+level departure (all of it in \code{anom_level_local}), no state or shifts, and no colour curves.
 }
 \description{
 For each point (e.g. field plots or PhenoCam sites in a GeoPackage), takes the pixel the point falls

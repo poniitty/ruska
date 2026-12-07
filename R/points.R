@@ -50,10 +50,12 @@
 #'   rate (index units per day), stage, phase, days_since_up (see Details), spring_shift, autumn_shift,
 #'   resid_sd, n_eff, days_to_obs, se), `obs` (id, var,
 #'   date, season_year, value, fitted, resid_sd, screening code, transient blue of the screening), `metrics` (id, var, season_year (NA for the
-#'   typical curve), metric, value, se, support), and `points` (id, cell, x, y in the cube's system;
-#'   cell NA outside the cube), and, when [snow_dates()] has been run, `snow` (per point and season-year
-#'   melt-out and snow-on days with their brackets, SE and flags). Points outside the cube or on unfitted
-#'   pixels (water, no data) get no curves.
+#'   typical curve), metric, value, se, support), and `points` (id, cell, x, y in the cube's system,
+#'   class of [cluster_pixels()]; cell NA outside the cube), and, when [snow_dates()] has been run, `snow`
+#'   (per point and season-year melt-out and snow-on days with their brackets, SE and flags). Points
+#'   outside the cube or on unfitted pixels (water, no data) get no curves. Static pixels (class 1, bare
+#'   ground) get their stage-1 baseline as the typical curve, raised or lowered per season-year by its
+#'   level departure (all of it in `anom_level_local`), no state or shifts, and no colour curves.
 #' @export
 extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, step = 1, window = 15,
                            metrics = TRUE, obs = TRUE) {
@@ -75,7 +77,9 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
   }
   idn <- if (is.null(id)) "point" else id
   cells <- terra::cellFromXY(tmpl, xy)
-  ptab <- data.frame(id = ids, cell = cells, x = xy[, 1], y = xy[, 2])
+  clsf <- file.path(cube$dir, "class.tif")
+  pcls <- if (file.exists(clsf)) terra::extract(terra::rast(clsf, lyrs = 1), cells)[, 1] else rep(NA_integer_, length(cells))
+  ptab <- data.frame(id = ids, cell = cells, x = xy[, 1], y = xy[, 2], class = pcls)
   names(ptab)[1] <- idn
   if (anyNA(cells)) warning(sum(is.na(cells)), " point(s) outside the cube", call. = FALSE)
   axis <- st$priors$axis
@@ -93,11 +97,18 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
     i <- ok[ii]
     cv <- pixel_fit(cube, cell = cells[i], var = vars, step = step, state = st, series = FALSE)$curves
     if (is.null(cv$var)) cv <- cbind(var = vars, cv)
-    if (all(is.na(cv$fitted))) next
+    if (all(is.na(cv$fitted))) {
+      # static pixels (bare ground) are not modelled: typical curve = stage-1 baseline, each season-year
+      # shifted by its level departure (fit_pixels()); colour indices are left out
+      if (!isTRUE(pcls[i] == 1L)) next
+      cv <- static_curves(st, cells[i], vars, step)
+      if (is.null(cv)) next
+    }
     o <- po[[ii]]
     kept <- o$used
     for (v in vars) {
       c1 <- cv[cv$var == v, ]
+      if (!nrow(c1)) next
       t1 <- as.numeric(c1$date)
       ko <- kept & is.finite(o[[v]])
       od <- as.numeric(o$date[ko])
@@ -180,16 +191,45 @@ point_metrics <- function(cube, cells, ids, idn, vars) {
   d
 }
 
+# Internal: curves of a static pixel (class 1) in the layout of pixel_fit()$curves: the stage-1 baseline
+# as the typical curve, each season-year raised or lowered by its level departure (year mean - typical
+# mean in metrics_<v>.tif); timing parts 0, shifts NA; colour indices left out
+static_curves <- function(st, cell, vars, step) {
+  axis <- st$priors$axis
+  k <- st$ss$k
+  bv <- as.matrix(terra::extract(st$baseline, cell))
+  out <- list()
+  sg <- seq(axis$window[1], axis$window[2], by = step)
+  doy <- season_doy(sg, axis$start_doy)
+  for (v in vars[!vapply(vars, is_colour_index, TRUE)]) {
+    cf <- bv[, paste0(v, sprintf("_c%02d", seq_len(k))), drop = FALSE]
+    if (!all(is.finite(cf))) next
+    tv <- as.vector(predict_baseline(cf, doy))
+    mf <- file.path(st$cube$dir, paste0("metrics_", v, ".tif"))
+    mv <- if (file.exists(mf)) unlist(terra::extract(terra::rast(mf), cell)) else NULL
+    for (y in axis$years) {
+      off <- if (!is.null(mv)) mv[paste0(y, "_mean")] - mv["typical_mean"] else 0
+      if (!is.finite(off)) off <- 0
+      out[[length(out) + 1]] <- data.frame(
+        var = v, season_year = y, date = as.Date(season_dates(axis, y, sg), origin = "1970-01-01"), doy = doy, fitted = tv + off,
+        typical = tv, shifted_shared = tv, shifted = tv, prior = 0, own = off,
+        spring_shift = NA_real_, autumn_shift = NA_real_)
+    }
+  }
+  if (!length(out)) return(NULL)
+  do.call(rbind, out)
+}
+
 # Internal: the observations of the given cells as the pixel models used them: indices from the bands
 # they need, the cached final screening codes (written if missing or stale), kept = codes 1 and 2, minus
-# the low-sun blue > red observations (see pm_block_data()). Reads only the tiles holding the points.
+# the low-sun blue > red and the dark observations (see pm_block_data()). Reads only the tiles holding the points.
 point_obs <- function(st, cells, vars) {
   cube <- st$cube
   sa <- st$pf$screen_args
   if (is.null(sa)) sa <- st$priors$settings$screen_args
   if (is.null(sa)) sa <- list()
-  lsb <- if (is.null(sa$low_sun_blue)) 20 else sa$low_sun_blue
-  sa$low_sun_blue <- NULL
+  rules <- model_rules(sa)
+  sa <- sa[setdiff(names(sa), model_rule_names)]
   args <- utils::modifyList(list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1,
                                  scene_share = 0.8, scene_blue = 2), sa)
   cf <- screen_cache_valid(cube, args)
@@ -204,17 +244,13 @@ point_obs <- function(st, cells, vars) {
   }
   codes <- ext(cf)
   off <- cube$scenes$offset
-  rb <- union(index_bands(vars), c("B02", "B04"))
+  rb <- union(index_bands(vars), rule_bands(rules, vars))
   refl <- stats::setNames(lapply(rb, function(b) {
     pmax(sweep(ext(file.path(cube$dir, paste0(b, ".tif"))), 2, off, "-"), 1) / 10000
   }), rb)
   used <- codes == 1L | codes == 2L
   used[is.na(used)] <- FALSE
-  if (lsb > 0) {
-    sun <- cube$scenes$sun_elevation
-    low <- matrix(!is.na(sun) & sun < lsb, length(cells), length(sun), byrow = TRUE)
-    used[low & !is.na(refl$B02) & !is.na(refl$B04) & refl$B02 > refl$B04] <- FALSE
-  }
+  used[rule_drop(refl, cube$scenes$sun_elevation, rules, vars)] <- FALSE
   ind <- calc_indices(refl[index_bands(vars)], vars)
   sy <- st$priors$axis$season_year
   tbf <- file.path(cube$dir, "tblue.tif")
@@ -240,7 +276,8 @@ point_obs <- function(st, cells, vars) {
 #' residual SD) and flags scenes whose median standardised residual is below `z`. Real abrupt damage
 #' (defoliation, fire) does not show here, because the curves follow it; haze is transient. Flagged scenes
 #' within `gap` days of each other form an episode (at least `min_scenes`). Metric anomalies late in the season of a year with an
-#' episode should be read with care (a slight early-senescence / low-level bias).
+#' episode should be read with care (a slight early-senescence / low-level bias). Only scenes in the
+#' season window are judged.
 #'
 #' @param cube A `ruska_cube` with pixel models.
 #' @param n_pixels Pixels in the regular sample.
@@ -263,6 +300,11 @@ scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20
   pts <- terra::vect(terra::xyFromCell(mr, cells), crs = terra::crs(mr))
   ex <- suppressWarnings(extract_points(cube, pts, vars = var, metrics = FALSE, obs = TRUE))
   o <- ex$obs[is.finite(ex$obs$fitted) & ex$obs$resid_sd > 0, ]
+  # only the season window: winter scenes (low sun, snow at the edges) are not used for the metrics,
+  # and their departures say nothing about the season-year's anomalies (Alps: a January episode)
+  axis <- season_axis(cube)
+  s_obs <- axis$s[match(o$date, cube$scenes$date)]
+  o <- o[is.finite(s_obs) & s_obs >= axis$window[1] & s_obs <= axis$window[2], ]
   o$z <- (o$value - o$fitted) / o$resid_sd
   sc <- do.call(rbind, lapply(split(o, o$date), function(d) {
     data.frame(date = d$date[1], season_year = d$season_year[1], n = nrow(d), z = stats::median(d$z),

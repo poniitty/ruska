@@ -31,7 +31,7 @@
 #' @param haze Look for haze episodes with [scene_check()] (about 20 s; table `haze`, columns
 #'   `haze_scenes`, `haze_share` of `years`, a warning per episode).
 #' @return A `ruska_report` (list): `site` (key facts), `years` (one row per season-year), `clusters`
-#'   (one row per cluster), `shifts` (cluster shifts per season-year), `convergence` (largest change of the
+#'   (one row per cluster), `classes` (shares of water, static, weak, seasonal and flexible pixels), `shifts` (cluster shifts per season-year), `convergence` (largest change of the
 #'   landscape's spring and autumn shifts and of any cluster's shift in every pass), `screening` (outcome shares) and `warnings`. Printing it shows the key facts
 #'   and the warnings; the plots are written to `dir`.
 #' @export
@@ -121,6 +121,17 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
                "rest on few pixels (consider fewer clusters in cluster_pixels())")
     }
     out$clusters <- clusters
+  }
+  if (has("class.tif")) {
+    cv <- terra::values(terra::rast(file.path(fdir, "class.tif"), lyrs = 1))[, 1]
+    cv <- cv[!is.na(cv)]
+    lab <- c("water", "static", "weak season", "seasonal", "flexible")
+    tab <- table(factor(cv, levels = 0:4, labels = lab))
+    out$classes <- data.frame(class = 0:4, name = lab, share = round(as.vector(tab) / max(1, length(cv)), 3))
+    if (out$classes$share[2] > 0.3) {
+      add_warn(round(100 * out$classes$share[2]), " % of the pixels are static (bare ground: no timing or colour ",
+               "metrics, only mean and peak); if vegetation is classed static, lower static_peak in cluster_pixels()")
+    }
   }
 
   # --- priors --------------------------------------------------------------------------------------

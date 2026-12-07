@@ -45,5 +45,6 @@ pixels, compares every kept observation with the pixel's fitted curve (residual 
 residual SD) and flags scenes whose median standardised residual is below \code{z}. Real abrupt damage
 (defoliation, fire) does not show here, because the curves follow it; haze is transient. Flagged scenes
 within \code{gap} days of each other form an episode (at least \code{min_scenes}). Metric anomalies late in the season of a year with an
-episode should be read with care (a slight early-senescence / low-level bias).
+episode should be read with care (a slight early-senescence / low-level bias). Only scenes in the
+season window are judged.
 }

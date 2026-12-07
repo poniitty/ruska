@@ -37,10 +37,14 @@ cube
 screen_cube(cube, workers = workers, memmax = memmax)
 screen_summary(cube)                                # what each test removed, overall and by month
 
-# ---- Clusters ---------------------------------------------------------------------------------------
-# Groups pixels with similar baselines; each cluster's year-to-year behaviour is the prior for its pixels.
+# ---- Classes and clusters ---------------------------------------------------------------------------
+# Every pixel gets a class (class.tif: 0 water, 1 static = bare ground, 2 weak season, 3 seasonal; later
+# 4 flexible). Static pixels get mean and peak only (no timing or colour) and take no part in the
+# clusters. Then pixels with similar baselines are grouped; each cluster's year-to-year behaviour is the
+# prior for its pixels.
 
-cluster_pixels(cube, n_clusters = n_clusters)
+cluster_pixels(cube, n_clusters = n_clusters)        # static_peak = 0.15: NDVI peak below which a pixel is bare
+table(values(rast(file.path(cube$dir, "class.tif"), lyrs = 1)), useNA = "ifany")
 plot(rast(file.path(cube$dir, "cluster.tif")))
 
 # Optional quick diagnosis per cluster (seasonality, multiple peaks, steps): a first idea of where the

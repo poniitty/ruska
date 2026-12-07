@@ -28,6 +28,9 @@ fit_pixels(
   colour_canopy_vars = "psri",
   colour_rel_vars = c("mari", "ari"),
   min_rel_amp = 0.2,
+  min_snr = 3,
+  max_se = 10,
+  min_obs = 0,
   n_draws = 20,
   uncertain_weight = NULL,
   robust = TRUE,
@@ -133,6 +136,21 @@ moisture indices are NA: evergreen canopies and other weakly seasonal pixels, wh
 puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
 The ratio is written as \code{typical_ndvi_rel_amp}. Share of pixels below 0.2 (stage-1 baselines):
 Oulanka 35 \%, Ambanizana 50 \%, Kilpisjarvi and Utsjoki 1 \%, Varangerbotn, GreenMountain, Serengeti 0.}
+
+\item{min_snr, max_se, min_obs}{Plausibility rules for the timing metrics (days of year, shifts; seasonal
+model): NA where the typical seasonal amplitude is below \code{min_snr} times the pixel's robust residual
+scale (default 3: no season to time); per season-year where the metric's standard error exceeds
+\code{max_se} days (default 10, with \code{n_draws} > 0); optionally where the half of the season it
+describes has fewer than \code{min_obs} kept observations (green-up and spring shift before the
+season-year's NDVI peak, end of season and autumn shift after it, colour timing after it; default
+0, off: at 3 it removed 16-29 \% of the Kilpisjarvi and 61 \% of the South Alps green-up dates, values
+with standard errors of about 2 days that rest on the cluster priors rather than outliers; the data
+share layers describe that dependence). At sites with a dormant winter, the timing of sparse pixels
+(typical NDVI peak < 0.3) whose typical NDVI peak falls in the last third of the season window is
+left out too (an autumn artefact at the edge of bare ground, not a season). Level metrics (mean,
+peak, amplitudes) are kept, and the curves themselves are unchanged. Static pixels (class 1 of
+\code{\link[=cluster_pixels]{cluster_pixels()}}, bare ground) get only each season-year's mean and peak (typical curve plus the
+year's median departure, with standard errors from the departures' spread).}
 
 \item{n_draws}{Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 for none; timing model only).}
