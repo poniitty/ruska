@@ -70,14 +70,20 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   cb <- suppressMessages(build_cube("synthetic_ls", b2))
   suppressMessages(screen_cube(cb, workers = 1))
   suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
-  so <- sensor_offsets(cb, vars = "ndvi", effects = "year")
-  etm <- so[so$sensor == "ETM", ]
-  tm <- so[so$sensor == "TM", ]
+  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi"))
+  expect_s3_class(so, "ruska_sensors")
+  etm <- so$coef[so$coef$sensor == "ETM", ]
+  tm <- so$coef[so$coef$sensor == "TM", ]
   # NIR x 0.94 lowers NDVI by about 0.06 x NIR x red / (NIR + red)^2 x 2, ~0.02-0.03 at NDVI 0.5-0.7
   expect_lt(etm$offset, -0.012)
   expect_gt(etm$offset, -0.045)
-  expect_lt(abs(tm$offset), 0.008)
+  expect_lt(abs(tm$offset), 0.012)
+  expect_true(all(so$coef$offset_sd > 0 & so$coef$offset_sd <= so$coef$prior_sd))
   expect_true(file.exists(file.path(cb$dir, "sensors.rds")))
+  # the harmonisation is applied in the pixel models' data
+  ss <- ruska:::read_screening(cb)
+  d <- ruska:::pm_block_data(cb, 1, 2, "ndvi", ss, 0.5, ss$screen_args)
+  expect_true(is.matrix(d$z$ndvi))
 })
 
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {

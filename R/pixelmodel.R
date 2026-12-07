@@ -119,6 +119,7 @@ season_doy <- function(s, start_doy) ((s + start_doy - 2) %% 365) + 1
 #' @return A matrix with `length(s)` rows and `k` columns.
 #' @export
 year_basis <- function(s, k = 48) {
+  if (!length(s)) return(matrix(0, 0, k))
   h <- 367 / (k - 3)
   knots <- seq(-3 * h, 367 + 3 * h, length.out = k + 4)
   splines::splineDesign(knots, s, ord = 4, outer.ok = TRUE)
@@ -370,16 +371,19 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     }
   rm(ind)
   # sensor harmonisation (multi-sensor cubes with sensors.rds): the estimated offset of each observation's
-  # sensor at its greenness level is removed, so that all observations are on the reference sensor's scale
+  # sensor at its greenness level and sun elevation, and the illumination terms, are removed, so that all
+  # observations are on the reference sensor's scale under the season's typical illumination
   so <- sensor_table(cube)
   if (!is.null(so)) {
     lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
     sens <- sensor_class(cube$scenes)[cols]
-    for (v in intersect(vars, so$var)) {
-      off <- sensor_offset_matrix(so[so$var == v, , drop = FALSE], sens, lev)
+    il <- illum_covariates(cube, row, nrows, cols)
+    if (!isTRUE(so$terrain)) il$dcosi <- NULL
+    for (v in vars) {
+      off <- sensor_correction(so, v, sens, lev, il)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
-    rm(lev)
+    rm(lev, il)
   }
   for (v in vars) z[[v]][w == 0] <- 0
   # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside

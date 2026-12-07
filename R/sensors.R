@@ -1,43 +1,66 @@
-#' Estimate sensor offsets of a multi-sensor cube (Landsat)
+#' Estimate sensor offsets and illumination terms of a multi-sensor cube (Landsat)
 #'
-#' Estimates, per index, how much each sensor reads above or below the reference sensor, as a linear
-#' function of the greenness level: offset_s(level) = a_s + b_s x (level - 0.5), with level the pixel's
-#' stage-1 NDVI baseline at the day of the observation. The data are the kept in-season observations of
-#' evenly spaced rows, as departures from each pixel's stage-1 baseline (pooled over all years). Year
-#' effects (per cluster and season-year by default) are absorbed, so the offsets are identified only by
-#' sensors observing in the same years; greening, browning and weather therefore do not enter them.
-#' Robust (biweight) weights limit the influence of remaining contamination.
+#' Estimates, per index, how much each sensor reads above or below the reference sensor, and the
+#' sensor-independent effects of the illumination geometry, from the kept in-season observations of
+#' evenly spaced rows (departures from each pixel's stage-1 baseline, pooled over all years):
 #'
-#' This is the landscape-level estimate used to judge the size of the sensor differences and to start the
-#' trend model; the trend model itself re-estimates the sensor terms together with the trends.
+#' offset_s = a_s + b_s x (level - 0.5) + c_s x (1 / sin(sun elevation) - 1 / sin(35 deg)),
+#' illumination = g1 x dcosi + g2 x dcosi x (level - 0.5) + d1 x dsun + d2 x dsun x (level - 0.5),
+#'
+#' with level the pixel's stage-1 NDVI baseline at the day of the observation, dcosi the terrain part of
+#' the local illumination cos(i) minus that under the season's typical sun (DEM: [terrain_layers()]),
+#' and dsun the sun elevation minus the season's typical one (/ 10 degrees). The sun term c_s exists
+#' because Collection 2 surface reflectance comes from two atmospheric corrections (LEDAPS for Landsat
+#' 4-7, LaSRC for Landsat 8-9) whose differences grow at low sun; the illumination terms because
+#' sensors of different eras observed under different suns (Landsat 7's drifted orbit; at high latitude
+#' the few near-noon paths of the early years against the many paths of Landsat 8-9).
+#'
+#' Estimation in two steps, so that every term is identified by the data that can identify it:
+#' 1. Observations, with cluster x season-year effects absorbed (robust weighted least squares,
+#'    standard errors clustered by scene): b_s, c_s and the illumination terms (the sensor terms only from
+#'    cluster-years observed by more than one sensor), combined with their priors.
+#' 2. Scene x cluster means of the departures corrected by step 1: a_s against smooth cluster trends
+#'    (linear + random-walk deviations) with independent year anomalies and scene noise (variances from
+#'    the reference sensor), and a prior. A sensor that shares many years with the reference is
+#'    identified by those years; one that shares few is identified by the continuity of the trend, and
+#'    with neither its offset stays near the prior with the prior's uncertainty, which [fit_trends()]
+#'    carries into the trend standard errors. Pixels are not the unit of replication: scene-wide
+#'    departures (atmosphere, haze, phenology of the day) are shared by all pixels of a scene.
 #'
 #' @param cube A cube (see [open_cube()]) or its directory, after [screen_cube()] and [cluster_pixels()].
 #' @param vars Indices (default those the cube's bands allow).
 #' @param reference Reference sensor (default "OLI").
 #' @param n_rows Number of evenly spaced rows to use (default 40).
-#' @param effects Year effects to absorb: "cluster_year" (default) or "year".
-#' @param min_share A sensor needs at least this share of the observations shared with other sensors in
-#'   the same years (default 0.01).
-#' @return A data frame (also saved as sensors.rds in the cube directory) with var, sensor, offset (at
-#'   NDVI 0.5), slope (per NDVI unit), their standard errors (naive, i.e. too small: observations are
-#'   correlated), n (observations) and years (season-years with this sensor and another one).
+#' @param priors Prior means and standard deviations of the sensor terms (default [sensor_priors()]).
+#' @param rw_scale Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
+#'   the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
+#'   values trust a straight trend more and give smaller offset uncertainties).
+#' @param illumination Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
+#'   found, see [terrain_layers()]).
+#' @param dem DEM for [terrain_layers()] (default the site's predictors/ALOSDEM.tif).
+#' @return A list of class ruska_sensors (also saved as sensors.rds in the cube directory): `coef` (per
+#'   index and sensor: offset a, slope b, sun term sec c, their posterior standard deviations, the
+#'   overlap-only offset estimate, shared scenes and years, the prior and the share of the offset's
+#'   information that came from the data), `illum` (illumination terms per index), `vc` (scene noise and
+#'   year-anomaly standard deviations), `reference`, `terrain`.
 #' @export
-sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40,
-                           effects = c("cluster_year", "year"), min_share = 0.01) {
+sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
+                           rw_scale = 1, illumination = TRUE, dem = NULL) {
   cube <- open_cube(cube)
-  effects <- match.arg(effects)
   if (is.null(vars)) vars <- default_indices(cube)
   ss <- read_screening(cube)
   vars <- intersect(vars, ss$fit_vars)
   sc <- cube$scenes
-  if (length(unique(sensor_class(sc))) < 2) stop("The cube holds one sensor only", call. = FALSE)
+  sens_cl <- sensor_class(sc)
+  if (length(unique(sens_cl)) < 2) stop("The cube holds one sensor only", call. = FALSE)
+  terrain <- illumination && !is.null(terrain_layers(cube, dem = dem))
+  if (!illumination) unlink(file.path(cube$dir, "terrain.tif"))
   ax <- season_axis(cube)
   bas <- terra::rast(file.path(cube$dir, "baseline.tif"))
   k <- ss$k
   cf <- file.path(cube$dir, "cluster.tif")
   cl <- if (file.exists(cf)) terra::values(terra::rast(cf), mat = FALSE) else rep(1L, terra::ncell(bas))
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
-  sens_cl <- sensor_class(sc)
   rows <- unique(round(seq(1, cube$meta$nrow, length.out = min(n_rows, cube$meta$nrow))))
   rules <- model_rules(ss$screen_args)
   out <- vector("list", length(rows))
@@ -59,54 +82,219 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40,
     })
     if (!is.matrix(res)) res <- matrix(res, ncol = length(vars))
     colnames(res) <- vars
-    out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]],
-                           sensor = sens_cl[i[, 2]], year = ax$season_year[i[, 2]])
+    il <- illum_covariates(cube, r, 1, seq_len(nrow(sc)))
+    out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]], scene = i[, 2],
+                           sensor = sens_cl[i[, 2]], year = ax$season_year[i[, 2]],
+                           sec = il$sec[i[, 2]], dsun = il$dsun[i[, 2]] / 10,
+                           dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i])
   }
   d <- do.call(rbind, out)
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
-  d$g <- if (effects == "year") d$year else paste(d$cluster, d$year)
-  # sensors sharing years with others
+  d$lev <- pmin(pmax(d$level, 0), 0.9) - 0.5
+  d$g <- paste(d$cluster, d$year)
   sens <- setdiff(sort(unique(d$sensor)), reference)
   shared <- tapply(d$sensor, d$g, function(z) length(unique(z)) > 1)
   d$shared <- shared[as.character(d$g)]
-  tab <- list()
+  coef <- list()
+  illum <- list()
+  vcs <- list()
   for (v in vars) {
     y <- d[[v]]
     ok <- !is.na(y) & abs(y) < 0.3
     x <- d[ok, , drop = FALSE]
     y <- y[ok]
-    lev <- pmin(pmax(x$level, 0), 0.9) - 0.5
-    use <- sens[vapply(sens, function(s) mean(x$sensor == s & x$shared) >= min_share, logical(1))]
-    X <- cbind(lev = lev, do.call(cbind, lapply(use, function(s) {
-      m <- cbind(as.numeric(x$sensor == s), (x$sensor == s) * lev)
-      colnames(m) <- paste0(s, c("_offset", "_slope"))
-      m
-    })))
+    # step 1: sensor shape terms and illumination, cluster x season-year effects absorbed
+    use <- sens[vapply(sens, function(s) sum(x$sensor == s & x$shared) >= 200, logical(1))]
+    X <- cbind(lev = x$lev)
+    for (s in use) {
+      is_s <- as.numeric(x$sensor == s)
+      m <- cbind(is_s, is_s * x$lev, is_s * x$sec)
+      colnames(m) <- paste0(s, c("_offset", "_slope", "_sec"))
+      X <- cbind(X, m)
+    }
+    if (illumination) {
+      X <- cbind(X, dsun = x$dsun, dsun_lev = x$dsun * x$lev)
+      if (terrain) X <- cbind(X, dcosi = x$dcosi, dcosi_lev = x$dcosi * x$lev)
+    }
     w <- rep(1, length(y))
     for (it in 1:3) {
-      fit <- fe_wls(y, X, x$g, w)
+      fit <- fe_wls(y, X, x$g, w, cluster = x$scene)
       e <- fit$resid
-      s <- 1.4826 * stats::median(abs(e))
-      u <- e / (4 * s)
+      s_e <- 1.4826 * stats::median(abs(e))
+      u <- e / (4 * s_e)
       w <- ifelse(abs(u) < 1, (1 - u^2)^2, 0)
     }
-    for (s in use) {
-      tab[[length(tab) + 1]] <- data.frame(
+    co <- fit$coef
+    se <- fit$se
+    pr <- function(s, term) {
+      p <- priors[priors$var == v & priors$sensor == s, , drop = FALSE]
+      if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
+      c(mean = p[[term]][1], sd = p[[paste0(term, "_sd")]][1])
+    }
+    post <- function(est, est_se, p) {
+      if (!is.finite(est) || !is.finite(est_se)) return(c(p[["mean"]], p[["sd"]]))
+      prec <- 1 / est_se^2 + 1 / p[["sd"]]^2
+      c((est / est_se^2 + p[["mean"]] / p[["sd"]]^2) / prec, sqrt(1 / prec))
+    }
+    shape <- lapply(stats::setNames(sens, sens), function(s) {
+      nm <- paste0(s, c("_offset", "_slope", "_sec"))
+      if (s %in% use) {
+        list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
+             sec = post(co[nm[3]], se[nm[3]], pr(s, "sec")))
+      } else {
+        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")), sec = unname(pr(s, "sec")))
+      }
+    })
+    il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0)
+    hit <- intersect(names(il), names(co))
+    il[hit] <- co[hit]
+    illum[[v]] <- data.frame(var = v, t(il), row.names = NULL)
+    # step 2: scene x cluster means of the departures with the shape and illumination terms removed
+    adj <- co[["lev"]] * x$lev + il[["dsun"]] * x$dsun + il[["dsun_lev"]] * x$dsun * x$lev +
+      il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev
+    for (s in sens) {
+      j <- x$sensor == s
+      adj[j] <- adj[j] + shape[[s]]$slope[1] * x$lev[j] + shape[[s]]$sec[1] * x$sec[j]
+    }
+    gs <- paste(x$scene, x$cluster)
+    sw <- rowsum(w, gs)[, 1]
+    keep_g <- sw >= 5
+    alpha <- (rowsum(w * (y - adj), gs)[, 1] / pmax(sw, 1e-12))[keep_g]
+    first <- !duplicated(gs)
+    key <- x[first, c("scene", "cluster", "sensor", "year")]
+    key <- key[match(names(alpha), gs[first]), ]
+    pa <- lapply(stats::setNames(sens, sens), function(s) pr(s, "offset"))
+    sb <- offset_trend_fit(alpha, key, sens, reference, pa, rw_scale)
+    vcs[[v]] <- data.frame(var = v, scene_sd = sb$vc[["se"]], year_sd = sb$vc[["sy"]], row.names = NULL)
+    for (s in sens) {
+      shared_sc <- unique(x$scene[x$sensor == s & x$shared])
+      coef[[length(coef) + 1]] <- data.frame(
         var = v, sensor = s, reference = reference,
-        offset = fit$coef[paste0(s, "_offset")], slope = fit$coef[paste0(s, "_slope")],
-        offset_se = fit$se[paste0(s, "_offset")], slope_se = fit$se[paste0(s, "_slope")],
-        n = sum(x$sensor == s), years = length(unique(x$year[x$sensor == s & x$shared])),
+        offset = sb$coef[[s]], slope = shape[[s]]$slope[1], sec = shape[[s]]$sec[1],
+        offset_sd = sb$sd[[s]], slope_sd = shape[[s]]$slope[2], sec_sd = shape[[s]]$sec[2],
+        overlap_offset = unname(shape[[s]]$overlap), overlap_se = unname(shape[[s]]$overlap_se),
+        prior_offset = pa[[s]][["mean"]], prior_sd = pa[[s]][["sd"]],
+        data_share = 1 - sb$sd[[s]]^2 / pa[[s]][["sd"]]^2,
+        n = sum(x$sensor == s), scenes = length(unique(x$scene[x$sensor == s])),
+        shared_scenes = length(shared_sc), shared_years = length(unique(x$year[x$sensor == s & x$shared])),
         row.names = NULL)
     }
   }
-  tab <- do.call(rbind, tab)
-  attr(tab, "effects") <- effects
-  saveRDS(tab, file.path(cube$dir, "sensors.rds"))
-  tab
+  so <- list(version = 2L, reference = reference, coef = do.call(rbind, coef), illum = do.call(rbind, illum),
+             vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination, rw_scale = rw_scale,
+             priors = priors, created = Sys.time())
+  class(so) <- "ruska_sensors"
+  saveRDS(so, file.path(cube$dir, "sensors.rds"))
+  weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
+  if (nrow(weak)) {
+    message("Sensor offsets resting mostly on the prior (data share < 0.5): ",
+            paste(unique(paste(weak$sensor, weak$var)), collapse = ", "),
+            "; their uncertainty enters the trend standard errors")
+  }
+  so
 }
 
-# Internal: weighted least squares with absorbed group effects (within transformation)
-fe_wls <- function(y, X, g, w) {
+#' @export
+print.ruska_sensors <- function(x, ...) {
+  cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5 and sun elevation 35 deg)\n")
+  cc <- x$coef
+  num <- c("offset", "offset_sd", "slope", "sec", "overlap_offset", "data_share")
+  cc[num] <- lapply(cc[num], round, 4)
+  print(cc[c("var", "sensor", num, "shared_scenes", "shared_years")], row.names = FALSE)
+  cat("Illumination terms (terrain:", x$terrain, ")\n")
+  il <- x$illum
+  il[-1] <- lapply(il[-1], round, 4)
+  print(il, row.names = FALSE)
+  invisible(x)
+}
+
+#' Prior distributions of the Landsat sensor terms
+#'
+#' Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and sun
+#' elevation 35 deg), level slopes (b, per NDVI unit) and sun terms (c, per unit of 1 / sin(sun
+#' elevation)) of each sensor relative to OLI, used by [sensor_offsets()]. The offset means follow the
+#' published cross-calibrations (OLI NDVI about 0.01-0.02 above ETM+, TM about 0.02 below ETM+: Roy et
+#' al. 2016, Ju & Masek 2016); the standard deviations are wide (0.03), so a site with good overlap
+#' decides by its own data and a site without keeps an honest uncertainty. Rows with var and sensor
+#' "default" apply to all others.
+#'
+#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, sec, sec_sd.
+#' @export
+sensor_priors <- function() {
+  data.frame(
+    var = c("ndvi", "ndvi", "ndvi", "default"),
+    sensor = c("ETM", "ETMd", "TM", "default"),
+    offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.03,
+    slope = 0, slope_sd = 0.1, sec = 0, sec_sd = 0.03,
+    stringsAsFactors = FALSE)
+}
+
+# Internal: step 2 of sensor_offsets(): sensor offsets from scene x cluster means alpha (key: scene,
+# cluster, sensor, year) against per-cluster linear trends with random-walk (RW2) deviations, independent
+# year anomalies (sd sy) and scene noise (sd se), both from the reference sensor; offsets with normal
+# priors pa (list of c(mean, sd) per sensor). Generalised least squares with these variances; returns the
+# posterior means and standard deviations of the offsets.
+offset_trend_fit <- function(alpha, key, sens, reference, pa, rw_scale = 1) {
+  cls <- sort(unique(key$cluster))
+  yrs <- seq(min(key$year), max(key$year))
+  nc <- length(cls)
+  ny <- length(yrs)
+  ci <- match(key$cluster, cls)
+  yi <- match(key$year, yrs)
+  cy <- (ci - 1) * ny + yi
+  o <- key$sensor == reference
+  n_cy <- tabulate(cy[o], nc * ny)
+  ss_cy <- rowsum(alpha[o], cy[o])[, 1]
+  m_cy <- ss_cy / n_cy[as.integer(names(ss_cy))]
+  dev <- alpha[o] - m_cy[as.character(cy[o])]
+  df <- sum(n_cy[n_cy > 0] - 1)
+  se2 <- if (df > 2) sum(dev^2) / df else stats::var(alpha)
+  idx <- as.integer(names(m_cy))
+  cc <- (idx - 1) %/% ny + 1
+  ty <- (idx - 1) %% ny + 1
+  res <- unlist(lapply(split(seq_along(m_cy), cc), function(ii) {
+    if (length(ii) < 3) return(numeric(0))
+    stats::residuals(stats::lm(m_cy[ii] ~ ty[ii]))
+  }))
+  sy2 <- if (length(res) > 3) max(mean(res^2) - se2 * mean(1 / n_cy[idx]), (0.1 * sqrt(se2))^2) else se2
+  t <- (yrs - mean(yrs)) / 10
+  ns <- length(sens)
+  n <- length(alpha)
+  # unknowns: offsets | cluster intercepts and slopes | RW deviations (cluster x year) | year anomalies
+  p <- ns + 2 * nc + 2 * nc * ny
+  X <- matrix(0, n, p)
+  for (s in seq_len(ns)) X[key$sensor == sens[s], s] <- 1
+  X[cbind(seq_len(n), ns + 2 * ci - 1)] <- 1
+  X[cbind(seq_len(n), ns + 2 * ci)] <- t[yi]
+  X[cbind(seq_len(n), ns + 2 * nc + cy)] <- 1
+  X[cbind(seq_len(n), ns + 2 * nc + nc * ny + cy)] <- 1
+  P <- matrix(0, p, p)
+  mu0 <- numeric(p)
+  for (s in seq_len(ns)) {
+    P[s, s] <- 1 / pa[[s]][["sd"]]^2
+    mu0[s] <- pa[[s]][["mean"]]
+  }
+  diag(P)[ns + seq_len(2 * nc)] <- 1e-2
+  R <- diag(1 / (25 * sy2), ny)
+  if (ny >= 3) R <- R + crossprod(diff(diag(ny), differences = 2)) / (rw_scale^2 * sy2)
+  for (k in seq_len(nc)) {
+    j <- ns + 2 * nc + (k - 1) * ny + seq_len(ny)
+    P[j, j] <- R
+  }
+  ja <- ns + 2 * nc + nc * ny + seq_len(nc * ny)
+  diag(P)[ja] <- 1 / sy2
+  A <- crossprod(X) / se2 + P
+  b <- crossprod(X, alpha) / se2 + P %*% mu0
+  ch <- chol(A)
+  co <- backsolve(ch, forwardsolve(t(ch), b))[, 1]
+  V <- chol2inv(ch)
+  list(coef = stats::setNames(co[seq_len(ns)], sens), sd = stats::setNames(sqrt(diag(V))[seq_len(ns)], sens),
+       vc = c(se = sqrt(se2), sy = sqrt(sy2)))
+}
+
+# Internal: weighted least squares with absorbed group effects (within transformation); standard errors
+# clustered by `cluster` when given (e.g. scenes, whose pixels share departures), else naive
+fe_wls <- function(y, X, g, w, cluster = NULL) {
   g <- as.integer(factor(g))
   sw <- rowsum(w, g)[, 1]
   dm <- function(z) z - (rowsum(w * z, g)[, 1] / pmax(sw, 1e-12))[g]
@@ -116,31 +304,60 @@ fe_wls <- function(y, X, g, w) {
   A <- crossprod(Xd * w, Xd)
   co <- solve(A, crossprod(Xd * w, yd))[, 1]
   e <- yd - Xd %*% co
-  df <- max(1, sum(w > 0) - ncol(X) - length(unique(g[w > 0])))
-  s2 <- sum(w * e^2) / df
-  list(coef = co, se = sqrt(diag(solve(A)) * s2), resid = e[, 1])
+  Ai <- solve(A)
+  if (is.null(cluster)) {
+    df <- max(1, sum(w > 0) - ncol(X) - length(unique(g[w > 0])))
+    s2 <- sum(w * e^2) / df
+    se <- sqrt(diag(Ai) * s2)
+  } else {
+    U <- rowsum(Xd * (w * e[, 1]), cluster)
+    G <- nrow(U)
+    V <- Ai %*% crossprod(U) %*% Ai * G / max(G - 1, 1)
+    se <- sqrt(diag(V))
+  }
+  names(se) <- colnames(X)
+  list(coef = co, se = se, resid = e[, 1])
 }
 
-# Internal: the sensor offsets of a cube (sensors.rds), or NULL for single-sensor cubes or when none have
-# been estimated
+# Internal: the sensor harmonisation of a cube (sensors.rds), as a list like that of sensor_offsets()
+# (older tables of offsets and slopes are converted: no sun or illumination terms), or NULL for
+# single-sensor cubes or when none has been estimated
 sensor_table <- function(cube) {
   f <- file.path(cube$dir, "sensors.rds")
   if (!file.exists(f) || length(unique(sensor_class(cube$scenes))) < 2) return(NULL)
   so <- readRDS(f)
-  if (!nrow(so)) NULL else so
+  if (is.data.frame(so)) {
+    if (!nrow(so)) return(NULL)
+    so$sec <- 0
+    so$sec_sd <- so$slope_sd
+    so$offset_sd <- so$offset_se
+    so <- list(version = 1L, reference = so$reference[1], coef = so, terrain = FALSE, illumination = FALSE,
+               illum = data.frame(var = unique(so$var), dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0))
+  }
+  so
 }
 
-# Internal: offsets (index units) of the observations (pixel x scene) from a sensor table of one variable,
-# the observations' sensors (by scene) and greenness levels (pixel x scene); NULL if none applies
-sensor_offset_matrix <- function(so_v, sens, lev) {
-  hit <- intersect(unique(sens), so_v$sensor)
-  if (!length(hit)) return(NULL)
-  off <- matrix(0, nrow(lev), ncol(lev))
+# Internal: the harmonisation correction (index units, pixel x obs) of one variable: the offsets of the
+# observations' sensors at their greenness levels and sun elevations, plus the illumination terms. so: a
+# sensor_table(); sens: the observations' sensor classes (by scene); lev: greenness levels (pixel x obs);
+# il: illum_covariates() of the same observations. NULL if nothing applies.
+sensor_correction <- function(so, v, sens, lev, il) {
+  cc <- so$coef[so$coef$var == v, , drop = FALSE]
+  ia <- so$illum[so$illum$var == v, , drop = FALSE]
+  hit <- intersect(unique(sens), cc$sensor)
+  if (!length(hit) && (!nrow(ia) || all(unlist(ia[-1]) == 0))) return(NULL)
   lv <- pmin(pmax(lev, 0), 0.9) - 0.5
+  off <- matrix(0, nrow(lev), ncol(lev))
   for (s in hit) {
     j <- which(sens == s)
-    r <- so_v[so_v$sensor == s, ][1, ]
-    off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE]
+    r <- cc[cc$sensor == s, ][1, ]
+    off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] +
+      matrix(r$sec * il$sec[j], nrow(lev), length(j), byrow = TRUE)
+  }
+  if (nrow(ia)) {
+    ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)
+    off <- off + ia$dsun * ds + ia$dsun_lev * ds * lv
+    if (!is.null(il$dcosi)) off <- off + ia$dcosi * il$dcosi + ia$dcosi_lev * il$dcosi * lv
   }
   off
 }

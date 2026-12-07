@@ -71,6 +71,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   width <- if (is.null(priors$settings$width)) 10 else priors$settings$width
   sg <- seq(axis$window[1], axis$window[2], by = step)
   ctr <- lapply(stats::setNames(vars, vars), function(v) cluster_trends(priors, v, t0, sg))
+  sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0)
   lnames <- trend_layer_names()
   memmax <- check_memmax(memmax, workers)
   blocks <- pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
@@ -94,7 +95,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   t_start <- Sys.time()
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
-                   uncertain_weight = uncertain_weight, screen_args = screen_args)
+                   uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc)
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
@@ -173,6 +174,53 @@ cluster_trends <- function(priors, v, t0, sg) {
   out
 }
 
+# Internal: sensitivity of the cluster level trends (per decade) to an error in each sensor's offset, and
+# the offsets' uncertainty (sensor_offsets()). Per cluster, the equal-weight regression on time (as in
+# cluster_trends()) of each sensor's share of the season-year's kept in-window observations. Returns, per
+# variable, list(h = cluster x sensor matrix, sd = offset standard deviations incl. the sun term at the
+# sensor's mean sun), or NULL for single-sensor cubes.
+sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
+  so <- sensor_table(cube)
+  if (is.null(so) || is.null(so$coef$offset_sd)) return(NULL)
+  ax <- priors$axis
+  sc <- cube$scenes
+  sens <- sensor_class(sc)
+  f <- file.path(cube$dir, "screen_scenes.csv")
+  nk <- if (file.exists(f)) utils::read.csv(f)$n_kept else sc$valid_fraction * (1 - sc$cloud_fraction)
+  nk[!is.finite(nk)] <- 0
+  inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  nk[!inwin] <- 0
+  years <- ax$years
+  tt <- (years - t0) / 10
+  il <- illum_covariates(cube, 1, 1, seq_len(nrow(sc)))
+  ncl <- priors$n_clusters + 1
+  out <- list()
+  for (v in vars) {
+    cc <- so$coef[so$coef$var == v, , drop = FALSE]
+    if (!nrow(cc)) next
+    tot_y <- vapply(years, function(y) sum(nk[ax$season_year == y]), numeric(1))
+    share <- sapply(cc$sensor, function(s) vapply(years, function(y) sum(nk[ax$season_year == y & sens == s]), numeric(1)) / pmax(tot_y, 1))
+    share <- matrix(share, length(years))
+    tv <- if (!is.null(priors$info[[v]])) v else priors$settings$timing_vars[1]
+    info <- priors$info[[tv]]
+    h <- matrix(0, ncl, nrow(cc))
+    for (i in seq_len(ncl)) {
+      w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
+      w[tot_y == 0] <- 0
+      if (sum(w > 0) < 4) next
+      xb <- sum(w * tt) / sum(w)
+      h[i, ] <- colSums(w * (tt - xb) * share) / sum(w * (tt - xb)^2)
+    }
+    msec <- vapply(cc$sensor, function(s) {
+      j <- sens == s & nk > 0
+      if (any(j)) stats::weighted.mean(il$sec[j], nk[j]) else 0
+    }, numeric(1))
+    sd <- sqrt(cc$offset_sd^2 + (msec * cc$sec_sd)^2)
+    out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
+  }
+  out
+}
+
 # Internal: trend models of one block (see fit_trends())
 trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend, sg, ctr, t0) {
   axis <- priors$axis
@@ -228,14 +276,27 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     # pixels of a block would give every block slightly different standard errors (block-shaped patches in
     # significance maps)
     zc <- array(stats::rnorm(npix * 3 * nd), c(npix, 3, nd))
+    fl <- curve_floor(p$typ)
+    # sensor-offset uncertainty: an offset error delta_s moves the cluster's yearly levels by delta_s x the
+    # sensor's share of the year's observations, and so the level trend by delta_s x h (regression of the
+    # shares on time); in the amplitude form relative to the pixel's mean seasonal amplitude
+    su <- settings$sens_unc[[v]]
+    sens_lev <- matrix(0, npix, nd)
+    if (!is.null(su)) {
+      hs_px <- su$h[cl1, , drop = FALSE]
+      for (s in seq_len(ncol(hs_px))) sens_lev <- sens_lev + hs_px[, s] * su$sd[s] * matrix(stats::rnorm(npix * nd), npix, nd)
+      if (amp) {
+        ubar <- rowMeans(cyclic_eval(p$typ, Dg, deriv = FALSE)$val - fl)
+        sens_lev <- sens_lev / pmax(ubar, 0.02)
+      }
+    }
     tot_draw <- function(j) {
       dz <- draws[, , j]
       cbind(sp = tot[, "sp"] + dz[, 1] + p$tau * ct[, "sp_se"] * zc[, 1, j],
             au = tot[, "au"] + dz[, 2] + p$tau * ct[, "au_se"] * zc[, 2, j],
-            amp = tot[, "amp"] + dz[, 3] + (if (amp) p$b * ct[, "amp_se"] * zc[, 3, j] else 0),
-            lev = tot[, "lev"] + dz[, 4] + (if (amp) 0 else p$b * ct[, "amp_se"] * zc[, 3, j]))
+            amp = tot[, "amp"] + dz[, 3] + (if (amp) p$b * ct[, "amp_se"] * zc[, 3, j] + sens_lev[, j] else 0),
+            lev = tot[, "lev"] + dz[, 4] + (if (amp) 0 else p$b * ct[, "amp_se"] * zc[, 3, j] + sens_lev[, j]))
     }
-    fl <- curve_floor(p$typ)
     m0 <- trend_curve_metrics(p$typ, fl, tot * 0, hs_g, Dg, sg, axis$start_doy, 0, amp)
     tr <- trend_metric_slopes(p$typ, fl, tot, hs_g, Dg, sg, axis$start_doy, amp)
     trd <- sapply(seq_len(nd), function(j) {

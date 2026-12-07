@@ -2,15 +2,17 @@
 % Please edit documentation in R/sensors.R
 \name{sensor_offsets}
 \alias{sensor_offsets}
-\title{Estimate sensor offsets of a multi-sensor cube (Landsat)}
+\title{Estimate sensor offsets and illumination terms of a multi-sensor cube (Landsat)}
 \usage{
 sensor_offsets(
   cube,
   vars = NULL,
   reference = "OLI",
   n_rows = 40,
-  effects = c("cluster_year", "year"),
-  min_share = 0.01
+  priors = sensor_priors(),
+  rw_scale = 1,
+  illumination = TRUE,
+  dem = NULL
 )
 }
 \arguments{
@@ -22,26 +24,52 @@ sensor_offsets(
 
 \item{n_rows}{Number of evenly spaced rows to use (default 40).}
 
-\item{effects}{Year effects to absorb: "cluster_year" (default) or "year".}
+\item{priors}{Prior means and standard deviations of the sensor terms (default \code{\link[=sensor_priors]{sensor_priors()}}).}
 
-\item{min_share}{A sensor needs at least this share of the observations shared with other sensors in
-the same years (default 0.01).}
+\item{rw_scale}{Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
+the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
+values trust a straight trend more and give smaller offset uncertainties).}
+
+\item{illumination}{Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
+found, see \code{\link[=terrain_layers]{terrain_layers()}}).}
+
+\item{dem}{DEM for \code{\link[=terrain_layers]{terrain_layers()}} (default the site's predictors/ALOSDEM.tif).}
 }
 \value{
-A data frame (also saved as sensors.rds in the cube directory) with var, sensor, offset (at
-NDVI 0.5), slope (per NDVI unit), their standard errors (naive, i.e. too small: observations are
-correlated), n (observations) and years (season-years with this sensor and another one).
+A list of class ruska_sensors (also saved as sensors.rds in the cube directory): \code{coef} (per
+index and sensor: offset a, slope b, sun term sec c, their posterior standard deviations, the
+overlap-only offset estimate, shared scenes and years, the prior and the share of the offset's
+information that came from the data), \code{illum} (illumination terms per index), \code{vc} (scene noise and
+year-anomaly standard deviations), \code{reference}, \code{terrain}.
 }
 \description{
-Estimates, per index, how much each sensor reads above or below the reference sensor, as a linear
-function of the greenness level: offset_s(level) = a_s + b_s x (level - 0.5), with level the pixel's
-stage-1 NDVI baseline at the day of the observation. The data are the kept in-season observations of
-evenly spaced rows, as departures from each pixel's stage-1 baseline (pooled over all years). Year
-effects (per cluster and season-year by default) are absorbed, so the offsets are identified only by
-sensors observing in the same years; greening, browning and weather therefore do not enter them.
-Robust (biweight) weights limit the influence of remaining contamination.
+Estimates, per index, how much each sensor reads above or below the reference sensor, and the
+sensor-independent effects of the illumination geometry, from the kept in-season observations of
+evenly spaced rows (departures from each pixel's stage-1 baseline, pooled over all years):
 }
 \details{
-This is the landscape-level estimate used to judge the size of the sensor differences and to start the
-trend model; the trend model itself re-estimates the sensor terms together with the trends.
+offset_s = a_s + b_s x (level - 0.5) + c_s x (1 / sin(sun elevation) - 1 / sin(35 deg)),
+illumination = g1 x dcosi + g2 x dcosi x (level - 0.5) + d1 x dsun + d2 x dsun x (level - 0.5),
+
+with level the pixel's stage-1 NDVI baseline at the day of the observation, dcosi the terrain part of
+the local illumination cos(i) minus that under the season's typical sun (DEM: \code{\link[=terrain_layers]{terrain_layers()}}),
+and dsun the sun elevation minus the season's typical one (/ 10 degrees). The sun term c_s exists
+because Collection 2 surface reflectance comes from two atmospheric corrections (LEDAPS for Landsat
+4-7, LaSRC for Landsat 8-9) whose differences grow at low sun; the illumination terms because
+sensors of different eras observed under different suns (Landsat 7's drifted orbit; at high latitude
+the few near-noon paths of the early years against the many paths of Landsat 8-9).
+
+Estimation in two steps, so that every term is identified by the data that can identify it:
+\enumerate{
+\item Observations, with cluster x season-year effects absorbed (robust weighted least squares,
+standard errors clustered by scene): b_s, c_s and the illumination terms (the sensor terms only from
+cluster-years observed by more than one sensor), combined with their priors.
+\item Scene x cluster means of the departures corrected by step 1: a_s against smooth cluster trends
+(linear + random-walk deviations) with independent year anomalies and scene noise (variances from
+the reference sensor), and a prior. A sensor that shares many years with the reference is
+identified by those years; one that shares few is identified by the continuity of the trend, and
+with neither its offset stays near the prior with the prior's uncertainty, which \code{\link[=fit_trends]{fit_trends()}}
+carries into the trend standard errors. Pixels are not the unit of replication: scene-wide
+departures (atmosphere, haze, phenology of the day) are shared by all pixels of a scene.
+}
 }
