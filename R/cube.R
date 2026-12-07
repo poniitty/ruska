@@ -132,7 +132,7 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
   # an existing cube with the same scenes and settings is reused
   settings <- list(format = cube_format, bands = bands, cloud_prob = cloud_prob, snow_prob = snow_prob,
                    max_buffer = max_buffer, classification = classification, ndsi_snow = ndsi_snow)
-  if (platform == "landsat") settings$platform <- platform
+  if (platform == "landsat") settings[c("platform", "landsat_qa")] <- list(platform, landsat_qa_version)
   if (!force && file.exists(file.path(out_dir, "cube.rds"))) {
     old <- open_cube(out_dir)
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&

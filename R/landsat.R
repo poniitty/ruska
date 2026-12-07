@@ -24,6 +24,8 @@ landsat_band_map <- list(
   OLI = c(B02 = "SR_B2", B03 = "SR_B3", B04 = "SR_B4", B08 = "SR_B5", B11 = "SR_B6", B12 = "SR_B7")
 )
 landsat_cube_bands <- c("B02", "B03", "B04", "B08", "B11", "B12")
+# Version of the QA_PIXEL / QA_RADSAT translation; Landsat cubes of other versions are rebuilt
+landsat_qa_version <- 2L
 
 # Collection 2 Level-2 surface reflectance scaling
 landsat_sr_scale <- 2.75e-05

@@ -47,3 +47,17 @@ test_that("screening and clustering run on a Landsat cube", {
   cl <- suppressMessages(cluster_pixels(ls_cube, n_clusters = 3, min_kept = 5))
   expect_true(file.exists(file.path(ls_cube$dir, "cluster.tif")))
 })
+
+test_that("subset_site() crops a site into the same layout", {
+  tf <- suppressMessages(subset_site("synthetic_ls", ls_base, size = 6, workers = 1))
+  expect_true(file.exists(tf))
+  sub <- file.path(ls_base, "synthetic_ls_sub")
+  f <- list.files(file.path(sub, "imagery"), "\\.tif$", full.names = TRUE)
+  expect_equal(length(f), nrow(ls_truth$scenes))
+  r <- terra::rast(f[1])
+  expect_equal(dim(r)[1:2], c(6, 6))
+  expect_true("QA_PIXEL" %in% names(r))
+  expect_true(file.exists(file.path(sub, "imagery", "lss_final.csv")))
+  cb <- suppressMessages(build_cube("synthetic_ls_sub", ls_base))
+  expect_equal(c(cb$meta$nrow, cb$meta$ncol), c(6, 6))
+})
