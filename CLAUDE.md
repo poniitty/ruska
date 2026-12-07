@@ -776,7 +776,44 @@ not global linear coefficients. Long-term change is the priority; browning episo
   which need red-edge bands); `nbr` added. `cluster_pixels(vars = NULL)` uses the fitted ones.
 - `simulate_landsat_site()`: the synthetic Sentinel-2 site rewritten as Landsat files, satellites in turn,
   optional per-satellite band gains (`sensor_gain`) for harmonisation tests.
-- Next: subset of the Kilpisjarvi 10 km Landsat site from the maintainer; literature review on sensor
+- `landsat_scl()` QA_RADSAT (QA version 2, `landsat_qa_version` in the cube settings, so older Landsat
+  cubes are rebuilt): saturation (bits 0-6) marks only otherwise clear pixels (Kilpisjarvi: 17 % of
+  pixel-dates were "saturated", 62 % of them snow, 38 % cloud by snowman), dropped pixels (bit 9) and terrain
+  occlusion (bit 11) are fill. The C2 shadow flag marks 12 % of pixel-dates (a quarter snow): uncertain, as SCL 3.
+- `subset_site()`: centred (or given) square crop of a snowman site, same layout, tar for releases.
+- Kilpisjarvi Landsat subset (release `Kilpisjarvi-Landsat`, asset kilpisjarvi_10km_sub.tar, 150 x 150 px
+  at 30 m, 1076 scenes 1984-2026: 347 TM, 320 ETM+, 409 OLI; cube 2 min, screening 2 min; water 11.9 %;
+  season start day 26, window season days 126-250). Kept in-window obs per pixel-year: 1984-98 0.2-3.4
+  (TM only), 1999-2012 1-5 (8.7 in 2006), 2013-22 4.5-9, 2023-26 9-16; ~190 in all. Within-season timing:
+  late third 16 % of obs in 1984-98, 30 % in 2013-26 (median season day 176 vs 187), so annual
+  statistics are biased by sampling as well as by count. L7 overpass drifted from ~10:10 to ~09:10 GMT
+  (2020-23, 08:00 in 2023).
+- `sensor_offsets()`: departures of kept in-season obs from the stage-1 baseline, cluster x season-year
+  effects absorbed (within transformation, `fe_wls()`), offset_s + slope_s x (NDVI level - 0.5) per
+  sensor vs OLI, biweight; sensors.rds. Kilpisjarvi (30 rows, 2.5 min): NDVI ETM -0.025 (slope +0.027:
+  gap smaller at high NDVI, as Roy 2016 / Xu & Guo 2014), TM -0.042 (TM is tied to OLI only through
+  ETM, 7 shared years); NIRv -0.013 / -0.012; NDMI -0.020 / -0.016. Offsets at 0.5 were stable between
+  year and cluster x year effects; the TM slope was not (-0.04 / -0.01). The TM-to-OLI step (~0.04 NDVI)
+  is about half the uncorrected 1984-98 to 2023-26 change (~0.10). Synthetic test: ETM NIR x 0.94 is
+  recovered, no offset where none was simulated.
+- Literature (inst/notes/landsat_harmonisation_review.md): OLI - ETM+ surface NDVI +0.0165 over CONUS,
+  level-dependent (Roy 2016); regional/seasonal functions beat global ones (Richardson 2025); Arctic
+  greening work cross-calibrated L5/L8 to L7 with random forests on NDVI, doy and coordinates and estimated
+  annual max NDVI from 17-year phenology fits (Berner 2020, LandsatTS); rising summer observation counts
+  explain ~half of Alpine late-melt greening of annual max NDVI (Bayle 2024); L7 drift +0.003 NDVI by
+  2020, more later (Qiu 2021). No method puts sensor terms, phenology and trend in one model with
+  propagated uncertainty: that is the ruska design.
+- Trend model (agreed direction, maintainer 2026-12-07: annual curves cannot be relied on before ~2000;
+  the phenology model is a control for phenology; landscape priors tell early/late years and reduce pixel
+  uncertainty; outputs: trends of integral, median and peak greenness, peak timing, amplitude etc., so
+  that the kind of vegetation change can be inferred; tundra and tropical mountains only, slow gradual
+  change, abrupt shifts only where the data clearly show them): y = typ(s - shift_y) with
+  shift_y = tau D_c(y) + beta_sp (y - y0) [spring] / beta_au (y - y0) [autumn], amplitude x
+  (1 + beta_amp (y - y0)) and level + beta_lev (y - y0), cluster-year shifts and levels from the priors
+  as anomalies, sensor terms offset_s(level) [+ sun-elevation term for the L7 drift] in the observation
+  model, years shrunk to the priors; trend metrics from the fitted trend curves, SEs from draws incl. the
+  sensor terms.
+- Next: literature review on sensor
   harmonisation; then the trend model (slowly varying typical curve with spring / autumn timing trends,
   amplitude trend and level trend; years as shrunken anomalies; sensor terms in the observation model,
   identified by overlap periods and orbit drift; illumination from the DEM).

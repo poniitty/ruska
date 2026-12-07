@@ -61,3 +61,21 @@ test_that("subset_site() crops a site into the same layout", {
   cb <- suppressMessages(build_cube("synthetic_ls_sub", ls_base))
   expect_equal(c(cb$meta$nrow, cb$meta$ncol), c(6, 6))
 })
+
+test_that("sensor_offsets() recovers a simulated sensor bias and none where there is none", {
+  b2 <- file.path(tempdir(), "ruska_test_ls_gain")
+  suppressMessages(simulate_landsat_site(b2, nrow = 20, ncol = 20, years = 2021:2022, revisit = 2, seed = 3,
+                                         sats = c("LE07", "LC08", "LT05"),
+                                         sensor_gain = list(LE07 = c(B08 = 0.94))))
+  cb <- suppressMessages(build_cube("synthetic_ls", b2))
+  suppressMessages(screen_cube(cb, workers = 1))
+  suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
+  so <- sensor_offsets(cb, vars = "ndvi", effects = "year")
+  etm <- so[so$sensor == "ETM", ]
+  tm <- so[so$sensor == "TM", ]
+  # NIR x 0.94 lowers NDVI by about 0.06 x NIR x red / (NIR + red)^2 x 2, ~0.02-0.03 at NDVI 0.5-0.7
+  expect_lt(etm$offset, -0.012)
+  expect_gt(etm$offset, -0.045)
+  expect_lt(abs(tm$offset), 0.008)
+  expect_true(file.exists(file.path(cb$dir, "sensors.rds")))
+})
