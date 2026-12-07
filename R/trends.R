@@ -215,7 +215,8 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
       j <- sens == s & nk > 0
       if (any(j)) stats::weighted.mean(il$sec[j], nk[j]) else 0
     }, numeric(1))
-    sd <- sqrt(cc$offset_sd^2 + (msec * cc$sec_sd)^2)
+    x0 <- if (is.null(so$site_sec)) 0 else so$site_sec
+    sd <- sqrt(cc$offset_sd^2 + ((msec - x0) * cc$sec_sd)^2)
     out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
   }
   out

@@ -10,8 +10,8 @@ sensor_priors()
 A data frame with var, sensor, offset, offset_sd, slope, slope_sd, sec, sec_sd.
 }
 \description{
-Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and sun
-elevation 35 deg), level slopes (b, per NDVI unit) and sun terms (c, per unit of 1 / sin(sun
+Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and the site's
+typical sun), level slopes (b, per NDVI unit) and sun terms (c, per unit of air mass 1 / sin(sun
 elevation)) of each sensor relative to OLI, used by \code{\link[=sensor_offsets]{sensor_offsets()}}. The offset means follow the
 published cross-calibrations (OLI NDVI about 0.01-0.02 above ETM+, TM about 0.02 below ETM+: Roy et
 al. 2016, Ju & Masek 2016); the standard deviations are wide (0.03), so a site with good overlap

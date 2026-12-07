@@ -4,10 +4,12 @@
 #' sensor-independent effects of the illumination geometry, from the kept in-season observations of
 #' evenly spaced rows (departures from each pixel's stage-1 baseline, pooled over all years):
 #'
-#' offset_s = a_s + b_s x (level - 0.5) + c_s x (1 / sin(sun elevation) - 1 / sin(35 deg)),
+#' offset_s = a_s + b_s x (level - 0.5) + c_s x (m - m_site),
 #' illumination = g1 x dcosi + g2 x dcosi x (level - 0.5) + d1 x dsun + d2 x dsun x (level - 0.5),
 #'
-#' with level the pixel's stage-1 NDVI baseline at the day of the observation, dcosi the terrain part of
+#' with level the pixel's stage-1 NDVI baseline at the day of the observation, m = 1 / sin(sun elevation)
+#' (air mass) and m_site its median over the site's kept in-season observations (so a_s is the offset under
+#' the site's typical sun), dcosi the terrain part of
 #' the local illumination cos(i) minus that under the season's typical sun (DEM: [terrain_layers()]),
 #' and dsun the sun elevation minus the season's typical one (/ 10 degrees). The sun term c_s exists
 #' because Collection 2 surface reflectance comes from two atmospheric corrections (LEDAPS for Landsat
@@ -54,6 +56,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   sens_cl <- sensor_class(sc)
   if (length(unique(sens_cl)) < 2) stop("The cube holds one sensor only", call. = FALSE)
   terrain <- illumination && !is.null(terrain_layers(cube, dem = dem))
+  x_site <- site_sec(cube)
   if (!illumination) unlink(file.path(cube$dir, "terrain.tif"))
   ax <- season_axis(cube)
   bas <- terra::rast(file.path(cube$dir, "baseline.tif"))
@@ -85,7 +88,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     il <- illum_covariates(cube, r, 1, seq_len(nrow(sc)))
     out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]], scene = i[, 2],
                            sensor = sens_cl[i[, 2]], year = ax$season_year[i[, 2]],
-                           sec = il$sec[i[, 2]], dsun = il$dsun[i[, 2]] / 10,
+                           sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i])
   }
   d <- do.call(rbind, out)
@@ -129,7 +132,13 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     pr <- function(s, term) {
       p <- priors[priors$var == v & priors$sensor == s, , drop = FALSE]
       if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
-      c(mean = p[[term]][1], sd = p[[paste0(term, "_sd")]][1])
+      out <- c(mean = p[[term]][1], sd = p[[paste0(term, "_sd")]][1])
+      # pooled priors (pool_sensor_offsets()): the offset depends on the site's typical sun
+      if (term == "offset" && !is.null(p$offset_site_sec) && is.finite(p$offset_site_sec[1])) {
+        out[["mean"]] <- out[["mean"]] + p$offset_site_sec[1] * x_site
+        out[["sd"]] <- sqrt(out[["sd"]]^2 + p$v_aa[1] + 2 * x_site * p$v_ab[1] + x_site^2 * p$v_bb[1])
+      }
+      out
     }
     post <- function(est, est_se, p) {
       if (!is.finite(est) || !is.finite(est_se)) return(c(p[["mean"]], p[["sd"]]))
@@ -180,7 +189,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
         row.names = NULL)
     }
   }
-  so <- list(version = 2L, reference = reference, coef = do.call(rbind, coef), illum = do.call(rbind, illum),
+  so <- list(version = 2L, reference = reference, site_sec = x_site, coef = do.call(rbind, coef), illum = do.call(rbind, illum),
              vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination, rw_scale = rw_scale,
              priors = priors, created = Sys.time())
   class(so) <- "ruska_sensors"
@@ -196,7 +205,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
 
 #' @export
 print.ruska_sensors <- function(x, ...) {
-  cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5 and sun elevation 35 deg)\n")
+  cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5 and the site's typical sun)\n")
   cc <- x$coef
   num <- c("offset", "offset_sd", "slope", "sec", "overlap_offset", "data_share")
   cc[num] <- lapply(cc[num], round, 4)
@@ -210,8 +219,8 @@ print.ruska_sensors <- function(x, ...) {
 
 #' Prior distributions of the Landsat sensor terms
 #'
-#' Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and sun
-#' elevation 35 deg), level slopes (b, per NDVI unit) and sun terms (c, per unit of 1 / sin(sun
+#' Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and the site's
+#' typical sun), level slopes (b, per NDVI unit) and sun terms (c, per unit of air mass 1 / sin(sun
 #' elevation)) of each sensor relative to OLI, used by [sensor_offsets()]. The offset means follow the
 #' published cross-calibrations (OLI NDVI about 0.01-0.02 above ETM+, TM about 0.02 below ETM+: Roy et
 #' al. 2016, Ju & Masek 2016); the standard deviations are wide (0.03), so a site with good overlap
@@ -347,12 +356,13 @@ sensor_correction <- function(so, v, sens, lev, il) {
   hit <- intersect(unique(sens), cc$sensor)
   if (!length(hit) && (!nrow(ia) || all(unlist(ia[-1]) == 0))) return(NULL)
   lv <- pmin(pmax(lev, 0), 0.9) - 0.5
+  x0 <- if (is.null(so$site_sec)) 0 else so$site_sec
   off <- matrix(0, nrow(lev), ncol(lev))
   for (s in hit) {
     j <- which(sens == s)
     r <- cc[cc$sensor == s, ][1, ]
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] +
-      matrix(r$sec * il$sec[j], nrow(lev), length(j), byrow = TRUE)
+      matrix(r$sec * (il$sec[j] - x0), nrow(lev), length(j), byrow = TRUE)
   }
   if (nrow(ia)) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)

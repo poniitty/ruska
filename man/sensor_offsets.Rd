@@ -48,10 +48,12 @@ sensor-independent effects of the illumination geometry, from the kept in-season
 evenly spaced rows (departures from each pixel's stage-1 baseline, pooled over all years):
 }
 \details{
-offset_s = a_s + b_s x (level - 0.5) + c_s x (1 / sin(sun elevation) - 1 / sin(35 deg)),
+offset_s = a_s + b_s x (level - 0.5) + c_s x (m - m_site),
 illumination = g1 x dcosi + g2 x dcosi x (level - 0.5) + d1 x dsun + d2 x dsun x (level - 0.5),
 
-with level the pixel's stage-1 NDVI baseline at the day of the observation, dcosi the terrain part of
+with level the pixel's stage-1 NDVI baseline at the day of the observation, m = 1 / sin(sun elevation)
+(air mass) and m_site its median over the site's kept in-season observations (so a_s is the offset under
+the site's typical sun), dcosi the terrain part of
 the local illumination cos(i) minus that under the season's typical sun (DEM: \code{\link[=terrain_layers]{terrain_layers()}}),
 and dsun the sun elevation minus the season's typical one (/ 10 degrees). The sun term c_s exists
 because Collection 2 surface reflectance comes from two atmospheric corrections (LEDAPS for Landsat
