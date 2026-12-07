@@ -90,8 +90,8 @@ read_landsat_scene_table <- function(site_name, base_dir) {
   st
 }
 
-# Internal: Sen2Cor-like scene classes from Landsat Collection 2 QA_PIXEL (and QA_RADSAT): 0 fill,
-# 1 saturated, 9 / 8 cloud (high / lower confidence), 3 cloud shadow, 10 cirrus, 11 snow, 6 water,
+# Internal: Sen2Cor-like scene classes from Landsat Collection 2 QA_PIXEL (and QA_RADSAT): 0 fill
+# (also dropped / terrain-occluded pixels), 1 saturated (clear pixels only), 9 / 8 cloud (high / lower confidence), 3 cloud shadow, 10 cirrus, 11 snow, 6 water,
 # 2 dilated cloud (the buffer around clouds: uncertain, judged by the screening, as Sentinel-2
 # observations near clouds), 4 clear, 7 none of these. Precedence in that order.
 landsat_scl <- function(qa, radsat = NULL) {
@@ -106,8 +106,17 @@ landsat_scl <- function(qa, radsat = NULL) {
   scl[bit(4)] <- 3L
   cl <- bit(3)
   scl[cl] <- ifelse(conf(8)[cl] == 3L, 9L, 8L)
-  if (!is.null(radsat)) scl[!is.na(radsat) & radsat > 0] <- 1L
-  scl[is.na(qa) | bit(0)] <- 0L
+  fill <- is.na(qa) | bit(0)
+  if (!is.null(radsat)) {
+    rs <- ifelse(is.na(radsat), 0L, as.integer(radsat))
+    # bits 0-6: band saturation (marks only otherwise clear pixels: bright snow and cloud saturate
+    # the TM / ETM+ visible bands often and keep their class); 9: dropped pixel (ETM+); 11: terrain
+    # occlusion (OLI): no data
+    sat <- bitwAnd(rs, 127L) > 0
+    scl[sat & scl %in% c(2L, 4L, 6L, 7L)] <- 1L
+    fill <- fill | bitwAnd(rs, bitwShiftL(1L, 9)) > 0 | bitwAnd(rs, bitwShiftL(1L, 11)) > 0
+  }
+  scl[fill] <- 0L
   scl
 }
 

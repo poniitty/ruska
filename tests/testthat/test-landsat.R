@@ -10,6 +10,8 @@ test_that("QA_PIXEL is translated into scene classes and back", {
   # 23888 cloud shadow, 30048 snow, 1 fill
   expect_equal(landsat_scl(c(21824, 21952, 22280, 23888, 30048, 1)), c(4L, 6L, 9L, 3L, 11L, 0L))
   expect_equal(landsat_scl(21824, radsat = 2), 1L)
+  expect_equal(landsat_scl(30048, radsat = 2), 11L)        # saturated snow stays snow
+  expect_equal(landsat_scl(21824, radsat = 512), 0L)       # dropped pixel
 })
 
 test_that("Landsat file names are parsed", {
