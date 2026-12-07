@@ -217,13 +217,13 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
       xb <- sum(w * tt) / sum(w)
       h[i, ] <- colSums(w * (tt - xb) * share) / sum(w * (tt - xb)^2)
     }
-    msec <- vapply(cc$sensor, function(s) {
-      j <- sens == s & nk > 0
-      if (any(j)) stats::weighted.mean(il$sec[j], nk[j]) else 0
+    sh <- shape_covariates(so, il, seq_len(nrow(sc)))
+    sd <- vapply(seq_len(nrow(cc)), function(i) {
+      j <- sens == cc$sensor[i] & nk > 0
+      m1 <- if (any(j)) stats::weighted.mean(sh$x1[j], nk[j]) else 0
+      m2 <- if (any(j)) stats::weighted.mean(sh$x2[j], nk[j]) else 0
+      sqrt(cc$offset_sd[i]^2 + (m1 * cc$shape1_sd[i])^2 + (m2 * cc$shape2_sd[i])^2)
     }, numeric(1))
-    x0 <- if (is.null(so$site_sec)) 0 else so$site_sec
-    sd2 <- if (is.null(cc$sec2_sd)) 0 else ((msec - x0)^2 * cc$sec2_sd)^2
-    sd <- sqrt(cc$offset_sd^2 + ((msec - x0) * cc$sec_sd)^2 + sd2)
     out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
   }
   out

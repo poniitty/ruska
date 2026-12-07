@@ -11,6 +11,7 @@ sensor_offsets(
   n_rows = 40,
   priors = sensor_priors(),
   rw_scale = 1,
+  shape = c("season", "sun", "none"),
   illumination = TRUE,
   dem = NULL
 )
@@ -29,6 +30,12 @@ sensor_offsets(
 \item{rw_scale}{Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
 the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
 values trust a straight trend more and give smaller offset uncertainties).}
+
+\item{shape}{How each sensor's offset may change through the season: "season" (default; quadratic in
+the position in the season window, centred so that \code{offset} is the season mean), "sun" (quadratic in
+the air mass, centred on the site's median) or "none". Estimated from shared years only (step 1). At
+Kilpisjarvi the offsets grew late in the season (lower sun, senescence), at Pizol they peaked in
+mid-summer (full canopy) and the air-mass terms predicted that wrongly; see \code{\link[=sensor_robustness]{sensor_robustness()}}.}
 
 \item{illumination}{Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 found, see \code{\link[=terrain_layers]{terrain_layers()}}).}

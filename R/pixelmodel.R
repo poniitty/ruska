@@ -380,7 +380,7 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     il <- illum_covariates(cube, row, nrows, cols)
     if (!isTRUE(so$terrain)) il$dcosi <- NULL
     for (v in vars) {
-      off <- sensor_correction(so, v, sens, lev, il)
+      off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
     rm(lev, il)

@@ -4,7 +4,7 @@
 \alias{pool_sensor_offsets}
 \title{Pool sensor offsets across sites into priors}
 \usage{
-pool_sensor_offsets(cubes, min_tau = 0.005, min_share = 0.8)
+pool_sensor_offsets(cubes, min_tau = 0.005, min_share = 0.8, shape = "season")
 }
 \arguments{
 \item{cubes}{Cubes (or their directories) with sensors.rds from \code{\link[=sensor_offsets]{sensor_offsets()}}.}
@@ -12,6 +12,8 @@ pool_sensor_offsets(cubes, min_tau = 0.005, min_share = 0.8)
 \item{min_tau}{Smallest between-site standard deviation of the offsets (default 0.005).}
 
 \item{min_share}{Sites whose offset rests less than this on their own data are left out (default 0.8).}
+
+\item{shape}{Only sites estimated with these shape terms are pooled (default "season").}
 }
 \value{
 A data frame of priors (as \code{\link[=sensor_priors]{sensor_priors()}}, with offset_site_sec and the covariance terms

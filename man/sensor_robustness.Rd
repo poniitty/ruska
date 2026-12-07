@@ -15,6 +15,7 @@ sensor_robustness(
   reference = "OLI",
   priors = sensor_priors(),
   rw_scale = 1,
+  shape = c("season", "sun", "none"),
   step2 = c("shared", "independent"),
   dd = NULL
 )
@@ -34,7 +35,7 @@ sensor_robustness(
 
 \item{seed}{Random seed for the splits.}
 
-\item{reference, priors, rw_scale}{As in \code{\link[=sensor_offsets]{sensor_offsets()}}.}
+\item{reference, priors, rw_scale, shape}{As in \code{\link[=sensor_offsets]{sensor_offsets()}}.}
 
 \item{step2}{"shared" (default: scene effects and landscape-year anomalies shared by the clusters) or
 "independent" (the earlier step 2, for comparison).}
@@ -68,10 +69,11 @@ their reported standard deviations (z) shows how honest those are.
 season-years. Half the data should give about sqrt(2) times the full standard deviation, so
 sd(half 1 - half 2) / 2 estimates the full-data standard error empirically; the year halves include
 the between-year variation that the scene halves share.
-\item \code{season}: offsets estimated separately in the early, middle and late third of the season window
-without the sun term, next to the median sun elevation of the sensor's observations in each third
-and the full model's prediction there (offset + sun term x (air mass - site median)). Differences
-between the thirds beyond their standard deviations show a seasonal dependence (sun elevation or
-phenological stage) that the sun term should, and the level slope may, describe.
+\item \code{season}: offsets estimated separately (constant within each) in the early, middle and late third of
+the season window, next to the median sun elevation of the sensor's observations there and the
+predictions of full-data models with season-position shape terms, air-mass (sun) shape terms and a
+constant offset; \code{season_fit} gives the RMS of the standardised differences per shape (about 1 when the
+shape describes the seasonal dependence). Sun elevation and phenological stage change together
+through the season, so the check tells how much seasonal dependence there is, not its cause.
 }
 }

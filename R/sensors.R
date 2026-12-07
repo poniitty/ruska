@@ -37,6 +37,11 @@
 #' @param rw_scale Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
 #'   the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
 #'   values trust a straight trend more and give smaller offset uncertainties).
+#' @param shape How each sensor's offset may change through the season: "season" (default; quadratic in
+#'   the position in the season window, centred so that `offset` is the season mean), "sun" (quadratic in
+#'   the air mass, centred on the site's median) or "none". Estimated from shared years only (step 1). At
+#'   Kilpisjarvi the offsets grew late in the season (lower sun, senescence), at Pizol they peaked in
+#'   mid-summer (full canopy) and the air-mass terms predicted that wrongly; see [sensor_robustness()].
 #' @param illumination Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 #'   found, see [terrain_layers()]).
 #' @param dem DEM for [terrain_layers()] (default the site's predictors/ALOSDEM.tif).
@@ -47,10 +52,11 @@
 #'   year-anomaly standard deviations), `reference`, `terrain`.
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
-                           rw_scale = 1, illumination = TRUE, dem = NULL) {
+                           rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL) {
+  shape <- match.arg(shape)
   cube <- open_cube(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
-  so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale)
+  so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape)
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
   weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
   if (nrow(weak)) {
@@ -112,14 +118,21 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
   d$lev <- pmin(pmax(d$level, 0), 0.9) - 0.5
   list(d = d, vars = vars, x_site = x_site, terrain = terrain, illumination = illumination,
-       window = ax$window)
+       window = ax$window, s_scene = ax$s)
 }
 
 # Internal: the estimation of sensor_offsets() on a sensor_data() table (steps 1 and 2); `sec_term = FALSE`
 # leaves the sensors' sun terms out (fixed at 0)
-sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1, sec_term = TRUE,
-                            step2 = c("shared", "independent")) {
+sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1,
+                            shape = c("season", "sun", "none"), step2 = c("shared", "independent")) {
   step2 <- match.arg(step2)
+  shape <- match.arg(shape)
+  sec_term <- shape != "none"
+  u_scene <- season_position(dd$s_scene, dd$window)
+  # the two shape covariates of the sensor offsets: air mass (centred on the site's median) and its
+  # square, or the position in the season window u (-1..1) and u^2 - 1/3
+  dd$d$x1 <- if (shape == "sun") dd$d$sec else u_scene[dd$d$scene]
+  dd$d$x2 <- if (shape == "sun") dd$d$sec^2 else u_scene[dd$d$scene]^2 - 1 / 3
   d <- dd$d
   vars <- dd$vars
   x_site <- dd$x_site
@@ -142,8 +155,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
     X <- cbind(lev = x$lev)
     for (s in use) {
       is_s <- as.numeric(x$sensor == s)
-      m <- cbind(is_s, is_s * x$lev, if (sec_term) cbind(is_s * x$sec, is_s * x$sec^2))
-      colnames(m) <- paste0(s, c("_offset", "_slope", if (sec_term) c("_sec", "_sec2")))
+      m <- cbind(is_s, is_s * x$lev, if (sec_term) cbind(is_s * x$x1, is_s * x$x2))
+      colnames(m) <- paste0(s, c("_offset", "_slope", if (sec_term) c("_shape1", "_shape2")))
       X <- cbind(X, m)
     }
     if (illumination) {
@@ -177,16 +190,16 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       prec <- 1 / est_se^2 + 1 / p[["sd"]]^2
       c((est / est_se^2 + p[["mean"]] / p[["sd"]]^2) / prec, sqrt(1 / prec))
     }
-    shape <- lapply(stats::setNames(sens, sens), function(s) {
-      nm <- paste0(s, c("_offset", "_slope", "_sec", "_sec2"))
+    shp <- lapply(stats::setNames(sens, sens), function(s) {
+      nm <- paste0(s, c("_offset", "_slope", "_shape1", "_shape2"))
       if (s %in% use) {
         list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
-             sec = if (sec_term) post(co[nm[3]], se[nm[3]], pr(s, "sec")) else c(0, 0),
-             sec2 = if (sec_term) post(co[nm[4]], se[nm[4]], pr(s, "sec2")) else c(0, 0))
+             sec = if (sec_term) post(co[nm[3]], se[nm[3]], pr(s, "shape1")) else c(0, 0),
+             sec2 = if (sec_term) post(co[nm[4]], se[nm[4]], pr(s, "shape2")) else c(0, 0))
       } else {
         list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")),
-             sec = if (sec_term) unname(pr(s, "sec")) else c(0, 0),
-             sec2 = if (sec_term) unname(pr(s, "sec2")) else c(0, 0))
+             sec = if (sec_term) unname(pr(s, "shape1")) else c(0, 0),
+             sec2 = if (sec_term) unname(pr(s, "shape2")) else c(0, 0))
       }
     })
     il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0)
@@ -198,7 +211,7 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev
     for (s in sens) {
       j <- x$sensor == s
-      adj[j] <- adj[j] + shape[[s]]$slope[1] * x$lev[j] + shape[[s]]$sec[1] * x$sec[j] + shape[[s]]$sec2[1] * x$sec[j]^2
+      adj[j] <- adj[j] + shp[[s]]$slope[1] * x$lev[j] + shp[[s]]$sec[1] * x$x1[j] + shp[[s]]$sec2[1] * x$x2[j]
     }
     gs <- paste(x$scene, x$cluster)
     sw <- rowsum(w, gs)[, 1]
@@ -217,10 +230,10 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       shared_sc <- unique(x$scene[x$sensor == s & x$shared])
       coef[[length(coef) + 1]] <- data.frame(
         var = v, sensor = s, reference = reference,
-        offset = sb$coef[[s]], slope = shape[[s]]$slope[1], sec = shape[[s]]$sec[1], sec2 = shape[[s]]$sec2[1],
-        offset_sd = sb$sd[[s]], slope_sd = shape[[s]]$slope[2], sec_sd = shape[[s]]$sec[2],
-        sec2_sd = shape[[s]]$sec2[2],
-        overlap_offset = unname(shape[[s]]$overlap), overlap_se = unname(shape[[s]]$overlap_se),
+        offset = sb$coef[[s]], slope = shp[[s]]$slope[1], shape1 = shp[[s]]$sec[1], shape2 = shp[[s]]$sec2[1],
+        offset_sd = sb$sd[[s]], slope_sd = shp[[s]]$slope[2], shape1_sd = shp[[s]]$sec[2],
+        shape2_sd = shp[[s]]$sec2[2],
+        overlap_offset = unname(shp[[s]]$overlap), overlap_se = unname(shp[[s]]$overlap_se),
         prior_offset = pa[[s]][["mean"]], prior_sd = pa[[s]][["sd"]],
         data_share = 1 - sb$sd[[s]]^2 / pa[[s]][["sd"]]^2,
         n = sum(x$sensor == s), scenes = length(unique(x$scene[x$sensor == s])),
@@ -228,7 +241,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
         row.names = NULL)
     }
   }
-  so <- list(version = 2L, reference = reference, site_sec = x_site, coef = do.call(rbind, coef),
+  so <- list(version = 3L, reference = reference, site_sec = x_site, shape = shape, season_u = u_scene,
+             coef = do.call(rbind, coef),
              illum = do.call(rbind, illum), vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination,
              rw_scale = rw_scale, priors = priors, created = Sys.time())
   class(so) <- "ruska_sensors"
@@ -237,9 +251,10 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
 
 #' @export
 print.ruska_sensors <- function(x, ...) {
-  cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5 and the site's typical sun)\n")
+  cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5, season mean; shape terms:",
+      if (is.null(x$shape)) "sun" else x$shape, ")\n")
   cc <- x$coef
-  num <- c("offset", "offset_sd", "slope", "sec", "overlap_offset", "data_share")
+  num <- c("offset", "offset_sd", "slope", "shape1", "shape2", "overlap_offset", "data_share")
   cc[num] <- lapply(cc[num], round, 4)
   print(cc[c("var", "sensor", num, "shared_scenes", "shared_years")], row.names = FALSE)
   cat("Illumination terms (terrain:", x$terrain, ")\n")
@@ -259,14 +274,15 @@ print.ruska_sensors <- function(x, ...) {
 #' decides by its own data and a site without keeps an honest uncertainty. Rows with var and sensor
 #' "default" apply to all others.
 #'
-#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, sec, sec_sd.
+#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, shape1, shape1_sd, shape2,
+#'   shape2_sd.
 #' @export
 sensor_priors <- function() {
   data.frame(
     var = c("ndvi", "ndvi", "ndvi", "default"),
     sensor = c("ETM", "ETMd", "TM", "default"),
     offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.03,
-    slope = 0, slope_sd = 0.1, sec = 0, sec_sd = 0.03, sec2 = 0, sec2_sd = 0.03,
+    slope = 0, slope_sd = 0.1, shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03,
     stringsAsFactors = FALSE)
 }
 
@@ -456,33 +472,59 @@ sensor_table <- function(cube) {
   so <- readRDS(f)
   if (is.data.frame(so)) {
     if (!nrow(so)) return(NULL)
-    so$sec <- 0
-    so$sec_sd <- so$slope_sd
     so$offset_sd <- so$offset_se
     so <- list(version = 1L, reference = so$reference[1], coef = so, terrain = FALSE, illumination = FALSE,
                illum = data.frame(var = unique(so$var), dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0))
   }
+  # versions 1-2: air-mass shape terms named sec / sec2
+  if (is.null(so$shape)) so$shape <- "sun"
+  cc <- so$coef
+  if (is.null(cc$shape1)) {
+    cc$shape1 <- if (is.null(cc$sec)) 0 else cc$sec
+    cc$shape1_sd <- if (is.null(cc$sec_sd)) 0 else cc$sec_sd
+    cc$shape2 <- if (is.null(cc$sec2)) 0 else cc$sec2
+    cc$shape2_sd <- if (is.null(cc$sec2_sd)) 0 else cc$sec2_sd
+  }
+  so$coef <- cc
   so
+}
+
+# Internal: the two shape covariates of the sensor offsets at scenes cols (list x1, x2): air mass centred on
+# the site's median and its square, or the season position u and u^2 - 1/3
+shape_covariates <- function(so, il, cols) {
+  if (identical(so$shape, "season") && !is.null(so$season_u)) {
+    u <- so$season_u[cols]
+    list(x1 = u, x2 = u^2 - 1 / 3)
+  } else {
+    x0 <- if (is.null(so$site_sec)) 0 else so$site_sec
+    list(x1 = il$sec - x0, x2 = (il$sec - x0)^2)
+  }
+}
+
+# Internal: position of season days s in the season window, -1 at its start and 1 at its end (clamped
+# to -1.2..1.2 outside)
+season_position <- function(s, window) {
+  pmin(pmax(2 * (s - window[1]) / (window[2] - window[1]) - 1, -1.2), 1.2)
 }
 
 # Internal: the harmonisation correction (index units, pixel x obs) of one variable: the offsets of the
 # observations' sensors at their greenness levels and sun elevations, plus the illumination terms. so: a
 # sensor_table(); sens: the observations' sensor classes (by scene); lev: greenness levels (pixel x obs);
 # il: illum_covariates() of the same observations. NULL if nothing applies.
-sensor_correction <- function(so, v, sens, lev, il) {
+sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
   cc <- so$coef[so$coef$var == v, , drop = FALSE]
   ia <- so$illum[so$illum$var == v, , drop = FALSE]
   hit <- intersect(unique(sens), cc$sensor)
   if (!length(hit) && (!nrow(ia) || all(unlist(ia[-1]) == 0))) return(NULL)
   lv <- pmin(pmax(lev, 0), 0.9) - 0.5
-  x0 <- if (is.null(so$site_sec)) 0 else so$site_sec
+  if (is.null(cols)) cols <- seq_along(sens)
+  sh <- shape_covariates(so, il, cols)
   off <- matrix(0, nrow(lev), ncol(lev))
   for (s in hit) {
     j <- which(sens == s)
     r <- cc[cc$sensor == s, ][1, ]
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] +
-      matrix(r$sec * (il$sec[j] - x0) + (if (is.null(r$sec2)) 0 else r$sec2 * (il$sec[j] - x0)^2),
-             nrow(lev), length(j), byrow = TRUE)
+      matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j], nrow(lev), length(j), byrow = TRUE)
   }
   if (nrow(ia)) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)

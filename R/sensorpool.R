@@ -13,11 +13,12 @@
 #'
 #' @param cubes Cubes (or their directories) with sensors.rds from [sensor_offsets()].
 #' @param min_tau Smallest between-site standard deviation of the offsets (default 0.005).
+#' @param shape Only sites estimated with these shape terms are pooled (default "season").
 #' @param min_share Sites whose offset rests less than this on their own data are left out (default 0.8).
 #' @return A data frame of priors (as [sensor_priors()], with offset_site_sec and the covariance terms
 #'   v_aa, v_ab, v_bb of alpha and beta), with attribute `sites` (the pooled estimates).
 #' @export
-pool_sensor_offsets <- function(cubes, min_tau = 0.005, min_share = 0.8) {
+pool_sensor_offsets <- function(cubes, min_tau = 0.005, min_share = 0.8, shape = "season") {
   rows <- list()
   for (cb in cubes) {
     cube <- open_cube(cb)
@@ -25,6 +26,7 @@ pool_sensor_offsets <- function(cubes, min_tau = 0.005, min_share = 0.8) {
     if (is.null(so) || is.null(so$coef$offset_sd)) next
     x <- site_sec(cube)
     cc <- so$coef
+    if (!identical(so$shape, shape)) next
     cc$site <- basename(dirname(dirname(cube$dir)))
     cc$site_sec <- x
     rows[[length(rows) + 1]] <- cc
@@ -69,18 +71,18 @@ pool_sensor_offsets <- function(cubes, min_tau = 0.005, min_share = 0.8) {
     }
     f <- fit(tau2)
     sl <- wmean(z$slope, pmax(z$slope_sd, 1e-4))
-    se <- wmean(z$sec, pmax(z$sec_sd, 1e-4))
-    se2 <- if (!is.null(z$sec2)) wmean(z$sec2, pmax(z$sec2_sd, 1e-4)) else c(mean = 0, sd = 0.03)
+    se <- wmean(z$shape1, pmax(z$shape1_sd, 1e-4))
+    se2 <- wmean(z$shape2, pmax(z$shape2_sd, 1e-4))
     out[[key]] <- data.frame(var = z$var[1], sensor = z$sensor[1], offset = f$co[1], offset_sd = sqrt(tau2),
                              offset_site_sec = f$co[2], v_aa = f$V[1, 1], v_ab = f$V[1, 2], v_bb = f$V[2, 2],
                              slope = sl[["mean"]], slope_sd = max(sl[["sd"]], 0.01),
-                             sec = se[["mean"]], sec_sd = max(se[["sd"]], 0.005),
-                             sec2 = se2[["mean"]], sec2_sd = max(se2[["sd"]], 0.005), n_sites = n, row.names = NULL)
+                             shape1 = se[["mean"]], shape1_sd = max(se[["sd"]], 0.005),
+                             shape2 = se2[["mean"]], shape2_sd = max(se2[["sd"]], 0.005), n_sites = n, row.names = NULL)
   }
   pr <- do.call(rbind, out)
   pr <- rbind(pr, data.frame(var = "default", sensor = "default", offset = 0, offset_sd = 0.03, offset_site_sec = 0,
-                             v_aa = 0, v_ab = 0, v_bb = 0, slope = 0, slope_sd = 0.1, sec = 0, sec_sd = 0.03,
-                             sec2 = 0, sec2_sd = 0.03, n_sites = 0))
+                             v_aa = 0, v_ab = 0, v_bb = 0, slope = 0, slope_sd = 0.1, shape1 = 0, shape1_sd = 0.03,
+                             shape2 = 0, shape2_sd = 0.03, n_sites = 0))
   attr(pr, "sites") <- d[c("site", "var", "sensor", "offset", "offset_sd", "site_sec", "data_share")]
   pr
 }

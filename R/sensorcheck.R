@@ -18,11 +18,12 @@
 #'   season-years. Half the data should give about sqrt(2) times the full standard deviation, so
 #'   sd(half 1 - half 2) / 2 estimates the full-data standard error empirically; the year halves include
 #'   the between-year variation that the scene halves share.
-#' - `season`: offsets estimated separately in the early, middle and late third of the season window
-#'   without the sun term, next to the median sun elevation of the sensor's observations in each third
-#'   and the full model's prediction there (offset + sun term x (air mass - site median)). Differences
-#'   between the thirds beyond their standard deviations show a seasonal dependence (sun elevation or
-#'   phenological stage) that the sun term should, and the level slope may, describe.
+#' - `season`: offsets estimated separately (constant within each) in the early, middle and late third of
+#'   the season window, next to the median sun elevation of the sensor's observations there and the
+#'   predictions of full-data models with season-position shape terms, air-mass (sun) shape terms and a
+#'   constant offset; `season_fit` gives the RMS of the standardised differences per shape (about 1 when the
+#'   shape describes the seasonal dependence). Sun elevation and phenological stage change together
+#'   through the season, so the check tells how much seasonal dependence there is, not its cause.
 #'
 #' @param cube A cube (see [open_cube()]) or its directory, after [screen_cube()] and [cluster_pixels()].
 #' @param vars Indices (default "ndvi"; each estimation takes 5-20 s per index).
@@ -31,7 +32,7 @@
 #' @param n_split Number of random half splits of each kind (default 10).
 #' @param min_years Smallest number of season-years of a sensor class for the era placebo (default 8).
 #' @param seed Random seed for the splits.
-#' @param reference,priors,rw_scale As in [sensor_offsets()].
+#' @param reference,priors,rw_scale,shape As in [sensor_offsets()].
 #' @param step2 "shared" (default: scene effects and landscape-year anomalies shared by the clusters) or
 #'   "independent" (the earlier step 2, for comparison).
 #' @param dd Optional observation table from an earlier call (`attr(result, "data")`), to skip reading.
@@ -42,8 +43,10 @@
 #' @export
 sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite", "placebo_era", "split", "season"),
                               n_rows = 40, n_split = 10, min_years = 8, seed = 1, reference = "OLI",
-                              priors = sensor_priors(), rw_scale = 1, step2 = c("shared", "independent"), dd = NULL) {
+                              priors = sensor_priors(), rw_scale = 1, shape = c("season", "sun", "none"),
+                              step2 = c("shared", "independent"), dd = NULL) {
   step2 <- match.arg(step2)
+  shape <- match.arg(shape)
   cube <- open_cube(cube)
   tests <- match.arg(tests, several.ok = TRUE)
   set.seed(seed)
@@ -51,13 +54,14 @@ sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite"
   if (is.null(dd)) dd <- sensor_data(cube, vars, n_rows)
   d <- dd$d
   vars <- dd$vars
-  est <- function(dsub, ref = reference, ...) {
+  est <- function(dsub, ref = reference, shp = shape, full = FALSE) {
     x <- dd
     x$d <- dsub
-    tryCatch(sensor_estimate(x, reference = ref, priors = priors, rw_scale = rw_scale, step2 = step2, ...)$coef,
-             error = function(e) NULL)
+    r <- tryCatch(sensor_estimate(x, reference = ref, priors = priors, rw_scale = rw_scale, shape = shp, step2 = step2),
+                  error = function(e) NULL)
+    if (full) r else r$coef
   }
-  pick <- c("var", "sensor", "offset", "offset_sd", "sec", "sec2", "overlap_offset", "data_share",
+  pick <- c("var", "sensor", "offset", "offset_sd", "shape1", "shape2", "overlap_offset", "data_share",
             "shared_scenes", "shared_years")
   full <- est(d)[, pick]
   out <- list(full = full)
@@ -148,23 +152,37 @@ sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite"
   if ("season" %in% tests) {
     br <- stats::quantile(d$s, c(0, 1 / 3, 2 / 3, 1))
     third <- cut(d$s, br, include.lowest = TRUE, labels = c("early", "middle", "late"))
+    # full-data predictions with each kind of shape term
+    fulls <- lapply(c(season = "season", sun = "sun", constant = "none"), function(sp) est(d, shp = sp, full = TRUE))
     se <- list()
     for (th in levels(third)) {
       z <- d[third == th, , drop = FALSE]
-      r <- est(z, sec_term = FALSE)
+      r <- est(z, shp = "none")
       if (is.null(r)) next
       for (i in seq_len(nrow(r))) {
-        zs <- z[z$sensor == r$sensor[i], , drop = FALSE]
-        f <- full[full$var == r$var[i] & full$sensor == r$sensor[i], ]
-        msec <- stats::median(zs$sec)
+        zi <- z$sensor == r$sensor[i]
+        pred <- vapply(fulls, function(fo) {
+          if (is.null(fo)) return(NA_real_)
+          f <- fo$coef[fo$coef$var == r$var[i] & fo$coef$sensor == r$sensor[i], ]
+          if (!nrow(f)) return(NA_real_)
+          sh <- shape_covariates(fo, list(sec = z$sec[zi] + fo$site_sec), z$scene[zi])
+          f$offset + f$shape1 * mean(sh$x1) + f$shape2 * mean(sh$x2)
+        }, numeric(1))
         se[[length(se) + 1]] <- data.frame(third = th, var = r$var[i], sensor = r$sensor[i],
                                            season_days = paste(round(range(z$s)), collapse = "-"),
-                                           sun = stats::median(zs$sun), offset = r$offset[i], offset_sd = r$offset_sd[i],
-                                           predicted = f$offset + f$sec * msec + f$sec2 * stats::median(zs$sec^2),
-                                           shared_years = r$shared_years[i])
+                                           sun = stats::median(z$sun[zi]), offset = r$offset[i], offset_sd = r$offset_sd[i],
+                                           pred_season = pred[["season"]], pred_sun = pred[["sun"]],
+                                           pred_constant = pred[["constant"]], shared_years = r$shared_years[i])
       }
     }
-    out$season <- if (length(se)) do.call(rbind, se) else NULL
+    se <- if (length(se)) do.call(rbind, se) else NULL
+    out$season <- se
+    if (!is.null(se)) {
+      # how well each shape predicts the thirds (in units of the thirds' standard deviations)
+      fitq <- function(p) sqrt(mean(((se$offset - p) / se$offset_sd)^2, na.rm = TRUE))
+      out$season_fit <- data.frame(shape = c("season", "sun", "constant"),
+                                   rms_z = c(fitq(se$pred_season), fitq(se$pred_sun), fitq(se$pred_constant)))
+    }
   }
   out$summary <- if (length(smry)) do.call(rbind, smry) else NULL
   out$minutes <- as.numeric(difftime(Sys.time(), t_start, units = "mins"))
@@ -189,7 +207,10 @@ print.ruska_sensor_check <- function(x, ...) {
                         function(v) c(mean = mean(v), sd = stats::sd(v), max_abs = max(abs(v)))))
   }
   if (!is.null(x$split)) { cat("\nSplit halves (empirical vs reported SD; ratio > 1: reported SD too small):\n"); r4(x$split) }
-  if (!is.null(x$season)) { cat("\nBy third of the season (no sun term) vs the full model's prediction:\n"); r4(x$season) }
+  if (!is.null(x$season)) {
+    cat("\nBy third of the season (constant offsets) vs the full models' predictions:\n"); r4(x$season)
+    cat("\nRMS of (third - prediction) / SD by shape term (about 1: the shape describes the season):\n"); r4(x$season_fit)
+  }
   cat(sprintf("\n(%.1f min)\n", x$minutes))
   invisible(x)
 }
