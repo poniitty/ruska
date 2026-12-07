@@ -119,6 +119,7 @@ season_doy <- function(s, start_doy) ((s + start_doy - 2) %% 365) + 1
 #' @return A matrix with `length(s)` rows and `k` columns.
 #' @export
 year_basis <- function(s, k = 48) {
+  if (!length(s)) return(matrix(0, 0, k))
   h <- 367 / (k - 3)
   knots <- seq(-3 * h, 367 + 3 * h, length.out = k + 4)
   splines::splineDesign(knots, s, ord = 4, outer.ok = TRUE)
@@ -369,6 +370,21 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     w[!is.finite(z[[v]])] <- 0
     }
   rm(ind)
+  # sensor harmonisation (multi-sensor cubes with sensors.rds): the estimated offset of each observation's
+  # sensor at its greenness level and sun elevation, and the illumination terms, are removed, so that all
+  # observations are on the reference sensor's scale under the season's typical illumination
+  so <- sensor_table(cube)
+  if (!is.null(so)) {
+    lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
+    sens <- sensor_class(cube$scenes)[cols]
+    il <- illum_covariates(cube, row, nrows, cols)
+    if (!isTRUE(so$terrain)) il$dcosi <- NULL
+    for (v in vars) {
+      off <- sensor_correction(so, v, sens, lev, il)
+      if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
+    }
+    rm(lev, il)
+  }
   for (v in vars) z[[v]][w == 0] <- 0
   # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside
   # for the level metrics of fit_pixels()
@@ -568,6 +584,12 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                            workers = 1, init = NULL, file = "priors.rds") {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
+  # multi-sensor cubes (Landsat): the sensor offsets are estimated first if missing, and every stage-3/4
+  # model then sees harmonised observations (pm_block_data())
+  if (length(unique(cube$scenes$sensor)) > 1 && !file.exists(file.path(cube$dir, "sensors.rds"))) {
+    message("Estimating sensor offsets (sensor_offsets())")
+    so <- sensor_offsets(cube, vars = intersect(vars, ss$fit_vars))
+  }
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   if (!file.exists(file.path(cube$dir, "clusters.rds"))) stop("Run cluster_pixels() first", call. = FALSE)

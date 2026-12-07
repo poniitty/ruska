@@ -296,7 +296,7 @@ refit_typical <- function(Y, w, A, k = 36, lambda = 0.03, kappa = 3, period = 36
 # NDVI's curves for the other variables.
 pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = NULL, rho_tau = 10, own_sd = 5, rounds = 2,
                           n_gn = 2, niter = 3, robust = TRUE, width = 10, keep_pred = FALSE, drops = NULL,
-                          post = NULL, general_weight = 1, continuous = NULL) {
+                          post = NULL, general_weight = 1, continuous = NULL, trend = NULL) {
   vars <- names(d$z)
   vars <- c(intersect("ndvi", vars), setdiff(vars, "ndvi"))
   post_out <- list()
@@ -312,7 +312,9 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   Xb <- cyclic_basis(doy_all[cols], ss$k)
   # continuous own curves (sites without a winter gap): one B-spline over the whole series instead of one
   # per season-year, fitted after the timing in the last round (continuous$dates: the scenes' dates)
-  Xc <- if (!is.null(continuous)) series_basis(continuous$dates[cols], continuous$range, ncol(Xy[[1]])) else NULL
+  Xc <- if (!is.null(continuous) && is.null(trend)) series_basis(continuous$dates[cols], continuous$range, ncol(Xy[[1]])) else NULL
+  # long-term trends (fit_trends()): decades from the reference year of every observation
+  TT <- if (!is.null(trend)) matrix(trend$tau[cols], npix, nc, byrow = TRUE) else NULL
   # pixels of clusters in the general mode: no timing shifts (own shifts fixed at 0), no shape constraint
   # on the typical curve, additive level, and their data weighted up against the smoothness and shrinkage
   # of their season-year curves (general_weight), so that the observations lead
@@ -325,11 +327,13 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   cl1 <- rep(d$cl + 1, nc)
   y1 <- rep(yi, each = npix)
   par <- lapply(vars, function(v) list(tau = rep(1, npix), b = rep(1, npix), dsp = matrix(0, npix, ny),
-                                       dau = matrix(0, npix, ny), g = vector("list", ny)))
+                                       dau = matrix(0, npix, ny), g = vector("list", ny),
+                                       beta = if (!is.null(trend)) matrix(0, npix, 4, dimnames = list(NULL, c("sp", "au", "amp", "lev")))))
   names(par) <- vars
   # shifts (days) of every observation from the parameters
   shift_of <- function(p, Tc) {
     s0 <- p$tau * Tc + p$dsp[, yi, drop = FALSE] * hs + p$dau[, yi, drop = FALSE] * (1 - hs)
+    if (!is.null(p$beta)) s0 <- s0 + (p$beta[, "sp"] * hs + p$beta[, "au"] * (1 - hs)) * TT
     s0
   }
   # `pen`: one penalty matrix for all variables, or a list of them by variable; the factors of the
@@ -377,7 +381,14 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       P[!is.finite(P)] <- 0
       p <- par[[v]]
       sh <- shift_of(p, Tc)
-      typ_v <- refit_typical(stats::setNames(list(yv), v), W, stats::setNames(list(doy - sh), v), ss$k,
+      # with trends, the typical curve describes the reference year: the level trend is removed first
+      yv_t <- yv
+      if (!is.null(trend) && !is.null(p$typ)) {
+        ev0 <- cyclic_eval(p$typ, doy - sh, deriv = FALSE)$val
+        yv_t <- yv - trend_level(p$beta, if (amp) ev0 - curve_floor(p$typ) else 0, TT)
+        rm(ev0)
+      }
+      typ_v <- refit_typical(stats::setNames(list(yv_t), v), W, stats::setNames(list(doy - sh), v), ss$k,
                              typical_lambda(typ, gpx), typ$kappa, shape = typ$shape, robust = typ$robust,
                              free = gpx)[[v]]
       fl <- if (amp) curve_floor(typ_v) else NULL
@@ -398,6 +409,27 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         zw[!is.finite(zw)] <- 0
         q[!is.finite(q)] <- 0
         Tq <- q * Tc
+        if (!is.null(trend)) {
+          # trend terms: theta = (tau, b, spring shift, autumn shift, amplitude, level trends)
+          u_t <- if (amp) cyclic_eval(typ_v, doy - sh, deriv = FALSE)$val - fl else matrix(0, npix, nc)
+          K <- list(Tq, P, q * hs * TT, q * (1 - hs) * TT, u_t * TT / sc, TT / sc)
+          for (kk in seq_along(K)) K[[kk]][!is.finite(K[[kk]])] <- 0
+          prec <- cbind(rho_tau, rho, ifelse(gpx, 1e6, trend$prec[["sp"]]), ifelse(gpx, 1e6, trend$prec[["au"]]),
+                        if (amp) trend$prec[["amp"]] else 1e6, trend$prec[["lev"]])
+          prec <- matrix(prec, npix, 6)
+          mean0 <- matrix(c(1, 1, 0, 0, 0, 0), npix, 6, byrow = TRUE)
+          ts <- trend_gn_step(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0)
+          p$tau <- ts$theta[, 1]
+          p$b <- ts$theta[, 2]
+          p$beta[] <- ts$theta[, 3:6]
+          p$dsp <- ts$dsp
+          p$dau <- ts$dau
+          p$g <- ts$g
+          p$Ainv <- ts$Ainv[, 3:6, 3:6, drop = FALSE]
+          rm(K, ts, u_t)
+          sh <- shift_of(p, Tc)
+          next
+        }
         # per season-year: everything that does not change within the backfitting iterations
         pre <- lapply(seq_len(ny), function(y) {
           j <- jy[[y]]
@@ -485,7 +517,9 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         ev <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)
         own <- own_curve(p, Xc, Xy, jy, npix, nc)
         pv <- ev$val + sc * (p$b * P + own)
+        if (!is.null(trend)) pv <- pv + trend_level(p$beta, if (amp) ev$val - fl else 0, TT)
         if (last) p$rsd <- sc * row_mad((yv - pv) / sc, W > 0)
+        if (last && !is.null(trend)) p$s2 <- posterior_sigma2((yv - pv) / sc, W)
         if (!last) {
           e <- (yv - pv) / sc
           e[!is.finite(e)] <- 0
@@ -1389,4 +1423,96 @@ season_dates <- function(axis, y, s) {
 # Internal: the date range covered by the season-years of an axis (for series_basis())
 series_range <- function(axis) {
   c(season_dates(axis, min(axis$years), 1), season_dates(axis, max(axis$years), 366))
+}
+
+# Internal: one Gauss-Newton step of the pixel model with long-term trend terms (see fit_trends()). The
+# per-pixel parameters theta = (tau, b, trend coefficients) are solved directly from the profiled system:
+# for every season-year the own level curve g and the own spring / autumn shifts are eliminated (bordered
+# banded system, as in pm_fit_timing()), so that the year anomalies shrink towards the pixel's trend
+# line. K: list of the theta columns (pixel x obs, standardised units), zw: working response, prec / mean0:
+# prior precisions and means of theta (pixel x m). Returns the parameters and the inverse of the
+# penalised theta system (pixel x m x m; the posterior covariance is sigma^2 times it).
+trend_gn_step <- function(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0) {
+  npix <- nrow(zw)
+  m <- length(K)
+  ny <- length(jy)
+  A <- array(0, c(npix, m, m))
+  r <- matrix(0, npix, m)
+  gfun <- function(e, a1, a2, b1, b2) (e$s22 * a1 * b1 - e$s12 * (a1 * b2 + a2 * b1) + e$s11 * a2 * b2) / e$det
+  keep <- vector("list", ny)
+  for (y in seq_len(ny)) {
+    j <- jy[[y]]
+    if (!length(j)) next
+    Wj <- W[, j, drop = FALSE]
+    zj <- zw[, j, drop = FALSE]
+    Q1 <- q[, j, drop = FALSE] * hs[, j, drop = FALSE]
+    Q2 <- q[, j, drop = FALSE] - Q1
+    WQ1 <- Wj * Q1
+    WQ2 <- Wj * Q2
+    C1 <- WQ1 %*% Xy[[y]]
+    C2 <- WQ2 %*% Xy[[y]]
+    Kj <- lapply(K, function(M) M[, j, drop = FALSE])
+    XWK <- lapply(Kj, function(M) (Wj * M) %*% Xy[[y]])
+    sol <- chol_band_solve(L[[y]], c(list((Wj * zj) %*% Xy[[y]], C1, C2), XWK))
+    u0 <- sol[[1]]
+    V1 <- sol[[2]]
+    V2 <- sol[[3]]
+    uK <- sol[-(1:3)]
+    e <- list(s11 = rowSums(WQ1 * Q1) + nu - rowSums(C1 * V1), s12 = rowSums(WQ1 * Q2) - rowSums(C1 * V2),
+              s22 = rowSums(WQ2 * Q2) + nu - rowSums(C2 * V2))
+    e$det <- e$s11 * e$s22 - e$s12^2
+    t1 <- rowSums(WQ1 * zj) - rowSums(C1 * u0)
+    t2 <- rowSums(WQ2 * zj) - rowSums(C2 * u0)
+    t1K <- sapply(seq_len(m), function(k) rowSums(WQ1 * Kj[[k]]) - rowSums(C1 * uK[[k]]))
+    t2K <- sapply(seq_len(m), function(k) rowSums(WQ2 * Kj[[k]]) - rowSums(C2 * uK[[k]]))
+    if (!is.matrix(t1K)) {
+      t1K <- matrix(t1K, npix)
+      t2K <- matrix(t2K, npix)
+    }
+    for (k in seq_len(m)) {
+      r[, k] <- r[, k] + rowSums(Wj * Kj[[k]] * zj) - rowSums(XWK[[k]] * u0) - gfun(e, t1K[, k], t2K[, k], t1, t2)
+      for (l in k:m) {
+        a <- rowSums(Wj * Kj[[k]] * Kj[[l]]) - rowSums(XWK[[k]] * uK[[l]]) -
+          gfun(e, t1K[, k], t2K[, k], t1K[, l], t2K[, l])
+        A[, k, l] <- A[, k, l] + a
+        if (l != k) A[, l, k] <- A[, l, k] + a
+      }
+    }
+    keep[[y]] <- list(u0 = u0, uK = uK, V1 = V1, V2 = V2, e = e, t1 = t1, t2 = t2, t1K = t1K, t2K = t2K)
+  }
+  theta <- matrix(NA_real_, npix, m)
+  Ainv <- array(NA_real_, c(npix, m, m))
+  for (i in seq_len(npix)) {
+    Ai <- A[i, , ] + diag(prec[i, ], m)
+    ch <- tryCatch(chol(Ai), error = function(err) NULL)
+    if (is.null(ch)) {
+      theta[i, ] <- mean0[i, ]
+      next
+    }
+    Ii <- chol2inv(ch)
+    theta[i, ] <- Ii %*% (r[i, ] + prec[i, ] * mean0[i, ])
+    Ainv[i, , ] <- Ii
+  }
+  dsp <- dau <- matrix(0, npix, ny)
+  g <- vector("list", ny)
+  for (y in seq_len(ny)) {
+    kp <- keep[[y]]
+    if (is.null(kp)) next
+    t1 <- kp$t1 - rowSums(theta * kp$t1K)
+    t2 <- kp$t2 - rowSums(theta * kp$t2K)
+    d1 <- (kp$e$s22 * t1 - kp$e$s12 * t2) / kp$e$det
+    d2 <- (kp$e$s11 * t2 - kp$e$s12 * t1) / kp$e$det
+    gy <- kp$u0 - kp$V1 * d1 - kp$V2 * d2
+    for (k in seq_len(m)) gy <- gy - theta[, k] * kp$uK[[k]]
+    dsp[, y] <- d1
+    dau[, y] <- d2
+    g[[y]] <- gy
+  }
+  list(theta = theta, Ainv = Ainv, dsp = dsp, dau = dau, g = g)
+}
+
+# Internal: the level part of the trend terms (index units, pixel x obs): (beta_amp x u + beta_lev) x tau,
+# with u the seasonal part of the shifted typical curve (amplitude form) and tau in decades
+trend_level <- function(beta, u, TT) {
+  (beta[, "amp"] * u + beta[, "lev"]) * TT
 }

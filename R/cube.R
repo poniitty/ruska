@@ -638,10 +638,14 @@ qa_classes <- function(block, scl_ok = c(4L, 5L, 7L), scl_uncertain = c(2L, 3L, 
   if (is.null(has_class)) has_class <- rep(TRUE, ncol(ok))
   pc <- as.logical(has_class)
   if (any(pc)) {
-    ok[, pc] <- ok[, pc] &
+    # pixels that a classified scene leaves without a classification (seen as straight bands of NA in
+    # snowman's Landsat classifications at Kilpisjarvi: 8 % of the pixels in more than half of the scenes)
+    # are judged like unclassified scenes, on SCL and the spectral tests, instead of being rejected
+    nc_px <- is.na(q$p_cloud[, pc]) & is.na(q$p_snow[, pc]) & is.na(q$p_water[, pc])
+    ok[, pc] <- ok[, pc] & (nc_px | (
       !is.na(q$p_cloud[, pc]) & q$p_cloud[, pc] <= max_p_cloud &
       !is.na(q$p_snow[, pc]) & q$p_snow[, pc] <= max_p_snow &
-      !is.na(q$p_water[, pc]) & q$p_water[, pc] <= max_p_water
+      !is.na(q$p_water[, pc]) & q$p_water[, pc] <= max_p_water))
   }
   if (!is.na(max_ndsi)) {
     if (!all(c("B03", "B11") %in% names(block$refl))) {

@@ -15,6 +15,7 @@ simulate_s2_site(
   defoliation = NULL,
   scene_noise = 0,
   rate_sd = 0,
+  trends = NULL,
   seed = 1
 )
 }
@@ -47,6 +48,11 @@ errors are in \code{truth$scenes} (\code{path}, \code{gain}).}
 every season-year the time scales of green-up and of senescence and colouring are multiplied by
 exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
 green-up 20 \% faster or slower). The factors are in \code{truth$years} (\code{spring_rate}, \code{autumn_rate}).}
+
+\item{trends}{Optional long-term linear trends (per decade, centred on the middle year), as a list with
+any of \code{gmax} (relative change of peak greenness), \code{spring} and \code{autumn} (days), each c(mean, sd):
+pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
+tr_autumn. Default NULL (none), so other sites are unchanged.}
 
 \item{seed}{Random seed.}
 }
