@@ -459,10 +459,16 @@ ruska starts from snowman's output files.
     peak in the window, year = + median departure of kept obs, SE 1.25 x 1.4826 MAD / sqrt(n); colour
     NA), typical_features() uses the baseline as their typical curve and has a `class` layer,
     extract_points() gives them `static_curves()`, site_report() `classes`.
-  - Plausibility (`qc_timing()`, fit_pixels(min_snr = 3, max_se = 10, min_obs = 3)): timing metrics NA
+  - Plausibility (`qc_timing()`, fit_pixels(min_snr = 3, max_se = 10, min_obs = 0)): timing metrics NA
     where typical amplitude < 3 x the pixel's robust residual scale (`p$rsd`, MAD of the final fit's
-    residuals), per year where SE > 10 d, or < 3 kept obs in the half of the season they describe
-    (`half_season_counts()`: before / after the year's NDVI peak; colour after it).
+    residuals), per year where SE > 10 d, optionally with < min_obs kept obs in the half of the season
+    they describe (`half_season_counts()`: before / after the year's NDVI peak; colour after it), and
+    `no_season`: gap-axis sites, typical NDVI peak < 0.3 in the last third of the window (South Alps
+    subset: 83 pixels with typical green-up doy 248-272, NDVI peak 0.12-0.19 in October; the rule
+    flags 233 px = 1.2 %, 89 % of the up_doy > 220 outliers; stage-1 peak 0.15-0.3 pixels are otherwise
+    plausible, median up_doy 176, so static_peak stays 0.15). min_obs 3 (agreed first) removed 16 / 29 %
+    of Kilpisjarvi up / down_doy and 61 % of Alps up_doy with SEs ~2 d (prior-led, not outliers; removed
+    values deviate no more from the year median than kept ones), so it is off by default.
   - Darkness (`model_rules()`, `rule_drop()`, screen_args dark_nir 0.03 / dark_vis 0.01, also in
     point_obs()): kept obs with B08 < 0.03, or B03/B05 (mARI, ARI) / B06 (PSRI) < 0.01, dropped. Alps
     subset: of 5700 obs with B08 < 0.03 the screening had kept 15, so a safety net only.

@@ -1140,7 +1140,7 @@ half_season_counts <- function(d, axis, jy_all, ref_years, npix, ny) {
 qc_timing <- function(m, u, v, years, amp_typ, rsd, n_half, settings, no_season = NULL) {
   min_snr <- if (is.null(settings$min_snr)) 3 else settings$min_snr
   max_se <- if (is.null(settings$max_se)) 10 else settings$max_se
-  min_obs <- if (is.null(settings$min_obs)) 3 else settings$min_obs
+  min_obs <- if (is.null(settings$min_obs)) 0 else settings$min_obs
   nm <- metric_layer_names(v, years, TRUE)
   if (ncol(m) != length(nm)) return(list(m = m, u = u))
   colour <- is_colour_index(v)

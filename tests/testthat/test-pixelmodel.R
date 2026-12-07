@@ -477,7 +477,10 @@ test_that("plausibility rules leave out timing without a season or data", {
   m[, grepl("_mean$|_peak$", nm)] <- 0.5
   nh <- list(spring = matrix(c(5, 1, 5), 3, 2), autumn = matrix(c(5, 5, 1), 3, 2))
   q <- ruska:::qc_timing(m, NULL, "ndvi", years, amp_typ = c(0.3, 0.3, 0.3), rsd = c(0.02, 0.02, 0.2),
-                         n_half = nh, settings = list())
+                         n_half = nh, settings = list(min_obs = 3))
+  q0 <- ruska:::qc_timing(m, NULL, "ndvi", years, amp_typ = c(0.3, 0.3, 0.3), rsd = c(0.02, 0.02, 0.2),
+                          n_half = nh, settings = list())
+  expect_equal(unname(q0$m[2, "2022_up_doy"]), 150)  # the observation rule is off by default
   expect_equal(unname(q$m[1, "2022_up_doy"]), 150)
   expect_true(is.na(q$m[2, "2022_up_doy"]))        # too few spring observations
   expect_equal(unname(q$m[2, "2022_down_doy"]), 150)

@@ -237,10 +237,14 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
   - everywhere where the typical seasonal amplitude is below 3 times the pixel's robust residual scale
     (no season to time);
   - per season-year where the metric's standard error exceeds 10 days;
-  - where the half of the season it describes has fewer than 3 kept observations (green-up and spring
-    shift before the year's NDVI peak, end of season, autumn shift and colour timing after it).
-  These are the values that otherwise "shoot" in maps; the support and data-share layers tell how much
-  of the rest is the pixel's own data.
+  - at sites with a dormant winter, for sparse pixels (typical NDVI peak below 0.3) whose typical
+    NDVI peak falls in the last third of the season window: an autumn artefact at the edge of bare
+    ground, not a season (South Alps: 1.2 % of the modelled pixels, which held 89 % of the green-up
+    dates later than day 220).
+  A rule on the number of observations in each half of the season (`min_obs`) is available but off:
+  at 3 it removed 16-29 % of the Kilpisjärvi and 61 % of the South Alps green-up dates, values with
+  standard errors of about 2 days that rest on the cluster priors rather than outliers. The support
+  and data-share layers tell how much of a value is the pixel's own data.
 
 ### Products
 

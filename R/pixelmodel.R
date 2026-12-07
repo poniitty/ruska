@@ -1356,9 +1356,14 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' @param min_snr,max_se,min_obs Plausibility rules for the timing metrics (days of year, shifts; seasonal
 #'   model): NA where the typical seasonal amplitude is below `min_snr` times the pixel's robust residual
 #'   scale (default 3: no season to time); per season-year where the metric's standard error exceeds
-#'   `max_se` days (default 10, with `n_draws` > 0); and where the half of the season it describes has
-#'   fewer than `min_obs` kept observations (default 3; green-up and spring shift before the season-year's
-#'   NDVI peak, end of season and autumn shift after it, colour timing after it). Level metrics (mean,
+#'   `max_se` days (default 10, with `n_draws` > 0); optionally where the half of the season it
+#'   describes has fewer than `min_obs` kept observations (green-up and spring shift before the
+#'   season-year's NDVI peak, end of season and autumn shift after it, colour timing after it; default
+#'   0, off: at 3 it removed 16-29 % of the Kilpisjarvi and 61 % of the South Alps green-up dates, values
+#'   with standard errors of about 2 days that rest on the cluster priors rather than outliers; the data
+#'   share layers describe that dependence). At sites with a dormant winter, the timing of sparse pixels
+#'   (typical NDVI peak < 0.3) whose typical NDVI peak falls in the last third of the season window is
+#'   left out too (an autumn artefact at the edge of bare ground, not a season). Level metrics (mean,
 #'   peak, amplitudes) are kept, and the curves themselves are unchanged. Static pixels (class 1 of
 #'   [cluster_pixels()], bare ground) get only each season-year's mean and peak (typical curve plus the
 #'   year's median departure, with standard errors from the departures' spread).
@@ -1425,7 +1430,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
                        colour_min = 0.5, colour_canopy = 0.25, colour_canopy_vars = "psri",
-                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 3,
+                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
