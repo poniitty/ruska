@@ -430,6 +430,12 @@ ruska starts from snowman's output files.
   output bytes x 2.5); `check_memmax()` lowers memmax so that (workers + 1) x memmax <= 80 % of the
   job's memory (`job_memory_gb()`: SLURM_MEM_PER_NODE / _PER_CPU, else cgroup memory.max), in
   screen_cube(), cluster_priors() and fit_pixels().
+  Alps 5 km then finished in 46 min (memmax auto 2.8, 6-row blocks, fit 21 min). Full area: season start
+  day 11 (winter gap only 30 d, lower snow-free terrain; subset 74), window season days 103-314; spring
+  shifts 2022 -14.3, 2024 +11.2, 2026 -10.6 (subset -15.3, +14.1, -10.7); 2017 level -0.13, autumn
+  -9.9 d, down_doy -20 d; colour reliable shares 0.01-0.37, red onset (doy ~205-245) before yellow
+  (~230-270), to be looked at. scene_check() flagged a January 2022 episode: it now judges only
+  scenes in the season window.
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:
