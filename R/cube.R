@@ -71,7 +71,7 @@ scl_snow_classes <- 11L
 #' @param force Rebuild even if a cube with the same scenes exists.
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @export
-build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 50, snow_prob = 10,
+build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_prob = 10,
                        max_buffer = 10, classification = c("auto", "require", "none"), ndsi_snow = 0.4,
                        out_dir = file.path(base_dir, site_name, "ruska", "cube"),
                        workers = 1, memmax = 2, force = FALSE) {
@@ -80,11 +80,14 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   img_dir <- file.path(base_dir, site_name, "imagery")
   cls_dir <- file.path(base_dir, site_name, "classifications")
 
-  st <- read_scene_table(site_name, base_dir)
+  platform <- site_platform(site_name, base_dir)
+  if (is.null(bands)) bands <- if (platform == "landsat") landsat_cube_bands else s2_cube_bands
+  st <- if (platform == "landsat") read_landsat_scene_table(site_name, base_dir) else
+    read_scene_table(site_name, base_dir)
   st <- st[st$has_image, , drop = FALSE]
   n_nocls <- sum(!st$has_class)
   if (classification == "require" && n_nocls > 0) {
-    message(n_nocls, " scene(s) without a classification left out (run snowman::classify_sentinel2())")
+    message(n_nocls, " scene(s) without a classification left out (run snowman's classifier)")
     st <- st[st$has_class, , drop = FALSE]
   } else if (classification == "auto" && n_nocls > 0) {
     message(n_nocls, " of ", nrow(st), " scene(s) have no snowman classification: they are masked with ",
@@ -94,13 +97,18 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   if (nrow(st) == 0) stop("No scenes to stack in ", img_dir, call. = FALSE)
 
   # bands of each image; scenes lacking requested bands are left out
-  bad_b <- setdiff(bands, s2_refl_bands)
+  bad_b <- setdiff(bands, if (platform == "landsat") landsat_cube_bands else s2_refl_bands)
   if (length(bad_b)) stop("Unknown bands: ", paste(bad_b, collapse = ", "), call. = FALSE)
   # each image is opened once; its layers are then subset without reopening the file
   imgs <- lapply(file.path(img_dir, st$file), terra::rast)
-  lnames <- lapply(seq_along(imgs), function(k) s2_layer_names(imgs[[k]], st$file[k]))
+  lnames <- lapply(seq_along(imgs), function(k) {
+    if (platform == "landsat") landsat_layer_names(imgs[[k]], st$satid[k]) else
+      s2_layer_names(imgs[[k]], st$file[k])
+  })
   need <- unique(c(bands, "SCL", if (!is.na(ndsi_snow)) c("B03", "B08", "B11")))
-  lacks <- vapply(lnames, function(nm) !all(need %in% nm), logical(1))
+  lacks <- vapply(seq_along(lnames), function(k) {
+    !all(need %in% image_bands(lnames[[k]], platform, st$satid[k]))
+  }, logical(1))
   if (any(lacks)) {
     message(sum(lacks), " scene(s) left out: their images lack some of the bands ",
             paste(need, collapse = ", "), " (download them with bands = \"all\")")
@@ -124,6 +132,7 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   # an existing cube with the same scenes and settings is reused
   settings <- list(format = cube_format, bands = bands, cloud_prob = cloud_prob, snow_prob = snow_prob,
                    max_buffer = max_buffer, classification = classification, ndsi_snow = ndsi_snow)
+  if (platform == "landsat") settings$platform <- platform
   if (!force && file.exists(file.path(out_dir, "cube.rds"))) {
     old <- open_cube(out_dir)
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
@@ -151,6 +160,7 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   stats <- future.apply::future_lapply(seq_len(nrow(st)), function(k) {
     if (par_w) worker_setup()
     scene_masks(img_file = img_files[k], lnames = lnames[[k]], offset = st$offset[k],
+                platform = platform, satid = st$satid[k],
                 cls_file = if (has_cls[k]) cls_files[k] else NA_character_, ndsi_snow = ndsi_snow,
                 out_cloud = dist_files[k, "cloud"], out_snow = dist_files[k, "snow"],
                 cloud_prob = cloud_prob, snow_prob = snow_prob, max_buffer = max_buffer)
@@ -161,7 +171,8 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   # 2. all variables in one pass over blocks of rows: every image is read once per block (all its
   # layers at once) and the block is written to all the output files. Restacking variable by variable
   # would read every image once per variable.
-  stack_cube(imgs = imgs, lnames = lnames, cls_files = cls_files, has_cls = has_cls,
+  stack_cube(imgs = imgs, lnames = lnames, platform = platform, satid = st$satid,
+             cls_files = cls_files, has_cls = has_cls,
              dist_files = dist_files, keys = st$key, bands = bands, tmpl = tmpl, out_dir = out_dir,
              memmax = memmax, wopt = wopt)
   message("Cube variables written: ", nrow(st), " scenes")
@@ -181,7 +192,8 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   scenes <- data.frame(
     layer = seq_len(nrow(st)), key = st$key, file = st$file, date = st$date, time = st$time,
     year = as.integer(format(st$date, "%Y")), doy = as.integer(format(st$date, "%j")),
-    sensor = "S2", satid = st$satid, tile = st$tile, relative_orbit = st$RELATIVE_ORBIT,
+    sensor = if (platform == "landsat") landsat_instrument(st$satid) else "S2", satid = st$satid,
+    tile = st$tile, relative_orbit = st$RELATIVE_ORBIT,
     sun_elevation = st$SUN_ELEVATION, sun_azimuth = st$SUN_AZIMUTH,
     baseline = st$PROCESSING_BASELINE, offset = st$offset, has_class = st$has_class,
     valid_fraction = stats$n_valid / n_cells,
@@ -191,7 +203,7 @@ build_cube <- function(site_name, base_dir, bands = s2_cube_bands, cloud_prob = 
   )
   utils::write.csv(scenes, file.path(out_dir, "scenes.csv"), row.names = FALSE)
   meta <- list(
-    ruska_version = as.character(utils::packageVersion("ruska")), created = Sys.time(),
+    ruska_version = as.character(utils::packageVersion("ruska")), created = Sys.time(), platform = platform,
     site_name = site_name, base_dir = normalizePath(base_dir), settings = settings,
     variables = c(bands, "SCL", "p_cloud", "p_snow", "p_water", "dist_cloud", "dist_snow"),
     nrow = terra::nrow(tmpl), ncol = terra::ncol(tmpl), crs = terra::crs(tmpl),
@@ -222,7 +234,7 @@ cube_gdal_options <- function() {
 }
 
 # Internal: writes all cube variables in one pass over blocks of rows
-stack_cube <- function(imgs, lnames, cls_files, has_cls, dist_files, keys, bands, tmpl, out_dir, memmax, wopt) {
+stack_cube <- function(imgs, lnames, platform = "sentinel2", satid = NA, cls_files, has_cls, dist_files, keys, bands, tmpl, out_dir, memmax, wopt) {
   ns <- length(imgs)
   nc <- terra::ncol(tmpl)
   nr <- terra::nrow(tmpl)
@@ -249,8 +261,8 @@ stack_cube <- function(imgs, lnames, cls_files, has_cls, dist_files, keys, bands
     mats <- lapply(vars, function(v) matrix(NA_integer_, ncell, ns))
     names(mats) <- vars
     for (k in seq_len(ns)) {
-      v <- terra::values(imgs[[k]], row = r0, nrows = nrw, mat = TRUE)
-      for (b in c(bands, "SCL")) mats[[b]][, k] <- as.integer(v[, match(b, lnames[[k]])])
+      v <- image_values(imgs[[k]], lnames[[k]], c(bands, "SCL"), platform, satid[k], r0, nrw)
+      for (b in c(bands, "SCL")) mats[[b]][, k] <- as.integer(v[, b])
       if (has_cls[k]) {
         cv <- terra::values(cls[[k]], row = r0, nrows = nrw, mat = TRUE)
         for (j in seq_along(prob_vars)) mats[[names(prob_vars)[j]]][, k] <- as.integer(cv[, j])
@@ -268,12 +280,12 @@ stack_cube <- function(imgs, lnames, cls_files, has_cls, dist_files, keys, bands
 
 # Internal: cloud and snow distance layers of one scene, written to out_cloud / out_snow.
 # Returns the numbers of valid, cloud and snow pixels.
-scene_masks <- function(img_file, lnames, offset, cls_file, out_cloud, out_snow, cloud_prob, snow_prob,
+scene_masks <- function(img_file, lnames, offset, platform = "sentinel2", satid = NA, cls_file, out_cloud, out_snow, cloud_prob, snow_prob,
                         max_buffer, ndsi_snow = NA) {
   img <- terra::rast(img_file)
   spectral <- !is.na(ndsi_snow)
   lyr <- c("SCL", if (spectral) c("B03", "B08", "B11"))
-  v <- terra::values(img[[match(lyr, lnames)]], mat = TRUE)   # one read for all layers needed
+  v <- image_values(img, lnames, lyr, platform, satid)   # one read for all layers needed
   scl <- v[, 1]
   valid <- !is.na(scl) & scl != 0
   cloud <- valid & scl %in% scl_cloud_classes
@@ -684,7 +696,7 @@ qa_weights <- function(block, uncertain = FALSE, ...) {
 #'   `weight` is 1 for clear observations (before screening) and, after screening, 1 for the kept ones
 #'   (`screen` 1 or 2).
 #' @export
-pixel_series <- function(cube, x = NULL, y = NULL, cell = NULL, indices = default_indices(), ...) {
+pixel_series <- function(cube, x = NULL, y = NULL, cell = NULL, indices = default_indices(cube), ...) {
   cube <- open_cube(cube)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
   if (is.null(cell)) {

@@ -9,7 +9,7 @@ pixel_series(
   x = NULL,
   y = NULL,
   cell = NULL,
-  indices = default_indices(),
+  indices = default_indices(cube),
   ...
 )
 }

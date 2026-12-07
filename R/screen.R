@@ -94,7 +94,7 @@ signature_codes <- c(11L, 12L, 15L)
 #' @param force Screen again even if the screening exists.
 #' @return The cube, invisibly.
 #' @export
-screen_cube <- function(cube, indices = default_indices(), k = 36, lambda = 0.03, kappa = 3, window = 20,
+screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
                         water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
@@ -578,8 +578,8 @@ box_sum3 <- function(a, r, rows = NULL) {
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param n_clusters Number of clusters (default 12).
-#' @param vars Variables whose baselines describe the pixels (default NDVI, NDMI, PSRI, mARI; must
-#'   have been fitted in [screen_cube()]).
+#' @param vars Variables whose baselines describe the pixels (default those of NDVI, NDMI, PSRI and mARI that were
+#'   fitted in [screen_cube()]; Landsat: NDVI and NDMI).
 #' @param n_doy Number of days in the grid (default 12).
 #' @param min_kept Pixels with fewer kept observations get no cluster (default 20).
 #' @param n_sample Number of pixels for the k-means fit (default 20000).
@@ -589,11 +589,12 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the cube
 #'   directory (the centres and the grid of days in `clusters.rds`).
 #' @export
-cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri", "mari"), n_doy = 12,
+cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,
                            weak_rel = 0.2) {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
+  if (is.null(vars)) vars <- intersect(c("ndvi", "ndmi", "psri", "mari"), ss$fit_vars)
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   sc <- utils::read.csv(file.path(cube$dir, "screen_scenes.csv"))

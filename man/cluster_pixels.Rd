@@ -7,7 +7,7 @@
 cluster_pixels(
   cube,
   n_clusters = 12,
-  vars = c("ndvi", "ndmi", "psri", "mari"),
+  vars = NULL,
   n_doy = 12,
   min_kept = 20,
   n_sample = 20000,
@@ -22,8 +22,8 @@ cluster_pixels(
 
 \item{n_clusters}{Number of clusters (default 12).}
 
-\item{vars}{Variables whose baselines describe the pixels (default NDVI, NDMI, PSRI, mARI; must
-have been fitted in \code{\link[=screen_cube]{screen_cube()}}).}
+\item{vars}{Variables whose baselines describe the pixels (default those of NDVI, NDMI, PSRI and mARI that were
+fitted in \code{\link[=screen_cube]{screen_cube()}}; Landsat: NDVI and NDMI).}
 
 \item{n_doy}{Number of days in the grid (default 12).}
 

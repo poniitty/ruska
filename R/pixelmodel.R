@@ -554,7 +554,7 @@ limit_gdal_cache <- function(mb = 256) {
 #'   rates, spring and autumn rate), with scene offsets `offset` (cluster x scene, in the units of the
 #'   level curves) and `scene_var` (scene error variance per cluster), and the settings.
 #' @export
-cluster_priors <- function(cube, vars = default_indices(), k = 48, k_level = 24, lambda = 3, mu = 0.01,
+cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level = 24, lambda = 3, mu = 0.01,
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, rates = FALSE, rate_sd = 0.3, timing_scenes = 1,
                            cluster_scenes = 3,

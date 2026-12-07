@@ -7,7 +7,7 @@
 build_cube(
   site_name,
   base_dir,
-  bands = s2_cube_bands,
+  bands = NULL,
   cloud_prob = 50,
   snow_prob = 10,
   max_buffer = 10,

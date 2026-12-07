@@ -6,7 +6,7 @@
 \usage{
 screen_cube(
   cube,
-  indices = default_indices(),
+  indices = default_indices(cube),
   k = 36,
   lambda = 0.03,
   kappa = 3,
