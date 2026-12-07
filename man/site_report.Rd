@@ -34,7 +34,7 @@ are flagged as data-poor (default 5).}
 }
 \value{
 A \code{ruska_report} (list): \code{site} (key facts), \code{years} (one row per season-year), \code{clusters}
-(one row per cluster), \code{shifts} (cluster shifts per season-year), \code{convergence} (largest change of the
+(one row per cluster), \code{classes} (shares of water, static, weak, seasonal and flexible pixels), \code{shifts} (cluster shifts per season-year), \code{convergence} (largest change of the
 landscape's spring and autumn shifts and of any cluster's shift in every pass), \code{screening} (outcome shares) and \code{warnings}. Printing it shows the key facts
 and the warnings; the plots are written to \code{dir}.
 }

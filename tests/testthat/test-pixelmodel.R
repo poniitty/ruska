@@ -275,7 +275,9 @@ test_that("experimental rates and scene offsets run through the priors and the p
   expect_true(all(abs(pr$timing$ndvi[, , 3:4]) < 1))
   suppressMessages(fit_pixels(cb, max_cells = 100, n_draws = 5))
   m <- terra::rast(file.path(d, "metrics_ndvi.tif"))
-  expect_true(all(is.finite(terra::values(m[["2021_up_doy"]])[terra::values(terra::rast(file.path(d, "support.tif"))[["2021_n"]]) > 3])))
+  # with enough data the green-up date is defined (the plausibility rules may leave out a few pixels)
+  up <- terra::values(m[["2021_up_doy"]])[terra::values(terra::rast(file.path(d, "support.tif"))[["2021_n"]]) > 3]
+  expect_gt(mean(is.finite(up)), 0.8)
   pf <- pixel_fit(cb, cell = 50)
   expect_true(all(is.finite(pf$curves$fitted)))
   r <- site_report(cb, dir = NULL, screening = FALSE, sample = 200)
@@ -432,4 +434,57 @@ test_that("peak day and end of season are left out where the season is weak (eve
   expect_true("typical_ndvi_rel_amp" %in% names(mr))
   ra <- terra::values(mr[["typical_ndvi_rel_amp"]])
   expect_true(all(ra[is.finite(ra)] > 0 & ra[is.finite(ra)] < 1))
+})
+
+test_that("bare ground is static: level metrics only, no timing, no part in the priors", {
+  cls0 <- terra::values(terra::rast(file.path(test_cube$dir, "class.tif"), lyrs = 1))[, 1]
+  p <- test_truth$pixels
+  # vegetation is never static (the synthetic "barren" type is sparse vegetation, NDVI peak ~0.26)
+  expect_lt(mean(cls0[p$type %in% c("birch_forest", "heath", "meadow")] == 1, na.rm = TRUE), 0.02)
+  expect_true(all(cls0[p$type == "lake"] == 0))
+  # with a higher threshold the barren pixels become static
+  d <- file.path(tempdir(), "ruska_static_cube")
+  dir.create(d, showWarnings = FALSE)
+  file.copy(list.files(test_cube$dir, full.names = TRUE, pattern = "\\.(tif|rds|csv)$"), d, overwrite = TRUE)
+  cb <- open_cube(d)
+  suppressMessages(cluster_pixels(cb, n_clusters = 3, n_sample = 1000, static_peak = 0.3))
+  cls <- terra::values(terra::rast(file.path(d, "class.tif"), lyrs = 1))[, 1]
+  expect_gt(mean(cls[p$type == "barren"] == 1, na.rm = TRUE), 0.8)
+  cl <- terra::values(terra::rast(file.path(d, "cluster.tif")))[, 1]
+  st <- !is.na(cls) & cls == 1
+  expect_true(all(is.na(cl[st])))
+  suppressMessages(cluster_priors(cb, max_cells = 100, passes = 3))
+  suppressMessages(fit_pixels(cb, max_cells = 100, n_draws = 5))
+  m <- terra::values(terra::rast(file.path(d, "metrics_ndvi.tif")))
+  expect_true(all(is.finite(m[st, "2022_mean"])))
+  expect_true(all(is.finite(m[st, "2022_peak"])))
+  expect_true(all(is.na(m[st, "2022_up_doy"])))
+  expect_true(all(is.na(m[st, "2022_spring_shift"])))
+  # the level follows the observations: the year's peak near the observed values
+  expect_lt(max(abs(m[st, "2022_peak"] - m[st, "typical_peak"])), 0.1)
+  mc <- terra::values(terra::rast(file.path(d, "metrics_psri.tif")))
+  expect_true(all(is.na(mc[st, "2022_amp"])))
+  u <- terra::values(terra::rast(file.path(d, "uncertainty_ndvi.tif")))
+  expect_gt(mean(is.finite(u[st, "2022_mean_se"])), 0.8)
+  # the vegetation keeps its timing
+  expect_gt(mean(is.finite(m[!st & p$type != "lake", "2022_up_doy"])), 0.8)
+})
+
+test_that("plausibility rules leave out timing without a season or data", {
+  years <- 2021:2022
+  nm <- ruska:::metric_layer_names("ndvi", years)
+  m <- matrix(150, 3, length(nm), dimnames = list(NULL, nm))
+  m[, grepl("_mean$|_peak$", nm)] <- 0.5
+  nh <- list(spring = matrix(c(5, 1, 5), 3, 2), autumn = matrix(c(5, 5, 1), 3, 2))
+  q <- ruska:::qc_timing(m, NULL, "ndvi", years, amp_typ = c(0.3, 0.3, 0.3), rsd = c(0.02, 0.02, 0.2),
+                         n_half = nh, settings = list())
+  expect_equal(unname(q$m[1, "2022_up_doy"]), 150)
+  expect_true(is.na(q$m[2, "2022_up_doy"]))        # too few spring observations
+  expect_equal(unname(q$m[2, "2022_down_doy"]), 150)
+  expect_true(all(is.na(q$m[3, grepl("_doy$|_shift$", nm)])))   # amplitude below 3 residual scales
+  expect_equal(unname(q$m[3, "2022_mean"]), 0.5)
+  q2 <- ruska:::qc_timing(m, NULL, "ndvi", years, amp_typ = rep(0.3, 3), rsd = rep(0.02, 3), n_half = nh,
+                          settings = list(), no_season = c(TRUE, FALSE, FALSE))
+  expect_true(all(is.na(q2$m[1, grepl("_doy$|_shift$", nm)])))
+  expect_equal(unname(q2$m[1, "2021_peak"]), 0.5)
 })

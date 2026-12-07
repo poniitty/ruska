@@ -479,11 +479,13 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
         p$gc <- chol_band_solve(Lc, list((W * zr) %*% Xc))[[1]]
         rm(evc, Pc, zr, Lc)
       }
-      # residuals and predictions at the final shifts (not linearised)
-      if (!last || keep_pred) {
+      # residuals and predictions at the final shifts (not linearised); in the last round also the
+      # pixel's robust residual scale (index units), for the plausibility rules of the metrics
+      {
         ev <- cyclic_eval(typ_v, doy - sh, deriv = FALSE)
         own <- own_curve(p, Xc, Xy, jy, npix, nc)
         pv <- ev$val + sc * (p$b * P + own)
+        if (last) p$rsd <- sc * row_mad((yv - pv) / sc, W > 0)
         if (!last) {
           e <- (yv - pv) / sc
           e[!is.finite(e)] <- 0
@@ -651,6 +653,14 @@ sd_draws <- function(a) {
   out <- sqrt(v)
   out[n < dm[3] / 2] <- NA
   matrix(out, dm[1], dm[2])
+}
+
+# Internal: 1.4826 x median absolute value of every row's kept entries (NA with fewer than 3)
+row_mad <- function(e, keep) {
+  vapply(seq_len(nrow(e)), function(i) {
+    x <- e[i, keep[i, ] & is.finite(e[i, ])]
+    if (length(x) < 3) NA_real_ else 1.4826 * stats::median(abs(x))
+  }, numeric(1))
 }
 
 # Internal: robust noise scale of every row's kept entries (columns in time order), from the differences
@@ -1061,7 +1071,167 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
   if (!is.null(unc)) for (v in setdiff(vars, vars[vapply(vars, is_colour_index, TRUE)])) {
     unc[[v]] <- mask_low_season(unc[[v]], rel, settings$min_rel_amp, rep(uncertainty_names(v), ny))
   }
+  # plausibility rules (timing metrics without enough signal or data set NA) and the static pixels
+  n_half <- half_season_counts(d, axis, jy_all = if (length(d$cols)) jy else NULL, ref_s$years, npix, ny)
+  # no growing season: at sites with a dormant (unobserved) winter, a sparse pixel (typical NDVI peak
+  # < 0.3) whose typical NDVI peak falls in the last third of the season window has an autumn artefact
+  # (wet ground, low sun, shadow at the edge of bare ground), not a season: South Alps, NDVI peak
+  # 0.12-0.19 in October, "green-up" in September; its timing is left out (all indices)
+  no_season <- rep(FALSE, npix)
+  if ("ndvi" %in% vars && identical(axis$rule, "gap")) {
+    mn <- metrics[["ndvi"]]
+    nmn <- metric_layer_names("ndvi", years, TRUE)
+    if (ncol(mn) == length(nmn)) {
+      pd <- mn[, match("typical_peak_doy", nmn)]
+      ps <- ((pd - axis$start_doy) %% 365) + 1
+      no_season <- !is.na(ps) & ps > axis$window[1] + 2 / 3 * diff(axis$window) &
+        !is.na(mn[, match("typical_peak", nmn)]) & mn[, match("typical_peak", nmn)] < 0.3
+    }
+  }
+  for (v in vars) {
+    p <- if (!is.null(fit)) fit$par[[v]] else NULL
+    tv <- if (!is.null(p)) cyclic_eval(p$typ, Dg, deriv = FALSE)$val else NULL
+    amp_typ <- if (!is.null(tv)) apply(tv, 1, max) - apply(tv, 1, min) else rep(NA_real_, npix)
+    rsd <- if (!is.null(p) && !is.null(p$rsd)) p$rsd else rep(NA_real_, npix)
+    q <- qc_timing(metrics[[v]], if (!is.null(unc)) unc[[v]], v, years, amp_typ, rsd, n_half, settings,
+                   no_season = no_season)
+    metrics[[v]] <- q$m
+    if (!is.null(unc)) unc[[v]] <- q$u
+  }
+  if (any(d$static)) {
+    st <- static_metrics(d, ss, axis, sg, vars, years, if (length(d$cols)) jy else NULL)
+    for (v in vars) {
+      metrics[[v]][d$static, ] <- st$metrics[[v]]
+      coef[[v]][d$static, ] <- NA
+      if (!is.null(unc)) unc[[v]][d$static, ] <- st$unc[[v]]
+    }
+    support[d$static, ] <- st$support
+    drops[d$static, ] <- NA
+  }
   list(metrics = metrics, coef = coef, support = support, drops = drops, uncertainty = unc, read_s = t_read)
+}
+
+# Internal: kept observations in the season window per pixel-year before and after the season-year's
+# NDVI peak (ref_years: season day of the peak per pixel, per year): list(spring, autumn), pixel x year
+half_season_counts <- function(d, axis, jy_all, ref_years, npix, ny) {
+  sp <- au <- matrix(0, npix, ny)
+  if (is.null(jy_all)) return(list(spring = sp, autumn = au))
+  s_obs <- axis$s[d$cols]
+  for (y in seq_len(ny)) {
+    j <- jy_all[[y]]
+    j <- j[s_obs[j] >= axis$window[1] & s_obs[j] <= axis$window[2]]
+    if (!length(j)) next
+    kept <- d$w[, j, drop = FALSE] > 0
+    before <- outer(ref_years[[y]], s_obs[j], ">=")
+    sp[, y] <- rowSums(kept & before)
+    au[, y] <- rowSums(kept & !before)
+  }
+  list(spring = sp, autumn = au)
+}
+
+# Internal: plausibility rules for the timing metrics of one variable (metrics m, uncertainties u, in the
+# layer order of metrics_<v>.tif and uncertainty_<v>.tif). Timing metrics (days and shifts) are set NA
+# (1) everywhere where the typical seasonal amplitude is below settings$min_snr x the pixel's robust
+# residual scale (no season to time); (2) per season-year where their standard error exceeds
+# settings$max_se days (with posterior draws); (3) per season-year where the half of the season they
+# describe has fewer than settings$min_obs kept observations (green-up and spring shift: before the
+# NDVI peak; end of season and autumn shift: after it; colour timing: after it; others: in all); also
+# everywhere for the pixels marked `no_season`. Level metrics (mean, peak, amplitudes) are kept.
+qc_timing <- function(m, u, v, years, amp_typ, rsd, n_half, settings, no_season = NULL) {
+  min_snr <- if (is.null(settings$min_snr)) 3 else settings$min_snr
+  max_se <- if (is.null(settings$max_se)) 10 else settings$max_se
+  min_obs <- if (is.null(settings$min_obs)) 3 else settings$min_obs
+  nm <- metric_layer_names(v, years, TRUE)
+  if (ncol(m) != length(nm)) return(list(m = m, u = u))
+  colour <- is_colour_index(v)
+  is_time <- grepl("_doy$|_shift$|_days$", nm)
+  weak <- is.finite(amp_typ) & is.finite(rsd) & amp_typ < min_snr * rsd
+  if (!is.null(no_season)) weak <- weak | no_season
+  if (any(weak)) m[weak, is_time] <- NA
+  un <- if (!is.null(u)) uncertainty_names(v)
+  for (y in seq_along(years)) {
+    pre <- paste0(years[y], "_")
+    yc <- startsWith(nm, pre) & is_time
+    if (!any(yc)) next
+    nsp <- n_half$spring[, y]
+    nau <- n_half$autumn[, y]
+    for (i in which(yc)) {
+      b <- sub(pre, "", nm[i], fixed = TRUE)
+      need <- if (colour) nau else if (b %in% c("up_doy", "spring_shift")) nsp else
+        if (b %in% c("down_doy", "autumn_shift")) nau else nsp + nau
+      bad <- need < min_obs
+      if (!is.null(u) && max_se > 0) {
+        se_col <- which(paste0(pre, un) == paste0(nm[i], "_se"))
+        if (length(se_col)) bad <- bad | (!is.na(u[, se_col]) & u[, se_col] > max_se)
+      }
+      m[bad, i] <- NA
+    }
+  }
+  if (!is.null(u)) {
+    # an uncertainty without its metric is dropped too
+    unm <- as.vector(t(outer(years, un, paste, sep = "_")))
+    for (i in seq_along(unm)) {
+      j <- match(sub("_se$", "", unm[i]), nm)
+      if (!is.na(j) && grepl("_se$", unm[i])) u[is.na(m[, j]), i] <- NA
+    }
+  }
+  list(m = m, u = u)
+}
+
+# Internal: metrics of the static pixels of a block (class 1, bare ground): per variable the typical
+# (stage-1) curve's mean and peak in the season window, and per season-year these plus the year's median
+# departure of the kept observations in the window (no departure without observations); standard errors
+# 1.25 x 1.4826 MAD / sqrt(n). Other metrics NA (colour indices all NA).
+static_metrics <- function(d, ss, axis, sg, vars, years, jy_all, timing = TRUE) {
+  st <- d$static
+  ns <- sum(st)
+  ny <- length(years)
+  doy_g <- season_doy(sg, axis$start_doy)
+  so <- d$static_obs
+  s_obs <- if (length(d$cols)) axis$s[d$cols] else numeric(0)
+  support <- matrix(0, ns, ny)
+  jw <- lapply(seq_len(ny), function(y) {
+    if (is.null(jy_all)) return(integer(0))
+    j <- jy_all[[y]]
+    j[s_obs[j] >= axis$window[1] & s_obs[j] <= axis$window[2]]
+  })
+  if (!is.null(so)) for (y in seq_len(ny)) if (length(jw[[y]])) support[, y] <- rowSums(so$w[, jw[[y]], drop = FALSE] > 0)
+  metrics <- unc <- list()
+  for (v in vars) {
+    nm <- metric_layer_names(v, years, timing)
+    m <- matrix(NA_real_, ns, length(nm))
+    un <- as.vector(t(outer(years, uncertainty_names(v), paste, sep = "_")))
+    u <- matrix(NA_real_, ns, length(un))
+    if (!(timing && is_colour_index(v))) {
+      cf <- d$bv[st, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+      tv <- predict_baseline(cf, doy_g)
+      t_mean <- rowMeans(tv)
+      t_peak <- apply(tv, 1, max)
+      m[, match("typical_mean", nm)] <- t_mean
+      m[, match("typical_peak", nm)] <- t_peak
+      sc <- d$bv[st, paste0(v, "_scale")]
+      for (y in seq_len(ny)) {
+        off <- rep(0, ns)
+        se <- rep(NA_real_, ns)
+        if (!is.null(so) && length(jw[[y]])) {
+          zz <- so$z[[v]][, jw[[y]], drop = FALSE] * sc
+          ww <- so$w[, jw[[y]], drop = FALSE] > 0
+          for (i in which(rowSums(ww) > 0)) {
+            x <- zz[i, ww[i, ]]
+            off[i] <- stats::median(x)
+            if (length(x) >= 3) se[i] <- 1.25 * 1.4826 * stats::median(abs(x - off[i])) / sqrt(length(x))
+          }
+        }
+        m[, match(paste0(years[y], "_mean"), nm)] <- t_mean + off
+        m[, match(paste0(years[y], "_peak"), nm)] <- t_peak + off
+        iu <- match(paste0(years[y], c("_mean_se", "_peak_se")), un)
+        for (j in iu[!is.na(iu)]) u[, j] <- se
+      }
+    }
+    metrics[[v]] <- m
+    unc[[v]] <- u
+  }
+  list(metrics = metrics, unc = unc, support = support)
 }
 
 # Internal: per season-year layer names of the uncertainty output of a variable (with timing)

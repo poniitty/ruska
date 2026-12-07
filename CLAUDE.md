@@ -436,6 +436,41 @@ ruska starts from snowman's output files.
   -9.9 d, down_doy -20 d; colour reliable shares 0.01-0.37, red onset (doy ~205-245) before yellow
   (~230-270), to be looked at. scene_check() flagged a January 2022 episode: it now judges only
   scenes in the season window.
+- Static class, snow rule, plausibility and darkness rules (2026-12-07; maintainer: melt_median speckle
+  and holes on rock / in shadow, "shooting" outliers, non-vegetated areas):
+  - Melt-out speckle cause: snow_dates() searched melt-out only up to the pixel's stage-1 NDVI peak; on
+    rock / in shadow that peak falls anywhere, so the window ended under snow (holes) or a false
+    snow-free observation (shadowed snow) gave an early date; plus medians of a single year. Now
+    `snow_free_season()`: the season-year's longest snow-free run (days spanned, ties by count) after
+    `drop_ephemeral()` (lone snow, +-10 d) and `drop_snow_episodes()` (<= 2 snow obs between snow-free
+    runs of >= 2 obs, runs <= 20 d apart; a single snow-free obs is no run); dark obs (B08 < 0.03)
+    unknown; flag 3 = bracket > `max_bracket` 30 d (not dated); melt_median needs `min_years` 3. Alps
+    subset: changes only on bare pixels (|diff| > 15 d: 1.3 % of peak NDVI < 0.2, 0.1 % elsewhere),
+    late outliers (doy 280-300) gone; Kilpisjarvi subset identical (median |diff| 0); 12 % of Alps
+    pixel-years flag 3 (one orbit, cloudy springs).
+  - Class (`cluster_pixels()`, class.tif layers class / class_stage1): 0 water, 1 static (stage-1 NDVI
+    peak in the window < `static_peak` 0.15, or amplitude < `static_amp` 0.04 with peak < 0.25), 2 weak
+    (relative amplitude < 0.2), 3 seasonal; `update_class_flexible()` at the end of fit_pixels() marks
+    flexible clusters 4. An snr rule with the stage-1 scale (inflated) would have marked 18 % of the
+    vegetated Kilpisjarvi subset (amp / scale < 3; < 2: 0.7 %), so absolute NDVI. Alps subset 12 %
+    static (the bare centre), Kilpisjarvi 0; synthetic "barren" has NDVI peak ~0.26 (sparse vegetation),
+    so the test raises static_peak to 0.3. Static pixels: no cluster, weights 0 in pm_block_data()
+    (their obs kept in d$static_obs), metrics from `static_metrics()` (typical = stage-1 baseline mean /
+    peak in the window, year = + median departure of kept obs, SE 1.25 x 1.4826 MAD / sqrt(n); colour
+    NA), typical_features() uses the baseline as their typical curve and has a `class` layer,
+    extract_points() gives them `static_curves()`, site_report() `classes`.
+  - Plausibility (`qc_timing()`, fit_pixels(min_snr = 3, max_se = 10, min_obs = 3)): timing metrics NA
+    where typical amplitude < 3 x the pixel's robust residual scale (`p$rsd`, MAD of the final fit's
+    residuals), per year where SE > 10 d, or < 3 kept obs in the half of the season they describe
+    (`half_season_counts()`: before / after the year's NDVI peak; colour after it).
+  - Darkness (`model_rules()`, `rule_drop()`, screen_args dark_nir 0.03 / dark_vis 0.01, also in
+    point_obs()): kept obs with B08 < 0.03, or B03/B05 (mARI, ARI) / B06 (PSRI) < 0.01, dropped. Alps
+    subset: of 5700 obs with B08 < 0.03 the screening had kept 15, so a safety net only.
+  - Terrain shadow: no DEM correction. `inst/scripts/shadow_check.R`: cos(i) from the DEM and the scene's
+    sun angles for the kept obs of a point sample, standardised residuals by cos(i) class and index; run
+    it on Roihu with snowman's DEM before deciding on a DEM rule (cost estimate: horizon angles for 36
+    azimuths over a buffered 30 m DEM, seconds to minutes per site; the DEM must reach ~10 km beyond
+    the site for cast shadows at low sun).
 - `site_report()`: per season-year table (scenes, support, landscape shifts, info, determined, cluster
   spread, level, metric anomalies, data shares, SEs, drops), clusters, convergence per pass (landscape
   spring/autumn, clusters), screening shares, plain-language warnings and PNGs in `report/`. Kilpisjarvi:

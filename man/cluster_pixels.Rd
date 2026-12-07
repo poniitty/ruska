@@ -11,7 +11,10 @@ cluster_pixels(
   n_doy = 12,
   min_kept = 20,
   n_sample = 20000,
-  seed = 1
+  seed = 1,
+  static_peak = 0.15,
+  static_amp = 0.04,
+  weak_rel = 0.2
 )
 }
 \arguments{
@@ -29,6 +32,10 @@ have been fitted in \code{\link[=screen_cube]{screen_cube()}}).}
 \item{n_sample}{Number of pixels for the k-means fit (default 20000).}
 
 \item{seed}{Random seed.}
+
+\item{static_peak, static_amp}{NDVI thresholds of the static class (see Details).}
+
+\item{weak_rel}{Relative NDVI amplitude below which a pixel's season is weak.}
 }
 \value{
 A SpatRaster with the cluster of every pixel, also written to \code{cluster.tif} in the cube
@@ -40,4 +47,18 @@ variables are evaluated on a grid of days covering the season with observations,
 variable, and clustered with k-means on a sample of pixels; every pixel is then assigned to the
 nearest cluster centre. The clusters come from the imagery alone (no climate or land cover data),
 and serve as the landscape-level priors of the pixel models.
+}
+\details{
+Before clustering, every pixel gets a class, written to \code{class.tif} (0 water, 1 static, 2 weak
+season, 3 seasonal; \code{\link[=fit_pixels]{fit_pixels()}} marks the pixels of flexible clusters 4). Static pixels (bare rock,
+scree, glacier, bare soil) have a typical (stage-1) NDVI peak below \code{static_peak} in the season
+window, or a seasonal NDVI amplitude below \code{static_amp} with a peak below 0.25. They get no cluster,
+take no part in the cluster priors and are not modelled dynamically: \code{\link[=fit_pixels]{fit_pixels()}} gives them each
+season-year's mean and peak from their typical curve and the year's median departure, and no timing
+or colour metrics, so the level maps stay complete while noisy curves of bare ground (often in deep
+shadow) do not produce timing values. The rule uses absolute NDVI values, not a signal-to-noise
+ratio of the stage-1 fit, whose residual scale is inflated by the blurred baselines (at Kilpisjarvi a
+ratio of 3 would have marked 18 \% of vegetated pixels static). Weak season (evergreen, sparse
+vegetation): relative amplitude (peak - minimum) / peak below \code{weak_rel}; it is the same rule as
+\code{fit_pixels(min_rel_amp = )}, which leaves out their peak and end dates.
 }

@@ -175,7 +175,10 @@ NULL for all): cluster averages need far fewer pixels than the landscape has.}
 \code{low_sun_blue}: sun elevation (degrees, default 20; 0 switches it off) below which observations with
 blue above red (B02 > B04) are dropped. With a low sun Sen2Cor often leaves blue too high over
 snow-free ground; PSRI then falls 2-3 residual scales below normal (Varanger, late autumn) and the
-colour curves dive at the end of the season.}
+colour curves dive at the end of the season. \code{dark_nir} (default 0.03) and \code{dark_vis} (default
+0.01): observations darker than this in the near infrared (B08), or for the colour indices in the
+bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ratio indices are
+unstable); 0 switches either off.}
 
 \item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).}
 

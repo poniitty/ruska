@@ -563,6 +563,19 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' nearest cluster centre. The clusters come from the imagery alone (no climate or land cover data),
 #' and serve as the landscape-level priors of the pixel models.
 #'
+#' Before clustering, every pixel gets a class, written to `class.tif` (0 water, 1 static, 2 weak
+#' season, 3 seasonal; [fit_pixels()] marks the pixels of flexible clusters 4). Static pixels (bare rock,
+#' scree, glacier, bare soil) have a typical (stage-1) NDVI peak below `static_peak` in the season
+#' window, or a seasonal NDVI amplitude below `static_amp` with a peak below 0.25. They get no cluster,
+#' take no part in the cluster priors and are not modelled dynamically: [fit_pixels()] gives them each
+#' season-year's mean and peak from their typical curve and the year's median departure, and no timing
+#' or colour metrics, so the level maps stay complete while noisy curves of bare ground (often in deep
+#' shadow) do not produce timing values. The rule uses absolute NDVI values, not a signal-to-noise
+#' ratio of the stage-1 fit, whose residual scale is inflated by the blurred baselines (at Kilpisjarvi a
+#' ratio of 3 would have marked 18 % of vegetated pixels static). Weak season (evergreen, sparse
+#' vegetation): relative amplitude (peak - minimum) / peak below `weak_rel`; it is the same rule as
+#' `fit_pixels(min_rel_amp = )`, which leaves out their peak and end dates.
+#'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param n_clusters Number of clusters (default 12).
 #' @param vars Variables whose baselines describe the pixels (default NDVI, NDMI, PSRI, mARI; must
@@ -571,11 +584,14 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' @param min_kept Pixels with fewer kept observations get no cluster (default 20).
 #' @param n_sample Number of pixels for the k-means fit (default 20000).
 #' @param seed Random seed.
+#' @param static_peak,static_amp NDVI thresholds of the static class (see Details).
+#' @param weak_rel Relative NDVI amplitude below which a pixel's season is weak.
 #' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the cube
 #'   directory (the centres and the grid of days in `clusters.rds`).
 #' @export
 cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri", "mari"), n_doy = 12,
-                           min_kept = 20, n_sample = 20000, seed = 1) {
+                           min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,
+                           weak_rel = 0.2) {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
   miss <- setdiff(vars, ss$fit_vars)
@@ -586,15 +602,24 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri
   grid <- seq(rng[1], rng[2], length.out = n_doy)
   bas <- terra::rast(file.path(cube$dir, "baseline.tif"))
   k <- ss$k
+  axis <- season_axis(cube)
+  doy_w <- season_doy(seq(axis$window[1], axis$window[2], by = 2), axis$start_doy)
   feat_block <- function(row, nrows) {
     v <- terra::values(bas, row = row, nrows = nrows, mat = TRUE)
     f <- do.call(cbind, lapply(vars, function(x) {
       predict_baseline(v[, paste0(x, sprintf("_c%02d", seq_len(k))), drop = FALSE], grid)
     }))
-    ok <- !is.na(v[, "n_kept"]) & v[, "n_kept"] >= min_kept & stats::complete.cases(f)
     wm <- read_water_mask(cube, row, nrows)
+    # class: from the typical NDVI curve in the season window
+    cv <- predict_baseline(v[, paste0("ndvi", sprintf("_c%02d", seq_len(k))), drop = FALSE], doy_w)
+    pk <- apply(cv, 1, max)
+    amp <- pk - apply(cv, 1, min)
+    cls <- ifelse(pk < static_peak | (amp < static_amp & pk < 0.25), 1L,
+                  ifelse(amp / pk < weak_rel, 2L, 3L))
+    if (!is.null(wm)) cls[wm] <- 0L
+    ok <- !is.na(v[, "n_kept"]) & v[, "n_kept"] >= min_kept & stats::complete.cases(f) & cls %in% 2:3
     if (!is.null(wm)) ok <- ok & !wm
-    list(f = f, ok = ok)
+    list(f = f, ok = ok, cls = cls)
   }
   blocks <- cube_blocks(cube, 50000)
   # pass 1: a random sample of pixels
@@ -621,8 +646,13 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri
   names(out) <- "cluster"
   terra::writeStart(out, file.path(cube$dir, "cluster.tif"), overwrite = TRUE, datatype = "INT1U",
                     NAflag = 255)
+  cout <- terra::rast(bas, nlyrs = 2)
+  names(cout) <- c("class", "class_stage1")
+  terra::writeStart(cout, file.path(cube$dir, "class.tif"), overwrite = TRUE, datatype = "INT1U",
+                    NAflag = 255)
   for (b in seq_len(nrow(blocks))) {
     fb <- feat_block(blocks$row[b], blocks$nrows[b])
+    terra::writeValues(cout, cbind(fb$cls, fb$cls), blocks$row[b], blocks$nrows[b])
     cl <- rep(NA_integer_, nrow(fb$f))
     if (any(fb$ok)) {
       x <- stdz(fb$f[fb$ok, , drop = FALSE])
@@ -632,7 +662,9 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = c("ndvi", "ndmi", "psri
     terra::writeValues(out, cl, blocks$row[b], blocks$nrows[b])
   }
   terra::writeStop(out)
-  saveRDS(list(centers = km$centers, grid = grid, vars = vars, mean = mu, sd = sdv, size = km$size),
+  terra::writeStop(cout)
+  saveRDS(list(centers = km$centers, grid = grid, vars = vars, mean = mu, sd = sdv, size = km$size,
+               class_settings = list(static_peak = static_peak, static_amp = static_amp, weak_rel = weak_rel)),
           file.path(cube$dir, "clusters.rds"))
   invisible(terra::rast(file.path(cube$dir, "cluster.tif")))
 }
