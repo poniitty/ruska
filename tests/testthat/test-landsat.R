@@ -84,6 +84,10 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   ss <- ruska:::read_screening(cb)
   d <- ruska:::pm_block_data(cb, 1, 2, "ndvi", ss, 0.5, ss$screen_args)
   expect_true(is.matrix(d$z$ndvi))
+  rb <- suppressMessages(sensor_robustness(cb, tests = c("split", "season"), n_split = 2))
+  expect_s3_class(rb, "ruska_sensor_check")
+  expect_true(all(c("empirical_sd", "ratio") %in% names(rb$split)))
+  expect_true(all(c("early", "middle", "late") %in% rb$season$third))
 })
 
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {
