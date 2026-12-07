@@ -813,10 +813,40 @@ not global linear coefficients. Long-term change is the priority; browning episo
   as anomalies, sensor terms offset_s(level) [+ sun-elevation term for the L7 drift] in the observation
   model, years shrunk to the priors; trend metrics from the fitted trend curves, SEs from draws incl. the
   sensor terms.
-- Next: literature review on sensor
-  harmonisation; then the trend model (slowly varying typical curve with spring / autumn timing trends,
-  amplitude trend and level trend; years as shrunken anomalies; sensor terms in the observation model,
-  identified by overlap periods and orbit drift; illumination from the DEM).
+- Papers read in full later (maintainer's PDFs): Ju & Masek 2016 (L5 NDVI 0.019 below L7 from 3-day
+  triplets above 54 N, multiplicative 1.037: the TM gap grows with NDVI, which the linear level term
+  covers; view direction 0.002-0.004 NDVI only), Qiu 2021 (L7 drift: ~40 min earlier, SZA +8 deg by
+  2020, NDVI +0.0026, SWIR1 -0.0067, more from 2021: hence `sensor_class()`: LE07 from 2020 = "ETMd", its
+  own offsets), Bayle 2024 (1 obs underestimates NDVImax 30 % late-melt / 11 % early; false trends up
+  to 0.0015 NDVI/yr; medians biased alike; remedy: multi-year phenology models).
+- Harmonisation in the models: `pm_block_data()` subtracts offset_s(level) (`sensor_offset_matrix()`,
+  level = stage-1 NDVI baseline at the doy) from every observation of a multi-sensor cube with
+  sensors.rds; `cluster_priors()` runs `sensor_offsets()` first if sensors.rds is missing (delete it, or
+  rerun sensor_offsets(), and rerun the priors after changing the sensor classes).
+- `fit_trends()` (R/trends.R; agreed design): per pixel theta = (tau, b, beta_sp, beta_au, beta_amp,
+  beta_lev) with t = (season_year - t0) / 10: shift += (beta_sp h + beta_au (1 - h)) t, level += (beta_amp
+  (typ - floor) + beta_lev) t; solved directly from the profiled system (`trend_gn_step()`: per season-year
+  the own curve g and own shifts eliminated, as the bordered banded system of pm_fit_timing(); exact joint
+  solution and its inverse for the SEs) inside `pm_fit_timing(trend = )` (Gauss-Newton steps, 2 robust
+  rounds; continuous own curves off with trends); typical curve refitted on observations minus the level
+  trend, so it describes year t0. Pixel betas are deviations from the cluster dynamics (tau x D_c(y),
+  b x A_c(y)); totals add the cluster's linear trends (`cluster_trends()`: equal-weight regression over
+  determined years of the yearly cluster shifts and season-mean level anomalies; information weights let
+  the data-rich recent years decide: synthetic spring -6.3 vs realised -3.3 d/decade, equal weights -3.6).
+  Priors on the deviations (per decade): shifts sd 10 d, amplitude 0.25, level 0.01 (0.05 let amplitude
+  and level trade off within the season window: amplitude 0.076 vs 0.043, level -0.011 spurious).
+  Metric trends from the trend curves at t = +-0.5 (mean, median, peak, amplitude, peak_doy, up_doy,
+  down_doy, season_length), SEs from 20-30 draws of the pixel deviations (sigma^2 x inverse) and the
+  cluster trends (their year scatter); sensor-offset uncertainty not yet included. trend_<var>.tif +
+  trends.rds. Synthetic (30 x 30, 2001-2020, early years thinned to 35 / 60 %, real-era sensors, ETM NIR
+  x 0.96, drought 2010; truth = each pixel's realised linear trend incl. the year effects): spring -3.56 vs
+  -3.26 d/decade (r 0.72, RMSE 1.3), autumn 3.56 vs 4.05 (r 0.85), amplitude 0.056 vs 0.043 (r 0.83),
+  season length 5.9 vs 7.3; pixel deviations shrunk to the cluster trend (slopes 0.6-0.8); SEs
+  conservative against the realised truth (they include the year scatter of the cluster trend). Fit
+  33 s for 900 px x 544 scenes on one core.
+- Next: run on the Kilpisjarvi subset and the maintainer's other tundra sites; sensor-offset uncertainty
+  into the trend SEs; abrupt shifts (permanent steps) only where the data clearly show them; illumination
+  from the DEM (cos i term) if the residuals by cos i show it.
 
 ## Stages
 

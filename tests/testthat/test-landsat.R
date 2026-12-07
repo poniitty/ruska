@@ -64,7 +64,7 @@ test_that("subset_site() crops a site into the same layout", {
 
 test_that("sensor_offsets() recovers a simulated sensor bias and none where there is none", {
   b2 <- file.path(tempdir(), "ruska_test_ls_gain")
-  suppressMessages(simulate_landsat_site(b2, nrow = 20, ncol = 20, years = 2021:2022, revisit = 2, seed = 3,
+  suppressMessages(simulate_landsat_site(b2, nrow = 20, ncol = 20, years = 2017:2018, revisit = 2, seed = 3,
                                          sats = c("LE07", "LC08", "LT05"),
                                          sensor_gain = list(LE07 = c(B08 = 0.94))))
   cb <- suppressMessages(build_cube("synthetic_ls", b2))
@@ -78,4 +78,10 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   expect_gt(etm$offset, -0.045)
   expect_lt(abs(tm$offset), 0.008)
   expect_true(file.exists(file.path(cb$dir, "sensors.rds")))
+})
+
+test_that("Landsat 7 scenes from 2020 form their own sensor class", {
+  sc <- data.frame(sensor = c("ETM", "ETM", "OLI", "TM"), satid = c("LE07", "LE07", "LC08", "LT05"),
+                   date = as.Date(c("2019-07-01", "2020-07-01", "2020-07-01", "2005-07-01")))
+  expect_equal(ruska:::sensor_class(sc), c("ETM", "ETMd", "OLI", "TM"))
 })

@@ -210,26 +210,35 @@ landsat_qa_from_scl <- function(scl) {
 #'
 #' @param base_dir Directory in which the site folder is written.
 #' @param site_name Name of the site (default "synthetic_ls").
-#' @param sats Satellites to which the scenes are assigned in turn (default LE07, LC08).
+#' @param sats Satellites to which the scenes are assigned in turn (default LE07, LC08), or "auto": by
+#'   date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after).
 #' @param sensor_gain Optional named list (by satellite) of named numeric vectors (by cube band, e.g.
 #'   `c(B04 = 1.05, B08 = 0.97)`): reflectance multipliers applied to that satellite's scenes.
-#' @param ... Passed to [simulate_s2_site()] (nrow, ncol, years, revisit, drought_year, seed, ...).
+#' @param keep Optional function(year) giving the probability that a scene of that year is kept, to mimic
+#'   the sparse early Landsat record (default NULL: all scenes).
+#' @param ... Passed to [simulate_s2_site()] (nrow, ncol, years, revisit, drought_year, trends, seed, ...).
 #' @return The truth (as [simulate_s2_site()], with the Landsat scene table), invisibly.
 #' @export
 simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c("LE07", "LC08"),
-                                  sensor_gain = NULL, ...) {
+                                  sensor_gain = NULL, keep = NULL, ...) {
   tmp <- tempfile("s2sim")
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   truth <- suppressMessages(simulate_s2_site(tmp, site_name = "s2", ...))
   s2_dir <- file.path(tmp, "s2")
   st <- truth$scenes
+  if (!is.null(keep)) {
+    yr <- as.integer(format(as.Date(st$date), "%Y"))
+    kp <- stats::runif(nrow(st)) < keep(yr)
+    st <- st[kp, , drop = FALSE]
+    truth$contamination <- truth$contamination[, kp, drop = FALSE]
+  }
   site_dir <- file.path(base_dir, site_name)
   img_dir <- file.path(site_dir, "imagery")
   cls_dir <- file.path(site_dir, "classifications")
   dir.create(img_dir, recursive = TRUE, showWarnings = FALSE)
   dir.create(cls_dir, recursive = TRUE, showWarnings = FALSE)
   ns <- nrow(st)
-  satid <- rep_len(sats, ns)
+  satid <- if (identical(sats, "auto")) landsat_era_sats(as.Date(st$date)) else rep_len(sats, ns)
   path <- ifelse(seq_len(ns) %% 2 == 0, 196L, 197L)
   time <- "095500"
   date <- as.Date(st$date)
@@ -275,4 +284,12 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
   saveRDS(truth, file.path(site_dir, "truth.rds"))
   message("Synthetic Landsat site written: ", site_dir, " (", ns, " scenes)")
   invisible(truth)
+}
+
+# Internal: satellites by date, alternating where two were in orbit (for synthetic sites)
+landsat_era_sats <- function(dates) {
+  y <- as.integer(format(dates, "%Y"))
+  alt <- seq_along(dates) %% 2 == 0
+  ifelse(y < 1999, "LT05", ifelse(y <= 2011, ifelse(alt, "LT05", "LE07"),
+         ifelse(y <= 2021, ifelse(alt | y == 2012, "LE07", "LC08"), ifelse(alt, "LC08", "LC09"))))
 }

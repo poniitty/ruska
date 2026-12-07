@@ -30,13 +30,14 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40,
   ss <- read_screening(cube)
   vars <- intersect(vars, ss$fit_vars)
   sc <- cube$scenes
-  if (length(unique(sc$sensor)) < 2) stop("The cube holds one sensor only", call. = FALSE)
+  if (length(unique(sensor_class(sc))) < 2) stop("The cube holds one sensor only", call. = FALSE)
   ax <- season_axis(cube)
   bas <- terra::rast(file.path(cube$dir, "baseline.tif"))
   k <- ss$k
   cf <- file.path(cube$dir, "cluster.tif")
   cl <- if (file.exists(cf)) terra::values(terra::rast(cf), mat = FALSE) else rep(1L, terra::ncell(bas))
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  sens_cl <- sensor_class(sc)
   rows <- unique(round(seq(1, cube$meta$nrow, length.out = min(n_rows, cube$meta$nrow))))
   rules <- model_rules(ss$screen_args)
   out <- vector("list", length(rows))
@@ -59,7 +60,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40,
     if (!is.matrix(res)) res <- matrix(res, ncol = length(vars))
     colnames(res) <- vars
     out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]],
-                           sensor = sc$sensor[i[, 2]], year = ax$season_year[i[, 2]])
+                           sensor = sens_cl[i[, 2]], year = ax$season_year[i[, 2]])
   }
   d <- do.call(rbind, out)
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
@@ -118,4 +119,38 @@ fe_wls <- function(y, X, g, w) {
   df <- max(1, sum(w > 0) - ncol(X) - length(unique(g[w > 0])))
   s2 <- sum(w * e^2) / df
   list(coef = co, se = sqrt(diag(solve(A)) * s2), resid = e[, 1])
+}
+
+# Internal: the sensor offsets of a cube (sensors.rds), or NULL for single-sensor cubes or when none have
+# been estimated
+sensor_table <- function(cube) {
+  f <- file.path(cube$dir, "sensors.rds")
+  if (!file.exists(f) || length(unique(sensor_class(cube$scenes))) < 2) return(NULL)
+  so <- readRDS(f)
+  if (!nrow(so)) NULL else so
+}
+
+# Internal: offsets (index units) of the observations (pixel x scene) from a sensor table of one variable,
+# the observations' sensors (by scene) and greenness levels (pixel x scene); NULL if none applies
+sensor_offset_matrix <- function(so_v, sens, lev) {
+  hit <- intersect(unique(sens), so_v$sensor)
+  if (!length(hit)) return(NULL)
+  off <- matrix(0, nrow(lev), ncol(lev))
+  lv <- pmin(pmax(lev, 0), 0.9) - 0.5
+  for (s in hit) {
+    j <- which(sens == s)
+    r <- so_v[so_v$sensor == s, ][1, ]
+    off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE]
+  }
+  off
+}
+
+# Internal: the sensor class of every scene for the harmonisation: the instrument, with Landsat 7 scenes
+# from 2020 on as a class of their own ("ETMd"), as its drifting orbit (earlier overpasses, higher sun
+# zenith) changed its reflectances noticeably from 2020 (Qiu et al. 2021)
+sensor_class <- function(scenes) {
+  s <- scenes$sensor
+  drift <- !is.na(scenes$satid) & scenes$satid == "LE07" & as.Date(scenes$date) >= as.Date("2020-01-01")
+  s[drift] <- "ETMd"
+  s
 }

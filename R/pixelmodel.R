@@ -369,6 +369,18 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     w[!is.finite(z[[v]])] <- 0
     }
   rm(ind)
+  # sensor harmonisation (multi-sensor cubes with sensors.rds): the estimated offset of each observation's
+  # sensor at its greenness level is removed, so that all observations are on the reference sensor's scale
+  so <- sensor_table(cube)
+  if (!is.null(so)) {
+    lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
+    sens <- sensor_class(cube$scenes)[cols]
+    for (v in intersect(vars, so$var)) {
+      off <- sensor_offset_matrix(so[so$var == v, , drop = FALSE], sens, lev)
+      if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
+    }
+    rm(lev)
+  }
   for (v in vars) z[[v]][w == 0] <- 0
   # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside
   # for the level metrics of fit_pixels()
@@ -568,6 +580,12 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                            workers = 1, init = NULL, file = "priors.rds") {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
+  # multi-sensor cubes (Landsat): the sensor offsets are estimated first if missing, and every stage-3/4
+  # model then sees harmonised observations (pm_block_data())
+  if (length(unique(cube$scenes$sensor)) > 1 && !file.exists(file.path(cube$dir, "sensors.rds"))) {
+    message("Estimating sensor offsets (sensor_offsets())")
+    so <- sensor_offsets(cube, vars = intersect(vars, ss$fit_vars))
+  }
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
   if (!file.exists(file.path(cube$dir, "clusters.rds"))) stop("Run cluster_pixels() first", call. = FALSE)

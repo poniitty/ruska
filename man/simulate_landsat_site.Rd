@@ -9,6 +9,7 @@ simulate_landsat_site(
   site_name = "synthetic_ls",
   sats = c("LE07", "LC08"),
   sensor_gain = NULL,
+  keep = NULL,
   ...
 )
 }
@@ -17,12 +18,16 @@ simulate_landsat_site(
 
 \item{site_name}{Name of the site (default "synthetic_ls").}
 
-\item{sats}{Satellites to which the scenes are assigned in turn (default LE07, LC08).}
+\item{sats}{Satellites to which the scenes are assigned in turn (default LE07, LC08), or "auto": by
+date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after).}
 
 \item{sensor_gain}{Optional named list (by satellite) of named numeric vectors (by cube band, e.g.
 \code{c(B04 = 1.05, B08 = 0.97)}): reflectance multipliers applied to that satellite's scenes.}
 
-\item{...}{Passed to \code{\link[=simulate_s2_site]{simulate_s2_site()}} (nrow, ncol, years, revisit, drought_year, seed, ...).}
+\item{keep}{Optional function(year) giving the probability that a scene of that year is kept, to mimic
+the sparse early Landsat record (default NULL: all scenes).}
+
+\item{...}{Passed to \code{\link[=simulate_s2_site]{simulate_s2_site()}} (nrow, ncol, years, revisit, drought_year, trends, seed, ...).}
 }
 \value{
 The truth (as \code{\link[=simulate_s2_site]{simulate_s2_site()}}, with the Landsat scene table), invisibly.

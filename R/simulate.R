@@ -118,6 +118,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
   tm <- sim_timing(p, yr, years, timing)
   ye <- tm$ye
   gmax <- p$gmax * if (isTRUE(ye$drought)) (1 - p$drought) else 1
+  if (!is.null(p$tr_gmax)) gmax <- gmax * (1 + p$tr_gmax * (yr - p$tr_mid) / 10)
   eos <- tm$eos
   sos <- tm$sos
   r_sp <- if (is.null(ye$spring_rate) || is.na(ye$spring_rate)) 1 else ye$spring_rate
@@ -190,6 +191,10 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   every season-year the time scales of green-up and of senescence and colouring are multiplied by
 #'   exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
 #'   green-up 20 % faster or slower). The factors are in `truth$years` (`spring_rate`, `autumn_rate`).
+#' @param trends Optional long-term linear trends (per decade, centred on the middle year), as a list with
+#'   any of `gmax` (relative change of peak greenness), `spring` and `autumn` (days), each c(mean, sd):
+#'   pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
+#'   tr_autumn. Default NULL (none), so other sites are unchanged.
 #' @param seed Random seed.
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
 #'   parameters), `years` (landscape spring and autumn shifts in days, drought year), `timing`
@@ -200,7 +205,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
                              revisit = 2, drought_year = NULL, defoliation = NULL, scene_noise = 0, rate_sd = 0,
-                             seed = 1) {
+                             trends = NULL, seed = 1) {
   set.seed(seed)
   if (is.null(drought_year)) drought_year <- years[ceiling(length(years) / 2)]
   n <- nrow * ncol
@@ -245,6 +250,25 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   for (yi in seq_len(ny)) {
     timing$spring[, yi] <- yrs$spring[yi] * pixels$spring_sens + 2 * as.vector(t(sim_field(nrow, ncol, 3)))
     timing$autumn[, yi] <- yrs$autumn[yi] * pixels$autumn_sens + 1.5 * as.vector(t(sim_field(nrow, ncol, 3)))
+  }
+  # long-term trends (only when asked for, so other sites are unchanged): per decade, centred on the
+  # middle year; timing trends enter the timing table, the greenness trend sim_surface() through tr_gmax
+  if (!is.null(trends)) {
+    ymid <- mean(range(years))
+    tr <- function(nm) {
+      x <- trends[[nm]]
+      if (is.null(x)) return(rep(0, n))
+      x[1] + (if (length(x) > 1) x[2] else 0) * as.vector(t(sim_field(nrow, ncol, scale = 4)))
+    }
+    pixels$tr_gmax <- tr("gmax")
+    pixels$tr_spring <- tr("spring")
+    pixels$tr_autumn <- tr("autumn")
+    pixels$tr_mid <- ymid
+    for (yi in seq_len(ny)) {
+      dec <- (years[yi] - ymid) / 10
+      timing$spring[, yi] <- timing$spring[, yi] + pixels$tr_spring * dec
+      timing$autumn[, yi] <- timing$autumn[, yi] + pixels$tr_autumn * dec
+    }
   }
   # abrupt drops: patches of one vegetation type lose a share of their leaves from a given day on
   # (e.g. moth defoliation of mountain birch); only drawn when asked for, so other sites are unchanged
