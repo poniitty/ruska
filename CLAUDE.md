@@ -844,7 +844,20 @@ not global linear coefficients. Long-term change is the priority; browning episo
   season length 5.9 vs 7.3; pixel deviations shrunk to the cluster trend (slopes 0.6-0.8); SEs
   conservative against the realised truth (they include the year scatter of the cluster trend). Fit
   33 s for 900 px x 544 scenes on one core.
-- Next: run on the Kilpisjarvi subset and the maintainer's other tundra sites; sensor-offset uncertainty
+- Kilpisjarvi Landsat subset, first trend run (2026-12-07; 8 clusters, 2 workers: priors 11 min, not settled
+  in 12 passes: changes 2-4 d per pass with 43 sparse years; trends 11.5 min, 30 draws; t0 2005): sensor
+  offsets vs OLI at NDVI 0.5: ETM -0.031, ETMd -0.026, TM -0.047 (NDMI -0.030 / -0.009 / -0.026).
+  Landscape NDVI trends per decade: spring -2.2 d (SE 1.0), autumn -1.5 d (1.0), amplitude +3.8 % (1.0).
+  Pixels (median, p10-p90): peak +0.013 (-0.005..0.025), mean +0.013, amplitude +4.8 %, spring -2.7 d,
+  autumn -2.6 d, peak day -2.5 d, season length 0; peak greening |z| > 2 in 54 %, browning 5 % (sparse,
+  low-NDVI clusters, peak 0.3-0.4: amplitude -2..-8 %); NDMI mean trend ~0. Earlier autumn is to be
+  checked (early era has few late-season observations; snow-on dates; ground data).
+  Two defects found and fixed with it: (1) snowman's Landsat classifications are NA in straight bands
+  (e.g. columns 44-51, 8 % of pixels in > half of the scenes; images and predictors complete there; a
+  snowman issue, likely chunk / tile seams): `qa_classes()` rejected them, so those pixels had ~95 instead
+  of ~230 observations and wider SEs (rectangular patches in significance maps); now judged like
+  unclassified scenes. (2) Cluster-trend draws shared by a block gave block-shaped SE patches: now per pixel.
+- Next: the maintainer's other tundra sites; sensor-offset uncertainty
   into the trend SEs; abrupt shifts (permanent steps) only where the data clearly show them; illumination
   from the DEM (cos i term) if the residuals by cos i show it.
 
