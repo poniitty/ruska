@@ -857,9 +857,66 @@ not global linear coefficients. Long-term change is the priority; browning episo
   snowman issue, likely chunk / tile seams): `qa_classes()` rejected them, so those pixels had ~95 instead
   of ~230 observations and wider SEs (rectangular patches in significance maps); now judged like
   unclassified scenes. (2) Cluster-trend draws shared by a block gave block-shaped SE patches: now per pixel.
-- Next: the maintainer's other tundra sites; sensor-offset uncertainty
-  into the trend SEs; abrupt shifts (permanent steps) only where the data clearly show them; illumination
-  from the DEM (cos i term) if the residuals by cos i show it.
+- More test sites (2026-12-07, release `more-landsat`: Pizol_sub (Swiss Alps, 878 scenes, steep: slope median
+  32 deg), MtElgon_sub (Uganda/Kenya, ~4000 m, 664 scenes, no winter gap: season axis by greenness), Svalbard_sub
+  (916 scenes, 15 WRS paths, sun 14-35 deg; 89 % of kept obs OLI)). Full pipeline 2 workers x memmax 1.5:
+  priors 6-12 min, trends 10-13 min per site. Priors not settled in 10 passes at Pizol and Mt Elgon.
+  fit_trends() crashed at Svalbard on a season-year without scenes in a block (year_basis(numeric(0))): fixed.
+- Sensor offsets at Svalbard were the decisive finding: ETM+ and OLI share 3 scenes (2013), TM and ETM+ 9 scenes
+  (2006). The landscape FE estimator (cluster x year effects, offsets from shared years only) gave TM +0.018
+  (one year) and no ETM correction at all (min_share), and the trend run then showed NDVI mean +0.074 / decade,
+  amplitude +27 % / decade, spring -6 d / decade: an artefact. Hence the harmonisation v2 (`sensor_offsets()`):
+  - Step 1, observations, cluster x season-year effects absorbed, robust, SEs clustered by scene: level slope b_s
+    and sun term c_s x (air mass - site median) per sensor (identified by shared years), and sensor-independent
+    illumination terms: dsun (sun elevation minus the season's typical one, harmonic fit over the scenes; /10 deg)
+    and dcosi (terrain part of cos i minus that under the typical sun; slope/aspect from snowman's
+    predictors/ALOSDEM.tif via `terrain_layers()`, terrain.tif), each with a level interaction. b_s, c_s combined
+    with priors (`sensor_priors()`).
+  - Step 2, scene x cluster means of the corrected departures: offset a_s against per-cluster linear trends +
+    RW2 deviations (sd = rw_scale x year-anomaly sd) + iid year anomalies + scene noise (variances from OLI),
+    prior a_s ~ N(literature, 0.03). The scene, not the pixel, is the unit of replication (scene noise sd
+    0.025-0.033 NDVI). A sensor with many shared years is identified by them; one with few by trend continuity;
+    with neither it stays at the prior and its uncertainty goes into the trend SEs.
+  - Offsets (NDVI at level 0.5 and the site's typical sun; overlap-only estimates agree where overlap is rich):
+    Pizol (sun 49 deg) ETM -0.013, ETMd -0.020, TM -0.025; Mt Elgon (56) -0.029, -0.002, -0.029; Kilpisjarvi (38)
+    -0.027, -0.034, -0.050; Svalbard (27) ETM -0.084 +- 0.008, TM -0.101 +- 0.011 (data share 0.93 / 0.86; the 3
+    shared 2013 scenes alone -0.084). Svalbard robust to rw_scale 0.3-10: ETM -0.082..-0.087, TM -0.082..-0.108.
+    Tier T2 vs T1 effect 0.005 (not misregistration). Likely cause: LEDAPS (L4-7) and LaSRC (L8-9) diverging at
+    low sun (USGS cautions SR at > 65 N and low sun). Within-site sun terms are mixed (Kilpisjarvi ETM -0.018 per
+    air-mass unit; Pizol ~0), so the sun dependence is mostly between sites.
+  - Illumination terms: NIRv +0.10..+0.17 per unit dcosi (+0.3..+0.5 x level), i.e. reflectance-scaled indices
+    carry the terrain illumination; NDMI -0.07..-0.18; NDVI small and site-specific. They matter where a sensor
+    observed under another sun: ETMd dsun -2.4 deg (Kilpisjarvi), -8 (Pizol), -13.5 (Mt Elgon); Svalbard TM / ETM
+    +3 deg (near-noon paths only) against OLI's many paths (dsun sd 6.6 deg within a season day).
+  - `pool_sensor_offsets(cubes)`: meta-regression of the site offsets on site air mass (tau by moments, >= 0.005)
+    -> priors with offset_site_sec for sites with little overlap. Leave-Svalbard-out prior: TM -0.082 +- 0.027
+    (Svalbard's own -0.101), ETM -0.028 +- 0.040 (three mid-sun sites do not pin the slope). Grows useful with
+    more sites.
+  - Offset uncertainty in trend SEs (`sensor_trend_sensitivity()`): an offset error moves the cluster's yearly
+    levels by delta x the sensor's share of the year's kept obs, so the level trend by delta x h (equal-weight
+    regression of the shares on time; Kilpisjarvi h_TM = -0.30 / decade); amplitude form / mean seasonal
+    amplitude. Conditional on the harmonisation model: the v1 -> v2 change at Svalbard (0.057 / decade) was far
+    larger than any SE, so at low-overlap sites the structural choice dominates.
+  - v1 -> v2 trends (NDVI mean per decade, median pixel): Pizol 0.012 -> 0.014, Mt Elgon 0.006 -> 0.005,
+    Kilpisjarvi 0.0126 -> 0.0121 (peak trends r 0.998 between runs), Svalbard 0.074 -> 0.017 (amplitude 27 % ->
+    9 %, spring -6.1 -> -1.5 d).
+- Peak-trend vs peak-level correlation at Kilpisjarvi (maintainer's question; r 0.64, also 0.63 after v2): peak
+  trend = amplitude_rel trend x typical amplitude (r 0.96); the pattern is between clusters (sparse clusters 3, 4
+  amplitude -8.5 / -2 % per decade, green ones +4..+7 %), within clusters r ~ -0.2. A level-slope error would
+  need ~0.27 per NDVI unit (estimate -0.02 +- 0.02) to produce it, so not the correction. Pixel deviations are
+  shrunk to the cluster trend, so within-cluster contrasts are muted.
+- Spring/autumn coupling (maintainer's question): posterior correlation of a pixel's spring and autumn trend
+  deviations -0.17 (p10-p90 -0.29..-0.12); cluster trends per phase use only that phase's determined years (in
+  1984-99 54 / 59 springs and 58 / 59 autumns undetermined at Kilpisjarvi). Yearly cluster spring and autumn
+  shifts correlate 0.45 (1984-99), 0.18, 0.38 (2013-26, all determined): late springs come with late autumns in
+  the data, so the two trends are not independent replicates.
+- Weakly seasonal pixels: Mt Elgon 75 % have stage-1 NDVI relative amplitude < 0.2 (Svalbard 30 %, Kilpisjarvi 3 %,
+  Pizol 0.2 %); their half-way dates jump (Mt Elgon season-length trend p10 -319 d). fit_trends(min_rel_amp =
+  0.2) now leaves out their timing trends (typical_ndvi_rel_amp layer); level / mean / peak trends stay.
+- Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
+  low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
+  c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
+  clearly show them.
 
 ## Stages
 
