@@ -49,6 +49,22 @@
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
                            rw_scale = 1, illumination = TRUE, dem = NULL) {
   cube <- open_cube(cube)
+  dd <- sensor_data(cube, vars, n_rows, illumination, dem)
+  so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale)
+  saveRDS(so, file.path(cube$dir, "sensors.rds"))
+  weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
+  if (nrow(weak)) {
+    message("Sensor offsets resting mostly on the prior (data share < 0.5): ",
+            paste(unique(paste(weak$sensor, weak$var)), collapse = ", "),
+            "; their uncertainty enters the trend standard errors")
+  }
+  so
+}
+
+# Internal: the observation table of sensor_offsets(): departures of the kept in-season observations of
+# evenly spaced rows from the stage-1 baselines, with level, cluster, scene, sensor class, satellite,
+# season-year, season day and the illumination covariates
+sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem = NULL) {
   if (is.null(vars)) vars <- default_indices(cube)
   ss <- read_screening(cube)
   vars <- intersect(vars, ss$fit_vars)
@@ -87,13 +103,28 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     colnames(res) <- vars
     il <- illum_covariates(cube, r, 1, seq_len(nrow(sc)))
     out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]], scene = i[, 2],
-                           sensor = sens_cl[i[, 2]], year = ax$season_year[i[, 2]],
+                           sensor = sens_cl[i[, 2]], satid = sc$satid[i[, 2]], year = ax$season_year[i[, 2]],
+                           s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i])
   }
   d <- do.call(rbind, out)
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
   d$lev <- pmin(pmax(d$level, 0), 0.9) - 0.5
+  list(d = d, vars = vars, x_site = x_site, terrain = terrain, illumination = illumination,
+       window = ax$window)
+}
+
+# Internal: the estimation of sensor_offsets() on a sensor_data() table (steps 1 and 2); `sec_term = FALSE`
+# leaves the sensors' sun terms out (fixed at 0)
+sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1, sec_term = TRUE,
+                            step2 = c("shared", "independent")) {
+  step2 <- match.arg(step2)
+  d <- dd$d
+  vars <- dd$vars
+  x_site <- dd$x_site
+  terrain <- dd$terrain
+  illumination <- dd$illumination
   d$g <- paste(d$cluster, d$year)
   sens <- setdiff(sort(unique(d$sensor)), reference)
   shared <- tapply(d$sensor, d$g, function(z) length(unique(z)) > 1)
@@ -111,8 +142,8 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     X <- cbind(lev = x$lev)
     for (s in use) {
       is_s <- as.numeric(x$sensor == s)
-      m <- cbind(is_s, is_s * x$lev, is_s * x$sec)
-      colnames(m) <- paste0(s, c("_offset", "_slope", "_sec"))
+      m <- cbind(is_s, is_s * x$lev, if (sec_term) cbind(is_s * x$sec, is_s * x$sec^2))
+      colnames(m) <- paste0(s, c("_offset", "_slope", if (sec_term) c("_sec", "_sec2")))
       X <- cbind(X, m)
     }
     if (illumination) {
@@ -132,6 +163,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     pr <- function(s, term) {
       p <- priors[priors$var == v & priors$sensor == s, , drop = FALSE]
       if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
+      if (is.null(p[[term]])) return(c(mean = 0, sd = 0.03))
       out <- c(mean = p[[term]][1], sd = p[[paste0(term, "_sd")]][1])
       # pooled priors (pool_sensor_offsets()): the offset depends on the site's typical sun
       if (term == "offset" && !is.null(p$offset_site_sec) && is.finite(p$offset_site_sec[1])) {
@@ -146,12 +178,15 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
       c((est / est_se^2 + p[["mean"]] / p[["sd"]]^2) / prec, sqrt(1 / prec))
     }
     shape <- lapply(stats::setNames(sens, sens), function(s) {
-      nm <- paste0(s, c("_offset", "_slope", "_sec"))
+      nm <- paste0(s, c("_offset", "_slope", "_sec", "_sec2"))
       if (s %in% use) {
         list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
-             sec = post(co[nm[3]], se[nm[3]], pr(s, "sec")))
+             sec = if (sec_term) post(co[nm[3]], se[nm[3]], pr(s, "sec")) else c(0, 0),
+             sec2 = if (sec_term) post(co[nm[4]], se[nm[4]], pr(s, "sec2")) else c(0, 0))
       } else {
-        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")), sec = unname(pr(s, "sec")))
+        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")),
+             sec = if (sec_term) unname(pr(s, "sec")) else c(0, 0),
+             sec2 = if (sec_term) unname(pr(s, "sec2")) else c(0, 0))
       }
     })
     il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0)
@@ -163,7 +198,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
       il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev
     for (s in sens) {
       j <- x$sensor == s
-      adj[j] <- adj[j] + shape[[s]]$slope[1] * x$lev[j] + shape[[s]]$sec[1] * x$sec[j]
+      adj[j] <- adj[j] + shape[[s]]$slope[1] * x$lev[j] + shape[[s]]$sec[1] * x$sec[j] + shape[[s]]$sec2[1] * x$sec[j]^2
     }
     gs <- paste(x$scene, x$cluster)
     sw <- rowsum(w, gs)[, 1]
@@ -173,14 +208,18 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
     key <- x[first, c("scene", "cluster", "sensor", "year")]
     key <- key[match(names(alpha), gs[first]), ]
     pa <- lapply(stats::setNames(sens, sens), function(s) pr(s, "offset"))
-    sb <- offset_trend_fit(alpha, key, sens, reference, pa, rw_scale)
-    vcs[[v]] <- data.frame(var = v, scene_sd = sb$vc[["se"]], year_sd = sb$vc[["sy"]], row.names = NULL)
+    sb <- if (step2 == "shared") offset_trend_fit(alpha, key, sens, reference, pa, rw_scale) else
+      offset_trend_fit_indep(alpha, key, sens, reference, pa, rw_scale)
+    vcs[[v]] <- data.frame(var = v, noise_sd = sb$vc[["se"]], cluster_year_sd = sb$vc[["sy"]],
+                           year_sd = if (is.na(sb$vc["sY"])) NA else sb$vc[["sY"]],
+                           scene_sd = if (is.na(sb$vc["sS"])) NA else sb$vc[["sS"]], row.names = NULL)
     for (s in sens) {
       shared_sc <- unique(x$scene[x$sensor == s & x$shared])
       coef[[length(coef) + 1]] <- data.frame(
         var = v, sensor = s, reference = reference,
-        offset = sb$coef[[s]], slope = shape[[s]]$slope[1], sec = shape[[s]]$sec[1],
+        offset = sb$coef[[s]], slope = shape[[s]]$slope[1], sec = shape[[s]]$sec[1], sec2 = shape[[s]]$sec2[1],
         offset_sd = sb$sd[[s]], slope_sd = shape[[s]]$slope[2], sec_sd = shape[[s]]$sec[2],
+        sec2_sd = shape[[s]]$sec2[2],
         overlap_offset = unname(shape[[s]]$overlap), overlap_se = unname(shape[[s]]$overlap_se),
         prior_offset = pa[[s]][["mean"]], prior_sd = pa[[s]][["sd"]],
         data_share = 1 - sb$sd[[s]]^2 / pa[[s]][["sd"]]^2,
@@ -189,17 +228,10 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
         row.names = NULL)
     }
   }
-  so <- list(version = 2L, reference = reference, site_sec = x_site, coef = do.call(rbind, coef), illum = do.call(rbind, illum),
-             vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination, rw_scale = rw_scale,
-             priors = priors, created = Sys.time())
+  so <- list(version = 2L, reference = reference, site_sec = x_site, coef = do.call(rbind, coef),
+             illum = do.call(rbind, illum), vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination,
+             rw_scale = rw_scale, priors = priors, created = Sys.time())
   class(so) <- "ruska_sensors"
-  saveRDS(so, file.path(cube$dir, "sensors.rds"))
-  weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
-  if (nrow(weak)) {
-    message("Sensor offsets resting mostly on the prior (data share < 0.5): ",
-            paste(unique(paste(weak$sensor, weak$var)), collapse = ", "),
-            "; their uncertainty enters the trend standard errors")
-  }
   so
 }
 
@@ -234,7 +266,7 @@ sensor_priors <- function() {
     var = c("ndvi", "ndvi", "ndvi", "default"),
     sensor = c("ETM", "ETMd", "TM", "default"),
     offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.03,
-    slope = 0, slope_sd = 0.1, sec = 0, sec_sd = 0.03,
+    slope = 0, slope_sd = 0.1, sec = 0, sec_sd = 0.03, sec2 = 0, sec2_sd = 0.03,
     stringsAsFactors = FALSE)
 }
 
@@ -244,6 +276,93 @@ sensor_priors <- function() {
 # priors pa (list of c(mean, sd) per sensor). Generalised least squares with these variances; returns the
 # posterior means and standard deviations of the offsets.
 offset_trend_fit <- function(alpha, key, sens, reference, pa, rw_scale = 1) {
+  cls <- sort(unique(key$cluster))
+  yrs <- seq(min(key$year), max(key$year))
+  scn <- sort(unique(key$scene))
+  nc <- length(cls)
+  ny <- length(yrs)
+  nsc <- length(scn)
+  ci <- match(key$cluster, cls)
+  yi <- match(key$year, yrs)
+  si <- match(key$scene, scn)
+  cy <- (ci - 1) * ny + yi
+  t <- (yrs - mean(yrs)) / 10
+  # variance components from the reference sensor's departures from per-cluster linear trends, by pair
+  # covariances: same scene / other cluster = scene + landscape-year; same year / other scene / other
+  # cluster = landscape-year; same cluster-year / other scene = landscape-year + cluster-year
+  o <- which(key$sensor == reference)
+  r <- rep(NA_real_, length(alpha))
+  for (k in seq_len(nc)) {
+    j <- o[ci[o] == k]
+    if (length(j) >= 3) r[j] <- stats::residuals(stats::lm(alpha[j] ~ t[yi[j]]))
+  }
+  ok <- which(!is.na(r))
+  pairs <- function(g) {
+    s1 <- rowsum(r[ok], g[ok])[, 1]
+    s2 <- rowsum(r[ok]^2, g[ok])[, 1]
+    n <- as.numeric(table(g[ok])[names(s1)])
+    c(sum((s1^2 - s2) / 2), sum(n * (n - 1) / 2))
+  }
+  # pair sums within groups, then differences of nested groupings
+  p_scene <- pairs(si)                         # same scene (any cluster; clusters differ within a scene)
+  p_cy <- pairs(cy)                            # same cluster-year (other scenes, same cluster)
+  p_year <- pairs(yi)                          # same year (any scene, any cluster)
+  p_sc_cy <- c(0, 0)                           # same scene and same cluster: none (one alpha per pair)
+  # same year, other scene, other cluster = year pairs - scene pairs - cluster-year pairs
+  oth <- p_year - p_scene - p_cy
+  cov_scene_year <- if (p_scene[2] > 0) p_scene[1] / p_scene[2] else 0
+  cov_year <- if (oth[2] > 0) oth[1] / oth[2] else 0
+  cov_cy <- if (p_cy[2] > 0) p_cy[1] / p_cy[2] else 0
+  v_tot <- mean(r[ok]^2)
+  sY2 <- max(cov_year, 0)
+  sS2 <- max(cov_scene_year - sY2, 0)
+  sy2 <- max(cov_cy - sY2, 0)
+  se2 <- max(v_tot - sY2 - sS2 - sy2, 0.25 * v_tot)
+  fl <- 0.01 * v_tot
+  sY2 <- max(sY2, fl); sS2 <- max(sS2, fl); sy2 <- max(sy2, fl)
+  ns <- length(sens)
+  n <- length(alpha)
+  # unknowns: offsets | cluster intercepts, slopes | landscape RW2 deviations | landscape-year anomalies |
+  # cluster-year anomalies | scene effects
+  j_tr <- ns + seq_len(2 * nc)
+  j_rw <- ns + 2 * nc + seq_len(ny)
+  j_Y <- max(j_rw) + seq_len(ny)
+  j_cy <- max(j_Y) + seq_len(nc * ny)
+  j_s <- max(j_cy) + seq_len(nsc)
+  p <- max(j_s)
+  X <- matrix(0, n, p)
+  for (s in seq_len(ns)) X[key$sensor == sens[s], s] <- 1
+  X[cbind(seq_len(n), ns + 2 * ci - 1)] <- 1
+  X[cbind(seq_len(n), ns + 2 * ci)] <- t[yi]
+  X[cbind(seq_len(n), j_rw[yi])] <- 1
+  X[cbind(seq_len(n), j_Y[yi])] <- 1
+  X[cbind(seq_len(n), j_cy[cy])] <- 1
+  X[cbind(seq_len(n), j_s[si])] <- 1
+  P <- matrix(0, p, p)
+  mu0 <- numeric(p)
+  for (s in seq_len(ns)) {
+    P[s, s] <- 1 / pa[[s]][["sd"]]^2
+    mu0[s] <- pa[[s]][["mean"]]
+  }
+  diag(P)[j_tr] <- 1e-2
+  R <- diag(1 / (25 * (sY2 + sy2)), ny)
+  if (ny >= 3) R <- R + crossprod(diff(diag(ny), differences = 2)) / (rw_scale^2 * (sY2 + sy2))
+  P[j_rw, j_rw] <- R
+  diag(P)[j_Y] <- 1 / sY2
+  diag(P)[j_cy] <- 1 / sy2
+  diag(P)[j_s] <- 1 / sS2
+  A <- crossprod(X) / se2 + P
+  b <- crossprod(X, alpha) / se2 + P %*% mu0
+  ch <- chol(A)
+  co <- backsolve(ch, forwardsolve(t(ch), b))[, 1]
+  V <- chol2inv(ch)
+  list(coef = stats::setNames(co[seq_len(ns)], sens), sd = stats::setNames(sqrt(diag(V))[seq_len(ns)], sens),
+       vc = c(se = sqrt(se2), sy = sqrt(sy2), sY = sqrt(sY2), sS = sqrt(sS2)))
+}
+
+# Internal: the earlier step 2 with independent cluster-year anomalies and scene x cluster noise (kept for
+# comparison; its offset standard deviations were 2-3 times too small in placebo tests)
+offset_trend_fit_indep <- function(alpha, key, sens, reference, pa, rw_scale = 1) {
   cls <- sort(unique(key$cluster))
   yrs <- seq(min(key$year), max(key$year))
   nc <- length(cls)
@@ -362,7 +481,8 @@ sensor_correction <- function(so, v, sens, lev, il) {
     j <- which(sens == s)
     r <- cc[cc$sensor == s, ][1, ]
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] +
-      matrix(r$sec * (il$sec[j] - x0), nrow(lev), length(j), byrow = TRUE)
+      matrix(r$sec * (il$sec[j] - x0) + (if (is.null(r$sec2)) 0 else r$sec2 * (il$sec[j] - x0)^2),
+             nrow(lev), length(j), byrow = TRUE)
   }
   if (nrow(ia)) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)
