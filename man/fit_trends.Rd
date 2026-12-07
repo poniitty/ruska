@@ -18,6 +18,7 @@ fit_trends(
   step = 0.5,
   uncertain_weight = NULL,
   screen_args = NULL,
+  min_rel_amp = 0.2,
   memmax = 2,
   max_cells = NULL,
   workers = 1
@@ -44,6 +45,11 @@ smoothing.rds or 100, and 0.1).}
 
 \item{uncertain_weight, screen_args}{Observation weights and screening arguments (default those of the
 priors).}
+
+\item{min_rel_amp}{Timing trends (shifts, peak, half-way days, season length) are left out (NA) where the
+relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseline in the season window
+is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
+jump between seasons). Written as typical_ndvi_rel_amp.}
 
 \item{memmax, max_cells, workers}{Memory per worker (GB), block size override and parallel workers.}
 }

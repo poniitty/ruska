@@ -38,6 +38,10 @@
 #' @param step Day step of the grid for the metrics (default 0.5).
 #' @param uncertain_weight,screen_args Observation weights and screening arguments (default those of the
 #'   priors).
+#' @param min_rel_amp Timing trends (shifts, peak, half-way days, season length) are left out (NA) where the
+#'   relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseline in the season window
+#'   is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
+#'   jump between seasons). Written as typical_ndvi_rel_amp.
 #' @param memmax,max_cells,workers Memory per worker (GB), block size override and parallel workers.
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
@@ -45,7 +49,8 @@
 fit_trends <- function(cube, vars = NULL, t0 = NULL,
                        prior_sd = c(sp = 10, au = 10, amp = 0.25, lev = 0.01),
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
-                       uncertain_weight = NULL, screen_args = NULL, memmax = 2, max_cells = NULL, workers = 1) {
+                       uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, memmax = 2, max_cells = NULL,
+                       workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -95,7 +100,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   t_start <- Sys.time()
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
-                   uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc)
+                   uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
+                   min_rel_amp = min_rel_amp)
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
@@ -128,7 +134,7 @@ trend_layer_names <- function() {
   par <- c("spring_shift", "autumn_shift", "amplitude_rel", "level")
   met <- c("mean", "median", "peak", "amplitude", "peak_doy", "up_doy", "down_doy", "season_length")
   c(paste0(par, "_trend"), paste0(par, "_trend_se"), paste0(met, "_trend"), paste0(met, "_trend_se"),
-    paste0("typical_", met), "n_obs", "n_years", "first_year", "last_year")
+    paste0("typical_", met), "typical_ndvi_rel_amp", "n_obs", "n_years", "first_year", "last_year")
 }
 
 # Internal: per cluster (0 = landscape) the linear trends (per decade) of the yearly cluster shifts (from
@@ -252,6 +258,7 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   hs_g <- spring_weight(pixel_peak(season_coef(d$bv, ss), axis), sg, settings$width)
   Dg <- matrix(season_doy(sg, axis$start_doy), npix, length(sg), byrow = TRUE)
   cl1 <- d$cl + 1
+  rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
   for (v in vars) {
     p <- fit$par[[v]]
     amp <- v %in% priors$amplitude
@@ -308,9 +315,19 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     tr_se <- apply(trd, c(1, 2), stats::sd, na.rm = TRUE)
     par_draw <- sapply(seq_len(nd), function(j) tot_draw(j), simplify = "array")
     par_se <- apply(par_draw, c(1, 2), stats::sd, na.rm = TRUE)
-    out[[v]] <- cbind(tot, par_se, tr, tr_se, m0, n_obs, n_years, first, last)
+    out[[v]] <- cbind(tot, par_se, tr, tr_se, m0, rel, n_obs, n_years, first, last)
     bad <- n_obs < 3 | d$static
     out[[v]][bad, seq_len(ncol(out[[v]]) - 4)] <- NA
+    # weakly seasonal pixels (tropical mountains without a dry or cold season, evergreen canopies): their
+    # half-way dates jump between seasons and wrap around the season-year, so no timing trends
+    if (!is.null(settings$min_rel_amp) && settings$min_rel_amp > 0) {
+      low <- !is.na(rel) & rel < settings$min_rel_amp
+      tcols <- c(paste0(c("spring_shift", "autumn_shift"), "_trend"), paste0(c("spring_shift", "autumn_shift"), "_trend_se"),
+                 paste0(c("peak_doy", "up_doy", "down_doy", "season_length"), "_trend"),
+                 paste0(c("peak_doy", "up_doy", "down_doy", "season_length"), "_trend_se"),
+                 paste0("typical_", c("peak_doy", "up_doy", "down_doy", "season_length")))
+      out[[v]][low, match(tcols, trend_layer_names())] <- NA
+    }
   }
   out
 }
