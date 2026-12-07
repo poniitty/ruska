@@ -27,3 +27,10 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_gt(mean(v[ok, "season_length_trend"]), 0)
   expect_true(all(v[ok, "spring_shift_trend_se"] > 0))
 })
+
+test_that("non-timing indices take the timing variable's information for their cluster trends", {
+  pri <- list(settings = list(timing_vars = "ndvi"),
+              info = list(ndvi = array(1, c(2, 3, 2)), nirv = array(0, c(2, 3, 2))))
+  expect_equal(ruska:::timing_info_var(pri, "nirv"), "ndvi")
+  expect_equal(ruska:::timing_info_var(pri, "ndvi"), "ndvi")
+})

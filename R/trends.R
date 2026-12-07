@@ -146,7 +146,7 @@ cluster_trends <- function(priors, v, t0, sg) {
   years <- priors$axis$years
   tt <- (years - t0) / 10
   D <- priors$timing[[v]]
-  tv <- if (!is.null(priors$info[[v]])) v else priors$settings$timing_vars[1]
+  tv <- timing_info_var(priors, v)
   info <- priors$info[[tv]]
   det <- priors$determined[[tv]]
   wls <- function(y, w) {
@@ -207,7 +207,7 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
     tot_y <- vapply(years, function(y) sum(nk[ax$season_year == y]), numeric(1))
     share <- sapply(cc$sensor, function(s) vapply(years, function(y) sum(nk[ax$season_year == y & sens == s]), numeric(1)) / pmax(tot_y, 1))
     share <- matrix(share, length(years))
-    tv <- if (!is.null(priors$info[[v]])) v else priors$settings$timing_vars[1]
+    tv <- timing_info_var(priors, v)
     info <- priors$info[[tv]]
     h <- matrix(0, ncl, nrow(cc))
     for (i in seq_len(ncl)) {
@@ -227,6 +227,14 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
     out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
   }
   out
+}
+
+# Internal: the variable whose timing information (priors$info, priors$determined) describes variable v:
+# v itself where its information was computed, else the timing variable (NDVI), whose shifts all
+# indices share; the non-timing indices carry all-zero information
+timing_info_var <- function(priors, v) {
+  inf <- priors$info[[v]]
+  if (!is.null(inf) && any(inf > 0, na.rm = TRUE)) v else priors$settings$timing_vars[1]
 }
 
 # Internal: trend models of one block (see fit_trends())
