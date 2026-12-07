@@ -214,3 +214,41 @@ print.ruska_sensor_check <- function(x, ...) {
   cat(sprintf("\n(%.1f min)\n", x$minutes))
   invisible(x)
 }
+
+#' Widen the sensor-offset uncertainties by the robustness checks
+#'
+#' The placebo-era check of [sensor_robustness()] shows how far apart offsets identified only by trend
+#' continuity land when the true offset is 0. Where their spread exceeds the reported standard deviations
+#' (RMS of offset / sd > 1), the reported standard deviations are too small; this multiplies the
+#' standard deviations in sensors.rds by that factor (per sensor and index, from the placebo eras within
+#' the sensor's own class, ETMd from ETM's, otherwise from all classes of the index; at least 1; the
+#' offsets themselves are not changed), so that [fit_trends()] carries the wider
+#' uncertainty into the trend standard errors. Run [fit_trends()] again afterwards (the cluster priors
+#' need no rerun).
+#'
+#' @param cube A cube with sensors.rds.
+#' @param check The result of [sensor_robustness()] on the same cube (with the placebo_era check).
+#' @param max_factor Largest factor (default 5).
+#' @return The factors per sensor and index (invisibly); sensors.rds is rewritten with `offset_sd`
+#'   widened, the factors in `coef$inflation` and the reported values in `offset_sd_reported`.
+#' @export
+sensor_inflate <- function(cube, check, max_factor = 5) {
+  cube <- open_cube(cube)
+  f <- file.path(cube$dir, "sensors.rds")
+  so <- readRDS(f)
+  pe <- check$placebo_era
+  if (is.null(pe) || !nrow(pe)) stop("The check has no placebo-era results", call. = FALSE)
+  rms <- function(z) min(max_factor, max(1, sqrt(mean(z^2, na.rm = TRUE))))
+  fac_var <- vapply(split(pe$z, pe$var), rms, numeric(1))
+  fac_cls <- vapply(split(pe$z, paste(pe$class, pe$var)), rms, numeric(1))
+  if (is.null(so$offset_sd_reported)) so$offset_sd_reported <- so$coef$offset_sd
+  key <- paste(so$coef$sensor, so$coef$var)
+  # the sensor's own era where it has one (ETMd: the ETM era), else all eras of the index
+  key[!key %in% names(fac_cls)] <- sub("^ETMd", "ETM", key[!key %in% names(fac_cls)])
+  fac <- ifelse(key %in% names(fac_cls), fac_cls[key], ifelse(so$coef$var %in% names(fac_var), fac_var[so$coef$var], 1))
+  so$coef$offset_sd <- so$offset_sd_reported * fac
+  so$coef$inflation <- fac
+  saveRDS(so, f)
+  message("Offset SDs widened by ", paste(so$coef$sensor, so$coef$var, round(fac, 2), sep = " ", collapse = ", "))
+  invisible(stats::setNames(fac, paste(so$coef$sensor, so$coef$var)))
+}
