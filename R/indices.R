@@ -82,6 +82,12 @@ clamp <- function(x, lo, hi) pmin(pmax(x, lo), hi)
     description = "Green chromatic coordinate B03 / (B02 + B03 + B04), as in PhenoCam",
     fun = function(b) safe_div(b$B03, b$B02 + b$B03 + b$B04, eps = 0.003)
   ),
+  nbr = list(
+    bands = c("B08", "B12"),
+    group = "moisture",
+    description = "Normalised burn ratio (B08 - B12) / (B08 + B12): fire scars, disturbance (Landsat)",
+    fun = function(b) clamp(safe_div(b$B08 - b$B12, b$B08 + b$B12), -1, 1)
+  ),
   ndsi = list(
     bands = c("B03", "B11"),
     group = "screening",
@@ -118,9 +124,18 @@ ruska_indices <- function() {
 
 #' Default indices for phenology modelling
 #'
+#' @param cube Optional `ruska_cube`: only the indices whose bands it holds (a Landsat cube has no
+#'   red-edge bands, so NDVI, NIRv and NDMI).
 #' @return Character vector of index names: NDVI, NIRv, NDMI, PSRI and mARI.
 #' @export
-default_indices <- function() c("ndvi", "nirv", "ndmi", "psri", "mari")
+default_indices <- function(cube = NULL) {
+  ix <- c("ndvi", "nirv", "ndmi", "psri", "mari")
+  if (is.null(cube)) return(ix)
+  if (is.character(cube)) cube <- open_cube(cube)
+  # only the indices whose bands the cube holds (Landsat has no red-edge bands: no PSRI, mARI)
+  have <- intersect(cube$meta$variables, s2_band_order)
+  ix[vapply(ix, function(i) all(.ruska_indices[[i]]$bands %in% have), logical(1))]
+}
 
 #' Bands needed for a set of indices
 #'

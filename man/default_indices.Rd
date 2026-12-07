@@ -4,7 +4,11 @@
 \alias{default_indices}
 \title{Default indices for phenology modelling}
 \usage{
-default_indices()
+default_indices(cube = NULL)
+}
+\arguments{
+\item{cube}{Optional \code{ruska_cube}: only the indices whose bands it holds (a Landsat cube has no
+red-edge bands, so NDVI, NIRv and NDMI).}
 }
 \value{
 Character vector of index names: NDVI, NIRv, NDMI, PSRI and mARI.

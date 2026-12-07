@@ -751,6 +751,36 @@ ruska starts from snowman's output files.
 - On the synthetic site: clean kept 98 % (masks alone 74 %), haze/thin cloud/shadow kept <= 2 %, false
   SCL shadows recovered 99 %, drought-year retention equal to other years.
 
+## Landsat (started 2026-12-07)
+
+Maintainer's aims: (1) multi-year typical phenology and index characteristics per pixel as predictors
+(vegetation models, habitat classification, SDMs); (2) trends that account for phenology and its change,
+uneven observation numbers and uncertainty, separating a longer season, a higher peak and a season-wide
+level increase (peak NDVI alone depends on observation number and quality); (3) sensor harmonisation inside
+the statistical model, solved locally (level nonlinearity, illumination: latitude, terrain, sun angle),
+not global linear coefficients. Long-term change is the priority; browning episodes matter for mechanisms.
+
+- snowman Landsat files (`extract_landsat()`): `<base>/<site>/imagery/<file>.tif`, Collection 2 Level-2
+  DN (INT2U, NAflag 0), layers named after the assets: SR_B1..SR_B7, ST_B6 (TM/ETM) or ST_B10 (OLI),
+  QA_PIXEL, QA_RADSAT; `imagery/lss_final.csv` (file, id, DATE_ACQUIRED, CLOUD_COVER, SUN_ELEVATION,
+  area, collection, tier, satid, path, row, date, time; no sun azimuth: computed); `classifications/` as
+  for Sentinel-2; `predictors/` ALOSDEM.tif, slope.tif, ESALC.tif, ESAW.tif. File names
+  `<sat>_L2SP_<pathrow>_<date>_<procdate>_02_<tier>_<hhmmss>GMT.tif`.
+- `build_cube()` detects the platform from the scene table (`site_platform()`). Landsat bands are stored
+  under the nearest Sentinel-2 names (B02 blue, B03 green, B04 red, B08 NIR, B11 SWIR1, B12 SWIR2) on the
+  Sentinel-2 scale (refl x 10000 + 1000, offset 1000), so indices, screening and models run unchanged;
+  QA_PIXEL / QA_RADSAT become SCL-like classes (`landsat_scl()`: fill 0, saturated 1, cloud 9 / 8 by
+  confidence, shadow 3, cirrus 10, snow 11, water 6, dilated cloud 2 = uncertain, clear 4, else 7).
+  scenes.csv `sensor` TM / ETM / OLI, `relative_orbit` = WRS path, `tile` = path+row; `meta$platform`.
+- Indices: `default_indices(cube)` keeps those the bands allow (Landsat: NDVI, NIRv, NDMI; no PSRI / mARI,
+  which need red-edge bands); `nbr` added. `cluster_pixels(vars = NULL)` uses the fitted ones.
+- `simulate_landsat_site()`: the synthetic Sentinel-2 site rewritten as Landsat files, satellites in turn,
+  optional per-satellite band gains (`sensor_gain`) for harmonisation tests.
+- Next: subset of the Kilpisjarvi 10 km Landsat site from the maintainer; literature review on sensor
+  harmonisation; then the trend model (slowly varying typical curve with spring / autumn timing trends,
+  amplitude trend and level trend; years as shrunken anomalies; sensor terms in the observation model,
+  identified by overlap periods and orbit drift; illumination from the DEM).
+
 ## Stages
 
 0. Data cube from snowman outputs, masks, indices, synthetic site.

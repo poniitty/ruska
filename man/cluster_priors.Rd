@@ -6,7 +6,7 @@
 \usage{
 cluster_priors(
   cube,
-  vars = default_indices(),
+  vars = default_indices(cube),
   k = 48,
   k_level = 24,
   lambda = 3,
