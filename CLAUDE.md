@@ -1024,6 +1024,24 @@ not global linear coefficients. Long-term change is the priority; browning episo
     (means -0.015 / -0.03, sd 0.03), partly the step-1 estimate itself (~10 % low in magnitude). Next: find the
     step-1 attenuation, weaker / pooled priors, and inflate landscape timing SEs (or estimate them from the
     year scatter properly).
+- Replay round 2 (2026-12-08 evening): diagnosis on kept cubes (replay_keep/, diag_offsets.R, true_offsets.R):
+  the true per-observation offsets (gained minus ungained scene, same simulation) conditional on the baseline
+  level are ETM -0.0561 / -0.0449 / -0.0262 and TM -0.0906 / -0.0746 / -0.0453 at level 0.25 / 0.5 / 0.75
+  (close to the band-gain formula). The step-1 overlap estimates were 96-97 % of these; the prior (sd 0.03)
+  pulled 2-4 % more; ETMd from step 2 (4 shared years, below min_overlap_years 5) only 60-70 %. Screening
+  selection was not the cause (flag rates equal across sensors; sensor-centred screening changed the
+  estimates by < 0.0002). Changes: `screen_cube(sensor_centre = TRUE)` (kept: harmless, principled), offset
+  priors sd 0.05, `min_overlap_years` 3, `cluster_trends()` undoes the shrinkage of the yearly shifts with
+  `priors$lam` (spring landscape z vs the imposed trend RMS 1.64 -> 1.38).
+  - v4 batch (60 runs, 5 calendars x 3 seeds, + null without gains x 2 seeds): peak NDVI trend error
+    null/no gains +0.0012 +- 0.0006, null/gains +0.0025 +- 0.0004, trends/no gains +0.0012 +- 0.0006, trends/
+    gains +0.0043 +- 0.0004 (v3 +0.0050; truth 0.020); season mean -0.0029 / -0.0007 / -0.0058 / -0.0016;
+    spring +0.4..+0.8 d/decade (n.s.), autumn +0.0..+0.3 (Svalbard +1.4, Togiak -1.0). So the peak bias is
+    ~+0.001 from the sparse sampling (a dense one-sensor calendar gave -0.001) plus +0.0013..+0.003 from the
+    harmonisation: offsets are still under-corrected at low NDVI (ETM +0.007, TM +0.009..+0.013 at 0.25) and
+    over-corrected at high NDVI (level shape too flat). Open: why the level shape is flattened in the full
+    pipeline (priors on slope / curv? the trend confounding?); a real-data rerun (run_v5.R: Kilpisjarvi,
+    Toolik, Bylot, old outputs in ruska/v5_before/) to see how much the real peak trends move.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
