@@ -45,7 +45,7 @@ found, see \code{\link[=terrain_layers]{terrain_layers()}}).}
 
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from
-the shared windows of step 1 where a sensor shares at least \code{min_overlap_years} (5) season-years with
+the shared windows of step 1 where a sensor shares at least \code{min_overlap_years} (3) season-years with
 the others, else from step 2; "trend": always step 2; "overlap": always step 1), \code{bin_days},
 \code{shape_z}. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
 under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.}

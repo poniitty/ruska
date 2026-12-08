@@ -47,7 +47,7 @@
 #' @param dem DEM for [terrain_layers()] (default the site's predictors/ALOSDEM.tif).
 #' @param ... Passed to the estimation: `group` ("pixel", default: sensors compared within the same pixel,
 #'   season-year and 20-day window; "cluster": within the same cluster), `offset_source` ("auto", default: from
-#'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (5) season-years with
+#'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (3) season-years with
 #'   the others, else from step 2; "trend": always step 2; "overlap": always step 1), `bin_days`,
 #'   `shape_z`. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
 #'   under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.
@@ -76,7 +76,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
 # Internal: the observation table of sensor_offsets(): departures of the kept in-season observations of
 # evenly spaced rows from the stage-1 baselines, with level, cluster, scene, sensor class, satellite,
 # season-year, season day and the illumination covariates
-sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem = NULL, max_obs = 1.2e6) {
+sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem = NULL, max_obs = 1.2e6, codes = 1:2) {
   if (is.null(vars)) vars <- default_indices(cube)
   ss <- read_screening(cube)
   vars <- intersect(vars, ss$fit_vars)
@@ -106,7 +106,7 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
     b <- read_cube(cube, r, 1, qa = FALSE)
     ix <- calc_indices(b$refl, vars)
     code <- read_screen(cube, r, 1)
-    keep <- matrix(code %in% 1:2, nrow(code)) & matrix(inwin, nrow(code), ncol(code), byrow = TRUE)
+    keep <- matrix(code %in% codes, nrow(code)) & matrix(inwin, nrow(code), ncol(code), byrow = TRUE)
     keep <- keep & !rule_drop(b$refl, sc$sun_elevation, rules, vars)
     v_b <- terra::values(bas, row = r, nrows = 1, mat = TRUE)
     lev <- predict_baseline(v_b[, paste0("ndvi", sprintf("_c%02d", seq_len(k))), drop = FALSE], sc$doy)
@@ -150,7 +150,7 @@ bit_reverse_rank <- function(n) {
 sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1,
                             shape = c("season", "sun", "none"), step2 = c("shared", "independent"),
                             bin_days = 20, shape_z = 3, group = c("pixel", "cluster"),
-                            offset_source = c("auto", "trend", "overlap"), min_overlap_years = 5) {
+                            offset_source = c("auto", "trend", "overlap"), min_overlap_years = 3) {
   group <- match.arg(group)
   offset_source <- match.arg(offset_source)
   step2 <- match.arg(step2)
@@ -339,7 +339,7 @@ sensor_priors <- function() {
   data.frame(
     var = c("ndvi", "ndvi", "ndvi", "default"),
     sensor = c("ETM", "ETMd", "TM", "default"),
-    offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.03,
+    offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.05,
     slope = 0, slope_sd = 0.1, curv = 0, curv_sd = 0.3, shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03,
     stringsAsFactors = FALSE)
 }

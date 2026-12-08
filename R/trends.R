@@ -170,6 +170,12 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   lev <- sapply(years, function(y) rowMeans(prior_at(priors, v, rep(y, length(sg)), sg)))
   if (!is.matrix(lev)) lev <- matrix(lev, ncl)
   out <- matrix(NA_real_, ncl, 6, dimnames = list(NULL, c("sp", "sp_se", "au", "au_se", "amp", "amp_se")))
+  # the yearly shifts are shrunk (landscape towards its line, clusters towards the landscape); their spread
+  # around the line is therefore too small, and so was the trend's standard error (sampling-replay
+  # simulation: landscape spring trend errors 1.6 x their SE). The shrinkage is undone with each
+  # season-year's data share lam before the regression (priors$lam; capped at 1 / 0.25)
+  lam <- if (!is.null(priors$lam)) priors$lam[[tv]] else NULL
+  raw_land <- NULL
   for (i in seq_len(ncl)) {
     # determined years count equally: their spread around the line (weather) is much larger than their
     # estimation error, so information weights would let the data-rich recent years decide the trend
@@ -177,7 +183,22 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
       w <- if (!is.null(det)) as.numeric(det[i, , h]) else rep(1, length(years))
       if (!is.null(info)) w[!(info[i, , h] > 0)] <- 0
       if (!is.null(inyr)) w[!inyr] <- 0
-      out[i, (h - 1) * 2 + 1:2] <- wls(D[i, , h], w)
+      y <- D[i, , h]
+      if (!is.null(lam) && all(dim(lam)[1:2] == dim(D)[1:2])) {
+        lm_h <- pmax(lam[i, , h], 0.25)
+        if (i == 1) {
+          b <- wls(y, w)[1]
+          ok <- w > 0
+          a <- if (any(ok)) mean(y[ok] - b * tt[ok]) else 0
+          centre <- a + b * tt
+          y <- centre + (y - centre) / lm_h
+          if (is.null(raw_land)) raw_land <- array(NA_real_, c(length(years), 2))
+          raw_land[, h] <- y
+        } else if (!is.null(raw_land)) {
+          y <- raw_land[, h] + (y - D[1, , h]) / lm_h
+        }
+      }
+      out[i, (h - 1) * 2 + 1:2] <- wls(y, w)
     }
     w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
     if (!is.null(inyr)) w[!inyr] <- 0

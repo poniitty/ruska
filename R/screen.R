@@ -81,6 +81,10 @@ signature_codes <- c(11L, 12L, 15L)
 #'   `screen_scenes.csv` (share of contamination signatures, mean transient blue residual of the kept
 #'   observations). They are for information: the flags applied are local ([read_screen()]).
 #' @param qa_args List of arguments for [qa_classes()].
+#' @param sensor_centre For multi-sensor cubes (Landsat): remove each sensor class's median departure from
+#'   OLI from the residuals before the transient tests (default TRUE), so that a sensor difference is not
+#'   read as transient darkening or brightening and the screening does not select the observations that
+#'   look most like the reference sensor.
 #' @param passes Passes of the transient tests (default 2): flagged observations are left out of the
 #'   neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide
 #'   itself. 1 gives the single pass of earlier versions.
@@ -97,7 +101,7 @@ signature_codes <- c(11L, 12L, 15L)
 screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
-                        water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
+                        water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, sensor_centre = TRUE, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
     message("Screening exists (force = TRUE screens again): ", cube$dir)
@@ -113,7 +117,7 @@ screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 
                    uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
                    scene_max_flag = scene_max_flag,
                    scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes,
-                   keep_steps = keep_steps, step_window = step_window)
+                   keep_steps = keep_steps, step_window = step_window, sensor_centre = sensor_centre)
 
   ns <- nrow(cube$scenes)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
@@ -226,6 +230,8 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   wn <- fit$w * (cls_c == 1L)
   zs <- list()
   for (v in c(screen_bands, "ndvi")) zs[[v]] <- (Y[[v]] - fit$coef[[v]] %*% t(X)) / fit$scale[, v]
+  if (!isFALSE(settings$sensor_centre) && !is.null(cube$scenes$sensor) && length(unique(cube$scenes$sensor)) > 1)
+    zs <- centre_sensors(zs, sensor_class(cube$scenes)[cols], dates, wn, settings$window)
   f <- ifelse(cls_c == 2L, settings$uncertain_factor, 1)
   passes <- if (is.null(settings$passes)) 2 else settings$passes
   flag_prev <- NULL
@@ -320,6 +326,44 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   stats$sum_tblue[cols] <- colSums(tbc)
   list(codes = codes, tblue = tblue, coef = fit$coef, scale = fit$scale, n_clear = rowSums(cls == 1L),
        n_kept = rowSums(kept), gap_start = fit$gap_start, gap_end = fit$gap_end, stats = stats)
+}
+
+# Internal: remove each sensor class's mean departure from the reference sensor (OLI) from the standardised
+# residuals before the transient tests. Otherwise a sensor whose NIR is lower (ETM+ x 0.94) looks
+# transiently dark among OLI neighbours, its darkest observations are flagged, and the kept ones are biased
+# towards the reference: in a sampling-replay simulation this attenuated the estimated sensor offsets by
+# 5-10 % (and so left a false greening of peak NDVI). Shifts per band = median of (residual - mean residual
+# of the reference-class neighbours within the window) in this block; classes without reference
+# neighbours (TM) are compared with all already-centred other classes. Fewer than 50 comparisons: no shift.
+centre_sensors <- function(zs, sens, dates, wn, window, ref = "OLI") {
+  if (!ref %in% sens) return(zs)
+  N <- abs(outer(dates, dates, "-")) <= window
+  diag(N) <- FALSE
+  done <- sens == ref
+  todo <- setdiff(unique(sens), ref)
+  # classes with reference neighbours first (ETM, ETMd), then the rest against all centred classes
+  ord <- todo[order(sapply(todo, function(s) -sum(N[sens == s, sens == ref])))]
+  for (s in ord) {
+    js <- which(sens == s)
+    nb <- done
+    if (!any(N[js, nb, drop = FALSE])) next
+    Nn <- N
+    Nn[, !nb] <- FALSE
+    for (v in names(zs)) {
+      z0 <- zs[[v]]
+      ok <- is.finite(z0) & wn > 0
+      z0[!ok] <- 0
+      wv <- wn * ok
+      den <- wv %*% t(Nn)
+      mn <- ((wv * z0) %*% t(Nn)) / den
+      d <- zs[[v]][, js, drop = FALSE] - mn[, js, drop = FALSE]
+      keep <- is.finite(d) & den[, js, drop = FALSE] >= 1 & wn[, js, drop = FALSE] > 0
+      if (sum(keep) < 50) next
+      zs[[v]][, js] <- zs[[v]][, js] - stats::median(d[keep])
+    }
+    done <- done | sens == s
+  }
+  zs
 }
 
 # Internal: transient blue residuals stored as bytes (steps of 0.05, range -6.35 to 6.35; 0 = none)
