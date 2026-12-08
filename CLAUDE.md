@@ -1101,7 +1101,17 @@ not global linear coefficients. Long-term change is the priority; browning episo
   OLI +0.034 (0.011), harmonised +0.010 (0.002) per decade.
 - Clusters by shape (`cluster_pixels(features = "shape", terrain = TRUE)`): each curve scaled 0-1 between its minimum
   and maximum + relative NDVI amplitude (+ elevation, slope, northness from ALOSDEM via `terrain_features()`), every
-  group weighted as one curve. Kilpisjarvi: R2 of typical peak NDVI on 8 clusters 0.96 (curve) -> 0.54.
+  group weighted as one curve. Kilpisjarvi: R2 of typical peak NDVI on 8 clusters 0.96 (curve) -> 0.54. Priors not
+  settled in 12 passes (last changes 0.8-3.3 d). Trends (detrended priors, same correction; testdata/ls/
+  run_shape_clusters.R, cube copy cube_shape): pixel peak trends r 0.91 with the curve-cluster run, median 0.0083 ->
+  0.0080, correlation with typical peak 0.51 -> 0.19, between-cluster share 0.35 -> 0.20, sparse pixels (peak < 0.4)
+  -0.0067 -> +0.0005, greenest (> 0.7) 0.0107 -> 0.0065, browning z < -2 2.2 -> 1.1 %; landscape autumn trend -4.0 ->
+  -2.7 d / decade (spring -2.3 both). So the cluster definition still matters with detrended priors: the detrended
+  year anomalies (b x A'_c) keep the non-linear part of the era steps, which a greenness cluster shares with its
+  pixels (correction error by level) and a mixed cluster averages out. Which is closer to the truth is open until the
+  correction's level shape is fixed (trend_diagnostics() flags it in both runs: residual ETM / TM slopes +0.054 /
+  +0.063 per unit peak with shape clusters). The OLI-era within-sensor trends do show more greening in greener
+  clusters (r 0.99), which the shape-cluster run shows less. Defaults left at "curve" until decided.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
