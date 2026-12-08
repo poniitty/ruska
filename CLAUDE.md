@@ -1068,6 +1068,40 @@ not global linear coefficients. Long-term change is the priority; browning episo
   x typical amplitude, so the amplitude form makes absolute peak trends grow with amplitude (relative amplitude trend
   is hump-shaped: -7 % / decade at peak 0.31, +5 % at 0.6-0.7, +2 % at 0.81); the mean trend also has the additive
   level term, hence the weaker association.
+- Trend priors redesigned (2026-12-08, maintainer agreed: clusters are greenness classes, no reason for similar
+  trends): `fit_trends(cluster_trend = FALSE)` default: each cluster's linear trends (cluster_trends()) are removed
+  from its yearly shifts (`detrend_priors()`) and level anomalies (`trend$lev_ct`, at the observations in
+  pm_fit_timing()), so the priors carry the year anomalies only; pixel coefficients are total trends with a prior
+  centred on the landscape mean (`trend$mean0`); coefficients start at that mean (started at 0, the first typical
+  curve is blurred by the trend's shifts and the shifts come out too small: synthetic spring -8.6 vs -12.4 d/decade
+  truth, with the start -11.3). Prior widths `prior_sd = "auto"`: EM on a pilot sample (`pilot_rows()`, about 2000 px,
+  `em_steps` 3; `trend_em_update()`: tau^2 = mean((b - m)^2 + posterior var), width = tau / sqrt(median sigma^2)
+  because the posterior is sigma^2 x inverse; bounds shifts 1-30 d, amplitude 0.02-1, level 0.001-0.02). For
+  amplitude-form indices the level mean stays 0 and its width <= 0.01: a free level mean drifted against the
+  amplitude (synthetic amplitude +0.015 / decade too high). SEs: pixel posterior + tau x the removed cluster trend's
+  SE (year scatter; without it spring coverage was 0.49) + the prior mean's SE x the prior's share of the posterior
+  + sensor offsets. Saved in trends.rds (prior_sd, prior_mean, em). `cluster_trend = TRUE` = the old set-up.
+  Synthetic spatial test (testdata/ls/spatial_trend_test.R: 30 x 30, 1999-2022, ETM+ gains, pixel trends from smooth
+  random fields unrelated to the types; 4 seeds): old vs new equal in accuracy (r with realised trends 0.89-0.97,
+  RMSE equal within 5 %, coverage 0.94-1.00 both; amplitude bias +0.004 old / +0.007 new), between-cluster shares of
+  the estimates close to the truth's in both: there the cluster trends are representative, so the old set-up did no
+  harm. Kilpisjarvi (same correction): EM widths NDVI spring 1.2 d, autumn 2.0 d, amplitude 0.050, level 0.005 per
+  decade (narrower than the old fixed 10 d / 0.25: the pixel data show little spread beyond noise, so pixel maps
+  are smoother); peak trends r 0.98 with the old run, median 0.0065 -> 0.0083, correlation with typical peak 0.44 ->
+  0.51, sparse cluster 3 still -0.008. So the greenness gradient at Kilpisjarvi is not a prior artefact: it is in the
+  pixels' own (harmonised) data, i.e. from the correction's level shape (below). Pilot cost ~3.5 min of 18.6.
+- `trend_diagnostics(cube)` (R/trenddiag.R): peak-season (middle third) kept departures from the stage-1 baseline,
+  cluster-year-sensor medians (>= 20 obs): within-sensor era trends (no harmonisation), the harmonised full-record
+  trend, residual offsets per cluster after the harmonisation (shared years, year fixed effects), their regression
+  on cluster typical peak, the model's median pixel trends per cluster; flags (residual landscape offset |z| > 2;
+  level dependence |z| > 3 and |r| > 0.7, z optimistic since clusters share scenes; harmonised trend of the opposite
+  sign of every significant era trend). Writes diagnostics/trend_diagnostics.json (own `to_json()`, no jsonlite),
+  .txt and CSVs. Kilpisjarvi: residual ETM / TM offsets +0.008 at landscape level (n.s.) but rising with cluster
+  greenness, slope +0.040 / +0.048 per unit peak NDVI (r 0.97): flagged; eras: TM +0.009 (0.004), ETM +0.001 (0.008),
+  OLI +0.034 (0.011), harmonised +0.010 (0.002) per decade.
+- Clusters by shape (`cluster_pixels(features = "shape", terrain = TRUE)`): each curve scaled 0-1 between its minimum
+  and maximum + relative NDVI amplitude (+ elevation, slope, northness from ALOSDEM via `terrain_features()`), every
+  group weighted as one curve. Kilpisjarvi: R2 of typical peak NDVI on 8 clusters 0.96 (curve) -> 0.54.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

@@ -28,6 +28,16 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_gt(mean(v[ok, "peak_trend"]), 0)
   expect_gt(mean(v[ok, "season_length_trend"]), 0)
   expect_true(all(v[ok, "spring_shift_trend_se"] > 0))
+  tr_rds <- readRDS(file.path(cube$dir, "trends.rds"))
+  expect_false(tr_rds$cluster_trend)
+  expect_true(all(unlist(tr_rds$prior_sd$ndvi) > 0))
+  # diagnostics against the single-sensor record
+  dg <- suppressMessages(trend_diagnostics(cube, min_obs = 5))
+  expect_s3_class(dg, "ruska_trend_diagnostics")
+  expect_true("harmonised" %in% dg$ndvi$eras$series)
+  expect_true(all(c("offset", "se", "z") %in% names(dg$ndvi$residual)))
+  expect_true(file.exists(file.path(cube$dir, "diagnostics", "trend_diagnostics.json")))
+  expect_true(nzchar(paste(readLines(file.path(cube$dir, "diagnostics", "trend_diagnostics.json")), collapse = "")))
   # a shorter trend period: finite estimates, wider standard errors
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 6, year_range = c(2011, 2020)))
   v2 <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
@@ -40,4 +50,47 @@ test_that("non-timing indices take the timing variable's information for their c
               info = list(ndvi = array(1, c(2, 3, 2)), nirv = array(0, c(2, 3, 2))))
   expect_equal(ruska:::timing_info_var(pri, "nirv"), "ndvi")
   expect_equal(ruska:::timing_info_var(pri, "ndvi"), "ndvi")
+})
+
+test_that("detrended priors remove each cluster's linear timing trend", {
+  yrs <- 2001:2010
+  D <- array(0, c(2, length(yrs), 2))
+  tt <- (yrs - 2005.5) / 10
+  D[1, , 1] <- 2 + -3 * tt
+  D[2, , 1] <- -4 * tt + c(1, -1)
+  D[, , 2] <- 1.5 * rep(tt, each = 2)
+  pri <- list(axis = list(years = yrs), timing = list(ndvi = D))
+  ct <- cbind(sp = c(-3, -4), sp_se = 0, au = c(1.5, 1.5), au_se = 0, amp = 0, amp_se = 0)
+  out <- ruska:::detrend_priors(pri, list(ndvi = ct), 2005.5)$timing$ndvi
+  expect_equal(out[1, , 1], rep(2, length(yrs)))
+  # what is left is the alternating part's own slope
+  expect_equal(unname(stats::coef(stats::lm(out[2, , 1] ~ tt))[2]),
+               unname(stats::coef(stats::lm(rep(c(1, -1), 5) ~ tt))[2]))
+  expect_equal(out[, , 2], matrix(0, 2, length(yrs)))
+  m0 <- ruska:::landscape_mean0(ct, amp = TRUE)
+  expect_equal(unname(m0[c("sp", "au")]), c(-3, 1.5))
+})
+
+test_that("the EM step of the trend prior widths recovers the between-pixel spread", {
+  set.seed(1)
+  n <- 4000
+  true <- stats::rnorm(n, -2, 3)
+  v <- rep(1, n)
+  b_hat <- true + stats::rnorm(n, 0, 1)
+  # posterior under a flat prior: the estimates themselves, variance 1
+  pm <- cbind(b_sp = b_hat, b_au = 0, b_amp = 0, b_lev = 0, v_sp = v, v_au = 1, v_amp = 1e-4, v_lev = 1e-6,
+              s2 = 1, ok_t = 1, ok_l = 1)
+  up <- ruska:::trend_em_update(pm, sd_now = c(sp = 30, au = 30, amp = 1, lev = 0.02), amp = TRUE)
+  expect_equal(up$mean[["sp"]], -2, tolerance = 0.15)
+  # one EM step from a flat prior: sqrt(var(b_hat) + v) = sqrt(9 + 1 + 1); further steps shrink it towards 3
+  expect_gt(up$sd_eff[["sp"]], 3)
+  expect_lt(up$sd_eff[["sp"]], 3.5)
+})
+
+test_that("to_json writes nested lists and data frames", {
+  j <- ruska:::to_json(list(a = 1.5, b = "x\"y", c = data.frame(u = 1:2, w = c(NA, TRUE)), d = c(p = 0.1)))
+  expect_match(j, "\"a\": 1.5")
+  expect_match(j, "\"b\": \"x\\\\\"y\"")
+  expect_match(j, "\\{\"u\": 1, \"w\": null\\}")
+  expect_match(j, "\"d\": \\{\"p\": 0.1\\}")
 })

@@ -8,7 +8,10 @@ fit_trends(
   cube,
   vars = NULL,
   t0 = NULL,
-  prior_sd = c(sp = 10, au = 10, amp = 0.25, lev = 0.01),
+  prior_sd = "auto",
+  cluster_trend = FALSE,
+  pilot_pixels = 2000,
+  em_steps = 3,
   lambda = NULL,
   mu = 0.1,
   rho = 10,
@@ -32,8 +35,17 @@ fit_trends(
 
 \item{t0}{Reference year (default the middle of the season-years).}
 
-\item{prior_sd}{Prior standard deviations of the pixels' deviations from the cluster trends, per
-decade: spring and autumn shift (days), amplitude (relative) and level (index units). Weak by default.}
+\item{prior_sd}{"auto" (default: estimated, see \code{pilot_pixels}) or prior standard deviations of the
+pixels' trends around the landscape mean (around the cluster trends with \code{cluster_trend = TRUE}), per
+decade: spring and autumn shift (days), amplitude (relative) and level (index units).}
+
+\item{cluster_trend}{FALSE (default): detrended cluster priors, pixel totals with a prior centred on the
+landscape trend. TRUE: the earlier set-up, pixel deviations from their cluster's trend.}
+
+\item{pilot_pixels, em_steps}{Size of the pilot sample (pixels, in evenly spaced rows) and number of EM
+steps (pilot fits) for \code{prior_sd = "auto"}; the estimates are bounded (shifts 1-30 d, amplitude
+0.02-1, level 0.001-0.02 per decade; for amplitude-form indices the level trend
+stays centred on 0 with width at most 0.01) and saved in trends.rds (\code{prior_sd}, \code{prior_mean}, \code{em}).}
 
 \item{lambda, mu}{Smoothing and shrinkage of the own year curves (default as \code{\link[=fit_pixels]{fit_pixels()}}: from
 smoothing.rds or 100, and 0.1).}
@@ -77,16 +89,24 @@ where t is the time from the reference year in decades, D_c and A_c the cluster'
 anomalies of the year (from \code{\link[=cluster_priors]{cluster_priors()}}), h the spring weight of the observation, and the own
 year shifts and own level curves are shrunk towards zero as in \code{\link[=fit_pixels]{fit_pixels()}}. A year with one or two
 observations therefore cannot pull the trend: it is explained by its cluster's (early or late, green or
-brown) year and the pixel's trend line. The pixel trend coefficients are deviations from the cluster's
-trend; the reported totals add the cluster's own linear trend (weighted regression of its yearly shifts
-and level anomalies on time), scaled by the pixel's tau and b.
+brown) year and the pixel's trend line.
+
+The cluster priors carry the year-to-year anomalies only: by default each cluster's linear trend (an
+equal-weight regression of its yearly shifts and level anomalies on time) is removed from them, and the
+pixel's trend coefficients are its total trends, with a prior centred on the landscape's mean trend.
+Clusters are similar in their seasonal curves (largely their greenness), which is no reason to expect
+similar trends; shrinking pixel trends towards cluster trends made the trend maps follow the clusters.
+The prior widths (the spread of the pixels' trends) are estimated from the data by default: EM on a
+pilot sample of rows. \code{cluster_trend = TRUE} gives the earlier set-up (pixel deviations from the cluster
+trends, fixed widths), for comparison.
 
 From the trend curves the function derives the trends (per decade) of the season-window mean
 (integral greenness divided by the window length), the median over the window, the peak, the seasonal
 amplitude (peak minus the window minimum), the peak day, the half-way days of green-up and senescence
 and the season length between them, as differences between the curves 1 decade apart around the
-reference year. Standard errors come from posterior draws of the pixel coefficients and of the cluster
-trends; they do not include the uncertainty of the sensor offsets yet.
+reference year. Standard errors come from posterior draws of the pixel coefficients, of the cluster
+trends removed from the priors (their year scatter), of the landscape trend (prior mean, in proportion to
+the prior's share of the posterior) and of the sensor offsets.
 
 Multi-sensor cubes are harmonised with the sensor offsets of \code{\link[=sensor_offsets]{sensor_offsets()}} (sensors.rds, made by
 \code{\link[=cluster_priors]{cluster_priors()}} if missing) before fitting.

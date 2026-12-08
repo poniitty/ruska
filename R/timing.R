@@ -330,6 +330,19 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
                                        dau = matrix(0, npix, ny), g = vector("list", ny),
                                        beta = if (!is.null(trend)) matrix(0, npix, 4, dimnames = list(NULL, c("sp", "au", "amp", "lev")))))
   names(par) <- vars
+  # detrended priors (fit_trends()): the trend coefficients start at their prior means (the landscape
+  # trend), so that the first typical curve is fitted on observations aligned by the trend; started at
+  # zero, the curve is blurred by the trend's shifts and the shifts measured against it come out too small
+  if (!is.null(trend) && !is.null(trend$mean0)) {
+    for (v in vars) {
+      tm <- trend$mean0[[v]]
+      if (is.null(tm)) next
+      if (!(v %in% priors$amplitude)) tm[["amp"]] <- 0
+      par[[v]]$beta[] <- matrix(unlist(tm[c("sp", "au", "amp", "lev")]), npix, 4, byrow = TRUE)
+      gp <- general_pixels(priors, d$cl)
+      par[[v]]$beta[gp, c("sp", "au")] <- 0
+    }
+  }
   # shifts (days) of every observation from the parameters
   shift_of <- function(p, Tc) {
     s0 <- p$tau * Tc + p$dsp[, yi, drop = FALSE] * hs + p$dau[, yi, drop = FALSE] * (1 - hs)
@@ -376,6 +389,9 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
       yv[W0 == 0] <- 0
       Tc <- cluster_shift(priors$timing[[v]], cl1, y1, hs, axis$s[cols], s0)
       Afr <- prior_obs(priors, v, cols)[d$cl + 1, , drop = FALSE]
+      # fit_trends() with detrended priors: the cluster's linear level trend is removed from its year
+      # anomalies, so that the pixel's trend comes from its own data (trend$lev_ct: per cluster, per decade)
+      if (!is.null(trend) && !is.null(trend$lev_ct[[v]])) Afr <- Afr - trend$lev_ct[[v]][d$cl + 1] * TT
       amp <- v %in% priors$amplitude
       P <- Afr / sc
       P[!is.finite(P)] <- 0
@@ -414,10 +430,17 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
           u_t <- if (amp) cyclic_eval(typ_v, doy - sh, deriv = FALSE)$val - fl else matrix(0, npix, nc)
           K <- list(Tq, P, q * hs * TT, q * (1 - hs) * TT, u_t * TT / sc, TT / sc)
           for (kk in seq_along(K)) K[[kk]][!is.finite(K[[kk]])] <- 0
-          prec <- cbind(rho_tau, rho, ifelse(gpx, 1e6, trend$prec[["sp"]]), ifelse(gpx, 1e6, trend$prec[["au"]]),
-                        if (amp) trend$prec[["amp"]] else 1e6, trend$prec[["lev"]])
+          tp <- if (is.list(trend$prec)) trend$prec[[v]] else trend$prec
+          prec <- cbind(rho_tau, rho, ifelse(gpx, 1e6, tp[["sp"]]), ifelse(gpx, 1e6, tp[["au"]]),
+                        if (amp) tp[["amp"]] else 1e6, tp[["lev"]])
           prec <- matrix(prec, npix, 6)
-          mean0 <- matrix(c(1, 1, 0, 0, 0, 0), npix, 6, byrow = TRUE)
+          # prior means of the trend coefficients: 0 (deviations from the cluster trend) or the landscape
+          # trend (detrended priors: the pixel's total trend)
+          tm <- if (!is.null(trend$mean0)) trend$mean0[[v]] else NULL
+          if (is.null(tm)) tm <- c(sp = 0, au = 0, amp = 0, lev = 0)
+          mean0 <- cbind(1, 1, ifelse(gpx, 0, tm[["sp"]]), ifelse(gpx, 0, tm[["au"]]),
+                         if (amp) tm[["amp"]] else 0, tm[["lev"]])
+          mean0 <- matrix(mean0, npix, 6)
           ts <- trend_gn_step(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0)
           p$tau <- ts$theta[, 1]
           p$b <- ts$theta[, 2]

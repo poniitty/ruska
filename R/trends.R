@@ -12,16 +12,24 @@
 #' anomalies of the year (from [cluster_priors()]), h the spring weight of the observation, and the own
 #' year shifts and own level curves are shrunk towards zero as in [fit_pixels()]. A year with one or two
 #' observations therefore cannot pull the trend: it is explained by its cluster's (early or late, green or
-#' brown) year and the pixel's trend line. The pixel trend coefficients are deviations from the cluster's
-#' trend; the reported totals add the cluster's own linear trend (weighted regression of its yearly shifts
-#' and level anomalies on time), scaled by the pixel's tau and b.
+#' brown) year and the pixel's trend line.
+#'
+#' The cluster priors carry the year-to-year anomalies only: by default each cluster's linear trend (an
+#' equal-weight regression of its yearly shifts and level anomalies on time) is removed from them, and the
+#' pixel's trend coefficients are its total trends, with a prior centred on the landscape's mean trend.
+#' Clusters are similar in their seasonal curves (largely their greenness), which is no reason to expect
+#' similar trends; shrinking pixel trends towards cluster trends made the trend maps follow the clusters.
+#' The prior widths (the spread of the pixels' trends) are estimated from the data by default: EM on a
+#' pilot sample of rows. `cluster_trend = TRUE` gives the earlier set-up (pixel deviations from the cluster
+#' trends, fixed widths), for comparison.
 #'
 #' From the trend curves the function derives the trends (per decade) of the season-window mean
 #' (integral greenness divided by the window length), the median over the window, the peak, the seasonal
 #' amplitude (peak minus the window minimum), the peak day, the half-way days of green-up and senescence
 #' and the season length between them, as differences between the curves 1 decade apart around the
-#' reference year. Standard errors come from posterior draws of the pixel coefficients and of the cluster
-#' trends; they do not include the uncertainty of the sensor offsets yet.
+#' reference year. Standard errors come from posterior draws of the pixel coefficients, of the cluster
+#' trends removed from the priors (their year scatter), of the landscape trend (prior mean, in proportion to
+#' the prior's share of the posterior) and of the sensor offsets.
 #'
 #' Multi-sensor cubes are harmonised with the sensor offsets of [sensor_offsets()] (sensors.rds, made by
 #' [cluster_priors()] if missing) before fitting.
@@ -29,8 +37,15 @@
 #' @param cube A cube (see [open_cube()]) or its directory, after [cluster_priors()].
 #' @param vars Indices (default the non-colour indices of the priors).
 #' @param t0 Reference year (default the middle of the season-years).
-#' @param prior_sd Prior standard deviations of the pixels' deviations from the cluster trends, per
-#'   decade: spring and autumn shift (days), amplitude (relative) and level (index units). Weak by default.
+#' @param prior_sd "auto" (default: estimated, see `pilot_pixels`) or prior standard deviations of the
+#'   pixels' trends around the landscape mean (around the cluster trends with `cluster_trend = TRUE`), per
+#'   decade: spring and autumn shift (days), amplitude (relative) and level (index units).
+#' @param cluster_trend FALSE (default): detrended cluster priors, pixel totals with a prior centred on the
+#'   landscape trend. TRUE: the earlier set-up, pixel deviations from their cluster's trend.
+#' @param pilot_pixels,em_steps Size of the pilot sample (pixels, in evenly spaced rows) and number of EM
+#'   steps (pilot fits) for `prior_sd = "auto"`; the estimates are bounded (shifts 1-30 d, amplitude
+#'   0.02-1, level 0.001-0.02 per decade; for amplitude-form indices the level trend
+#'   stays centred on 0 with width at most 0.01) and saved in trends.rds (`prior_sd`, `prior_mean`, `em`).
 #' @param lambda,mu Smoothing and shrinkage of the own year curves (default as [fit_pixels()]: from
 #'   smoothing.rds or 100, and 0.1).
 #' @param rho,rho_tau,own_sd Shrinkage of b, tau and the own year shifts, as in [fit_pixels()].
@@ -50,8 +65,8 @@
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
-fit_trends <- function(cube, vars = NULL, t0 = NULL,
-                       prior_sd = c(sp = 10, au = 10, amp = 0.25, lev = 0.01),
+fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_trend = FALSE,
+                       pilot_pixels = 2000, em_steps = 3,
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
@@ -75,15 +90,66 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
     lambda <- if (file.exists(sf)) readRDS(sf)$lambda else 100
   }
   pen <- year_penalties(k, lambda, mu, vars)
-  prior_sd <- utils::modifyList(list(sp = 10, au = 10, amp = 0.25, lev = 0.01), as.list(prior_sd))
-  trend <- list(tau = (axis$season_year - t0) / 10, prec = vapply(prior_sd, function(x) 1 / x^2, numeric(1)))
+  auto_sd <- identical(prior_sd, "auto")
+  sd0 <- if (auto_sd) trend_sd_start() else utils::modifyList(trend_sd_default(), as.list(prior_sd))
   width <- if (is.null(priors$settings$width)) 10 else priors$settings$width
   sg <- seq(axis$window[1], axis$window[2], by = step)
   inyr <- if (is.null(year_range)) rep(TRUE, ny) else years >= year_range[1] & years <= year_range[2]
   ctr <- lapply(stats::setNames(vars, vars), function(v) cluster_trends(priors, v, t0, sg, inyr))
+  trend <- list(tau = (axis$season_year - t0) / 10,
+                prec = lapply(stats::setNames(vars, vars), function(v) vapply(sd0, function(x) 1 / x^2, numeric(1))))
+  priors_fit <- priors
+  if (!cluster_trend) {
+    # the cluster priors carry the year-to-year anomalies (early / late, green / brown years), not the
+    # trend: each cluster's linear trends are removed from its yearly shifts and level anomalies, and the
+    # pixel's total trend is estimated with a prior centred on the landscape trend
+    priors_fit <- detrend_priors(priors, ctr, t0)
+    trend$lev_ct <- lapply(ctr, function(ct) ct[, "amp"])
+    trend$mean0 <- lapply(stats::setNames(vars, vars), function(v) landscape_mean0(ctr[[v]], v %in% priors$amplitude))
+    trend$mean0_se <- lapply(stats::setNames(vars, vars), function(v) landscape_mean0(ctr[[v]], v %in% priors$amplitude, se = TRUE))
+  }
   sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0, inyr)
   lnames <- trend_layer_names()
   memmax <- check_memmax(memmax, workers)
+  settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
+                   uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
+                   min_rel_amp = min_rel_amp, year_range = year_range, cluster_trend = cluster_trend)
+  restore <- set_workers(workers)
+  on.exit(restore(), add = TRUE)
+  nw <- max(1, future::nbrOfWorkers())
+  par <- nw > 1
+  em <- NULL
+  if (auto_sd) {
+    # prior widths from the data: the spread of the pixels' trends around the landscape mean, by EM on a
+    # pilot sample of evenly spaced rows (posterior means and variances of the pilot fits)
+    pr <- pilot_rows(cube, pilot_pixels)
+    message("Trend prior widths: pilot fits on ", length(pr), " rows, ", em_steps, " EM steps")
+    em <- list()
+    for (step_i in seq_len(em_steps)) {
+      st <- utils::modifyList(settings, list(pilot = TRUE, n_draws = 2))
+      res <- future.apply::future_lapply(pr, function(r) {
+        if (par) worker_setup()
+        trend_block(cube, r, 1, vars, ss, priors_fit, st, pen, trend, sg, ctr, t0)
+      }, future.seed = TRUE)
+      for (v in vars) {
+        pm <- do.call(rbind, lapply(res, `[[`, v))
+        upd <- trend_em_update(pm, sd_now = 1 / sqrt(trend$prec[[v]]), amp = v %in% priors$amplitude,
+                               cluster_trend = cluster_trend,
+                               mean0 = if (cluster_trend) c(sp = 0, au = 0, amp = 0, lev = 0) else trend$mean0[[v]])
+        trend$prec[[v]] <- 1 / upd$sd^2
+        if (!cluster_trend) trend$mean0[[v]] <- upd$mean
+        em[[v]] <- rbind(em[[v]], data.frame(step = step_i, t(upd$sd_eff), n = upd$n,
+                                             mean_sp = upd$mean[["sp"]], mean_au = upd$mean[["au"]],
+                                             mean_amp = upd$mean[["amp"]], mean_lev = upd$mean[["lev"]]))
+      }
+    }
+    for (v in vars) {
+      e <- em[[v]][nrow(em[[v]]), ]
+      message(sprintf("  %s: between-pixel sd per decade spring %.1f d, autumn %.1f d, amplitude %.3f, level %.4f",
+                      v, e$sp, e$au, e$amp, e$lev))
+    }
+  }
+  prior_sd <- lapply(trend$prec, function(x) 1 / sqrt(x))
   blocks <- pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
   files <- file.path(cube$dir, paste0("trend_", vars, ".tif"))
   tmpl <- terra::rast(file.path(cube$dir, "baseline.tif"))[[1]]
@@ -97,21 +163,14 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
   old_cache <- limit_gdal_cache()
   on.exit(terra::gdalCache(old_cache), add = TRUE)
-  restore <- set_workers(workers)
-  on.exit(restore(), add = TRUE)
-  nw <- max(1, future::nbrOfWorkers())
-  par <- nw > 1
   message("Trend models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   t_start <- Sys.time()
-  settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
-                   uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
-                   min_rel_amp = min_rel_amp, year_range = year_range)
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
       if (par) worker_setup()
-      trend_block(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors, settings, pen, trend, sg, ctr, t0)
+      trend_block(cube, blocks$row[b], blocks$nrows[b], vars, ss, priors_fit, settings, pen, trend, sg, ctr, t0)
     }, future.seed = TRUE)
     for (i in seq_along(bt)) {
       b <- bt[i]
@@ -128,7 +187,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
                     if (done < nrow(blocks)) paste0(", about ", format_minutes(el / 60 / done * (nrow(blocks) - done)), " left") else ""))
   }
   for (v in vars) terra::writeStop(outs[[v]])
-  saveRDS(list(t0 = t0, prior_sd = prior_sd, lambda = lambda, mu = mu, cluster = ctr, vars = vars,
+  saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
+               lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors = sensor_table(cube), created = Sys.time()), file.path(cube$dir, "trends.rds"))
   message("Trends written: ", paste(basename(files), collapse = ", "))
   invisible(files)
@@ -140,6 +200,82 @@ trend_layer_names <- function() {
   met <- c("mean", "median", "peak", "amplitude", "peak_doy", "up_doy", "down_doy", "season_length")
   c(paste0(par, "_trend"), paste0(par, "_trend_se"), paste0(met, "_trend"), paste0(met, "_trend_se"),
     paste0("typical_", met), "typical_ndvi_rel_amp", "n_obs", "n_years", "first_year", "last_year")
+}
+
+# Internal: prior widths of the trend coefficients (per decade): fixed defaults (deviations from the
+# cluster trends in the old set-up) and the wider start of the EM estimation
+trend_sd_default <- function() list(sp = 10, au = 10, amp = 0.25, lev = 0.01)
+trend_sd_start <- function() list(sp = 15, au = 15, amp = 0.5, lev = 0.02)
+
+# Internal: bounds of the EM-estimated prior widths (per decade); the level width is capped because
+# amplitude and level trade off within the season window when both are loose
+trend_sd_bounds <- function() list(lo = c(sp = 1, au = 1, amp = 0.02, lev = 0.001),
+                                   hi = c(sp = 30, au = 30, amp = 1, lev = 0.02))
+
+# Internal: priors with each cluster's linear trends (cluster_trends(), per decade) removed from its yearly
+# shifts; the level trends are removed in the pixel model (trend$lev_ct), at the observations
+detrend_priors <- function(priors, ctr, t0) {
+  tt <- (priors$axis$years - t0) / 10
+  for (v in names(ctr)) {
+    D <- priors$timing[[v]]
+    if (is.null(D) || dim(D)[3] != 2) next
+    ct <- ctr[[v]]
+    for (i in seq_len(dim(D)[1])) {
+      D[i, , 1] <- D[i, , 1] - ct[i, "sp"] * tt
+      D[i, , 2] <- D[i, , 2] - ct[i, "au"] * tt
+    }
+    priors$timing[[v]] <- D
+  }
+  priors
+}
+
+# Internal: the landscape's trends (cluster 0 of cluster_trends()) as prior means (or their standard errors)
+# of a pixel's trend coefficients (sp, au, amp, lev); the cluster level trend is relative (amp) in the
+# amplitude form, additive (lev) otherwise
+landscape_mean0 <- function(ct, amp, se = FALSE) {
+  nm <- if (se) c("sp_se", "au_se", "amp_se") else c("sp", "au", "amp")
+  x <- ct[1, nm]
+  c(sp = x[[1]], au = x[[2]], amp = if (amp) x[[3]] else 0, lev = if (amp) 0 else x[[3]])
+}
+
+# Internal: rows of a pilot sample (about n pixels, evenly spaced rows away from the edges)
+pilot_rows <- function(cube, n) {
+  nr <- max(1, min(cube$meta$nrow, round(n / cube$meta$ncol)))
+  unique(round(seq(1, cube$meta$nrow, length.out = nr + 2)[-c(1, nr + 2)]))
+}
+
+# Internal: one EM step for the prior of the pixels' trend coefficients. pm: pilot output (posterior means
+# b_*, effective posterior variances v_* = sigma^2 x inverse, sigma^2 s2, usable flags ok_t / ok_l). Under
+# the model's convention the effective prior variance of a pixel is s2 / prec, so the EM estimate of the
+# between-pixel variance tau^2 = mean((b - mean)^2 + v) is turned into a width sd = tau / sqrt(median s2).
+# Returns the new width (model units), the effective width tau, the means and the pixel count.
+trend_em_update <- function(pm, sd_now, amp, cluster_trend = FALSE, mean0 = c(sp = 0, au = 0, amp = 0, lev = 0)) {
+  bd <- trend_sd_bounds()
+  nm <- c("sp", "au", "amp", "lev")
+  sd <- sd_now
+  sd_eff <- stats::setNames(rep(NA_real_, 4), nm)
+  mn <- stats::setNames(rep(0, 4), nm)
+  n <- 0
+  s2m <- stats::median(pm[, "s2"], na.rm = TRUE)
+  for (j in nm) {
+    ok <- pm[, if (j %in% c("sp", "au")) "ok_t" else "ok_l"] > 0 & is.finite(pm[, paste0("b_", j)]) &
+      is.finite(pm[, paste0("v_", j)])
+    if ((j == "amp" && !amp) || sum(ok) < 50) next
+    b <- pm[ok, paste0("b_", j)]
+    vv <- pm[ok, paste0("v_", j)]
+    # amplitude-form indices: the level trend stays centred on 0 with at most the default width, since a
+    # free level mean drifts against the amplitude trend (within the season window the two trade off:
+    # synthetic amplitude trends +0.015 / decade too high with a free level mean)
+    fix_lev <- amp && j == "lev"
+    m <- if (cluster_trend || fix_lev) mean0[[j]] else mean(b)
+    tau2 <- mean((b - m)^2 + vv)
+    sd_eff[[j]] <- sqrt(tau2)
+    hi <- if (fix_lev) trend_sd_default()$lev else bd$hi[[j]]
+    sd[[j]] <- min(max(sqrt(tau2 / s2m), bd$lo[[j]]), hi)
+    mn[[j]] <- m
+    n <- max(n, sum(ok))
+  }
+  list(sd = sd, sd_eff = sd_eff, mean = mn, n = n)
 }
 
 # Internal: per cluster (0 = landscape) the linear trends (per decade) of the yearly cluster shifts (from
@@ -303,13 +439,33 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   Dg <- matrix(season_doy(sg, axis$start_doy), npix, length(sg), byrow = TRUE)
   cl1 <- d$cl + 1
   rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
+  if (isTRUE(settings$pilot)) {
+    # pilot fits for the prior widths: posterior means and effective variances of the trend coefficients
+    gpx <- general_pixels(priors, d$cl)
+    return(lapply(stats::setNames(vars, vars), function(v) {
+      p <- fit$par[[v]]
+      s2 <- if (is.null(p$s2)) rep(1, npix) else p$s2
+      dv <- t(apply(p$Ainv, 1, diag))
+      if (!is.matrix(dv) || ncol(dv) != 4) dv <- matrix(dv, npix, 4)
+      ok <- n_obs >= 3 & !d$static & !gpx
+      cbind(b_sp = p$beta[, "sp"], b_au = p$beta[, "au"], b_amp = p$beta[, "amp"], b_lev = p$beta[, "lev"],
+            v_sp = dv[, 1] * s2, v_au = dv[, 2] * s2, v_amp = dv[, 3] * s2, v_lev = dv[, 4] * s2, s2 = s2,
+            ok_t = ok & !is.na(rel) & rel >= settings$min_rel_amp, ok_l = ok)
+    }))
+  }
   for (v in vars) {
     p <- fit$par[[v]]
     amp <- v %in% priors$amplitude
     ct <- ctr[[v]][cl1, , drop = FALSE]
-    tot <- cbind(sp = p$tau * ct[, "sp"] + p$beta[, "sp"], au = p$tau * ct[, "au"] + p$beta[, "au"],
-                 amp = (if (amp) p$b * ct[, "amp"] else 0) + p$beta[, "amp"],
-                 lev = p$beta[, "lev"] + (if (amp) 0 else p$b * ct[, "amp"]))
+    old_ct <- isTRUE(settings$cluster_trend)
+    tot <- if (old_ct) {
+      cbind(sp = p$tau * ct[, "sp"] + p$beta[, "sp"], au = p$tau * ct[, "au"] + p$beta[, "au"],
+            amp = (if (amp) p$b * ct[, "amp"] else 0) + p$beta[, "amp"],
+            lev = p$beta[, "lev"] + (if (amp) 0 else p$b * ct[, "amp"]))
+    } else {
+      # detrended priors: the pixel's coefficients are its total trends
+      p$beta[, c("sp", "au", "amp", "lev"), drop = FALSE]
+    }
     # posterior draws of the totals: pixel deviations (sigma^2 x inverse of the penalised system) and
     # cluster trends
     nd <- max(2, settings$n_draws)
@@ -328,6 +484,7 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     # pixels of a block would give every block slightly different standard errors (block-shaped patches in
     # significance maps)
     zc <- array(stats::rnorm(npix * 3 * nd), c(npix, 3, nd))
+    zc2 <- array(stats::rnorm(npix * 3 * nd), c(npix, 3, nd))
     fl <- curve_floor(p$typ)
     # sensor-offset uncertainty: an offset error delta_s moves the cluster's yearly levels by delta_s x the
     # sensor's share of the year's observations, and so the level trend by delta_s x h (regression of the
@@ -342,8 +499,27 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
         sens_lev <- sens_lev / pmax(ubar, 0.02)
       }
     }
+    # detrended priors: the uncertainty of the prior mean (the landscape trend) reaches a pixel in
+    # proportion to the prior's share of its posterior (effective posterior / prior variance = Ainv x prec)
+    if (!old_ct) {
+      tp <- if (is.list(trend$prec)) trend$prec[[v]] else trend$prec
+      kf <- t(apply(p$Ainv, 1, diag))
+      if (!is.matrix(kf) || ncol(kf) != 4) kf <- matrix(kf, npix, 4)
+      kf <- pmin(pmax(sweep(kf, 2, unlist(tp[c("sp", "au", "amp", "lev")]), `*`), 0), 1)
+      kf[is.na(kf)] <- 1
+      m0se <- trend$mean0_se[[v]]
+    }
     tot_draw <- function(j) {
       dz <- draws[, , j]
+      if (!old_ct) {
+        # the pixel follows its cluster's detrended year anomalies (tau x D', b x A'), so an error in the
+        # removed cluster trend reaches its trend in full (scaled by tau / b), plus the prior-mean part
+        zm <- zc2[, , j]
+        return(cbind(sp = tot[, "sp"] + dz[, 1] + p$tau * ct[, "sp_se"] * zc[, 1, j] + kf[, 1] * m0se[["sp"]] * zm[, 1],
+                     au = tot[, "au"] + dz[, 2] + p$tau * ct[, "au_se"] * zc[, 2, j] + kf[, 2] * m0se[["au"]] * zm[, 2],
+                     amp = tot[, "amp"] + dz[, 3] + (if (amp) p$b * ct[, "amp_se"] * zc[, 3, j] + kf[, 3] * m0se[["amp"]] * zm[, 3] + sens_lev[, j] else 0),
+                     lev = tot[, "lev"] + dz[, 4] + (if (amp) 0 else p$b * ct[, "amp_se"] * zc[, 3, j] + kf[, 4] * m0se[["lev"]] * zm[, 3] + sens_lev[, j])))
+      }
       cbind(sp = tot[, "sp"] + dz[, 1] + p$tau * ct[, "sp_se"] * zc[, 1, j],
             au = tot[, "au"] + dz[, 2] + p$tau * ct[, "au_se"] * zc[, 2, j],
             amp = tot[, "amp"] + dz[, 3] + (if (amp) p$b * ct[, "amp_se"] * zc[, 3, j] + sens_lev[, j] else 0),
