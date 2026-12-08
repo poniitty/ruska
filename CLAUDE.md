@@ -1053,6 +1053,21 @@ not global linear coefficients. Long-term change is the priority; browning episo
     harmonisations: the harmonisation is the dominant uncertainty of level trends and must enter the trend SEs
     (or the analysis must run harmonisation variants). Open: why windows and pairs differ (within-window
     phenology? adjacent-path view geometry in the pairs?); Toolik / Bylot reruns (run_v5.R) were in progress.
+- Peak trend vs greenness (2026-12-08, maintainer: low-NDVI areas brown, green ones green at Kilpisjarvi, suspicious):
+  Kilpisjarvi only (pixel r peak trend vs typical peak 0.45 new / 0.69 old correction; between clusters 0.95, within
+  -0.12: the map is the 8 cluster trends, pixel deviations shrunk); other sites (older code) negative or none: Toolik
+  -0.35, Togiak -0.55, Mt Elgon -0.45, Pizol -0.23, Svalbard -0.22, Bylot 0.06, Cairngorms 0.09. Within-sensor
+  peak-season trends per cluster without any harmonisation (testdata/ls/within_sensor.R; cluster-year medians of
+  departures from the stage-1 baseline, middle third of the window): OLI 2013-26 all clusters greening, 0.009 (peak
+  0.31) to 0.05 / decade (0.81), r 0.99 with typical peak; ETM 1999-2019 r -0.77; TM r 0.44; the low clusters do not
+  brown within any era (TM -0.016 +- 0.014, ETM +0.005, OLI +0.009). So the greening of green clusters is in the data
+  (mostly the OLI era); the long-term browning of the sparse clusters comes from the steps between eras, i.e. from
+  the correction. Per-cluster free offsets from shared years (cluster_offsets.R, year fixed effects) are smaller than
+  both applied corrections: new over-corrects by 0.012 (sparse) to 0.032 (ETM) / 0.037 (TM) (greenest), consistent
+  with the pair check; the old one under/over-corrected within -0.008..+0.024. Peak trend = relative amplitude trend
+  x typical amplitude, so the amplitude form makes absolute peak trends grow with amplitude (relative amplitude trend
+  is hump-shaped: -7 % / decade at peak 0.31, +5 % at 0.6-0.7, +2 % at 0.81); the mean trend also has the additive
+  level term, hence the weaker association.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
