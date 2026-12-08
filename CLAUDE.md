@@ -961,6 +961,29 @@ not global linear coefficients. Long-term change is the priority; browning episo
     +0.013 / decade (75 % z > 2), amplitude +4 %, spring -1.2 d, autumn +1.6 d; NIRv mean +0.0063 (86 %).
   - Bylot: ETM -0.037 (overlap -0.052), TM -0.067; NDVI mean +0.022 / decade (82 %), amplitude +7 %, spring -2.7 d;
     NIRv mean +0.0068 (77 %).
+- Mt Elgon robustness: overlap-identified offsets calibrated (placebo L9 z -0.4, ETM / OLI eras z sd 1.1-1.2), but
+  the TM-era placebo fails as at Svalbard (z mean 1.5, sd 4.6, max 11; NIRv max 31): in sparse early eras the year
+  anomalies are larger than the model's (estimated from the reference era), so continuity-identified offsets
+  and early-era trends carry more uncertainty than reported. `fit_trends(year_range = c(1999, 2026))` leaves the
+  early era out (observations and cluster years) for sensitivity runs.
+- Model-free check (2026-12-08, maintainer: still doubts about the correction): `sensor_pairs(cube, max_days)`
+  takes scene pairs of two sensor classes within 1-3 days (adjacent paths at high latitude; tandem flights),
+  pixels kept in both, the difference after the change of the stage-1 baseline between the dates, per pair the
+  median, and compares it with the difference the fitted harmonisation predicts for the same pixels (pairs are
+  the units). NDVI observed vs predicted (pairs, SE): Kilpisjarvi ETM-OLI -0.029 / -0.025 (22, 0.004), TM-ETM
+  -0.025 / -0.026 (16), ETMd-OLI -0.035 / -0.027 (10, z -1.8); Toolik ETM-OLI -0.062 / -0.060 (22, 0.008),
+  ETMd-OLI -0.049 / -0.047, TM-ETM -0.019 / -0.017 (26); Bylot ETM-OLI -0.040 / -0.046 (18), TM-ETM -0.033 /
+  -0.029; NIRv alike. Svalbard TM-ETM 2 pairs +0.016 vs predicted -0.009 (the continuity-identified TM offset
+  again); Pizol / Mt Elgon (one path) only ETMd-OLI pairs (5-7), within 1-2 SE. Single pairs scatter by
+  0.015-0.04 NDVI, so a few pairs settle nothing.
+- Step 1 in 20-day windows (`sensor_estimate(bin_days = 20)`): sensors compared within the same cluster,
+  season-year and 20-day window, so that a season displaced from the pooled stage-1 baseline, sampled on
+  different dates by the two sensors, is not read as a sensor difference or a seasonal shape; the shape terms
+  are kept only where |z| > 3 (`shape_z`; z in coef$shape_z). Synthetic (test-trends site, ETM NIR x 0.96, no
+  seasonal sensor dependence): spring trend error vs realised +1.80 d / decade with constant offsets, +2.40
+  with the season shape over cluster-years, +2.11 with windows; autumn +1.05 / +1.40 / +0.79. Without any
+  sensor differences and without correction the error is +1.90 / +0.82: a bias of the trend model on that
+  site (early years thinned to 40 %), not of the harmonisation; the test threshold is 2.5 d.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
