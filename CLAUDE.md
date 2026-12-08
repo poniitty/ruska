@@ -984,6 +984,15 @@ not global linear coefficients. Long-term change is the priority; browning episo
   with the season shape over cluster-years, +2.11 with windows; autumn +1.05 / +1.40 / +0.79. Without any
   sensor differences and without correction the error is +1.90 / +0.82: a bias of the trend model on that
   site (early years thinned to 40 %), not of the harmonisation; the test threshold is 2.5 d.
+- Landsat set 4 (2026-12-08, release `Landsat-set4-V1`: Cairngorms_sub, NiwotRidge_sub, Togiak_sub; Kosciuszko_sub of
+  set 3 too, 1784 scenes, workers 1). Togiak: offsets vs OLI (NDVI) ETM -0.048, TM -0.058; pairs ETM-OLI -0.017 obs vs
+  -0.016 predicted (36 pairs), TM-ETM -0.026 / -0.019 (14); trends about 0. Cairngorms: ETM -0.033, TM -0.028 (the
+  overlap-only ETM estimate -0.063 disagrees; 9 pairs give -0.026 vs predicted -0.033, so the pairs side with the
+  model); NDVI mean +0.018 / decade, spring -7.6 d / decade with a kept TM season shape2 -0.074 (suspect; check with
+  shape = "none"). Kosciuszko (sensors step): ETM -0.020, TM -0.046. Over all sites with >= 5 pairs (16 site x
+  sensor-pair sets) observed vs predicted pair differences: |z| <= 1.3 except Cairngorms ETMd-OLI (-1.9); placebo-era
+  RMS z 0.5-1.7 except the TM era at Svalbard (6.8 NDVI / 5.7 NIRv) and Mt Elgon (4.5 / 12.8). So offsets identified
+  by overlap are confirmed by pairs and placebos; continuity-only offsets in sparse early eras are not.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
