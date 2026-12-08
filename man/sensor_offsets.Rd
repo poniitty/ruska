@@ -11,8 +11,10 @@ sensor_offsets(
   n_rows = 40,
   priors = sensor_priors(),
   rw_scale = 1,
+  shape = c("season", "sun", "none"),
   illumination = TRUE,
-  dem = NULL
+  dem = NULL,
+  ...
 )
 }
 \arguments{
@@ -30,10 +32,23 @@ sensor_offsets(
 the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
 values trust a straight trend more and give smaller offset uncertainties).}
 
+\item{shape}{How each sensor's offset may change through the season: "season" (default; quadratic in
+the position in the season window, centred so that \code{offset} is the season mean), "sun" (quadratic in
+the air mass, centred on the site's median) or "none". Estimated from shared years only (step 1). At
+Kilpisjarvi the offsets grew late in the season (lower sun, senescence), at Pizol they peaked in
+mid-summer (full canopy) and the air-mass terms predicted that wrongly; see \code{\link[=sensor_robustness]{sensor_robustness()}}.}
+
 \item{illumination}{Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 found, see \code{\link[=terrain_layers]{terrain_layers()}}).}
 
 \item{dem}{DEM for \code{\link[=terrain_layers]{terrain_layers()}} (default the site's predictors/ALOSDEM.tif).}
+
+\item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
+season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from
+the shared windows of step 1 where a sensor shares at least \code{min_overlap_years} (3) season-years with
+the others, else from step 2; "trend": always step 2; "overlap": always step 1), \code{bin_days},
+\code{shape_z}. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
+under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.}
 }
 \value{
 A list of class ruska_sensors (also saved as sensors.rds in the cube directory): \code{coef} (per

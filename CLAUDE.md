@@ -913,6 +913,161 @@ not global linear coefficients. Long-term change is the priority; browning episo
 - Weakly seasonal pixels: Mt Elgon 75 % have stage-1 NDVI relative amplitude < 0.2 (Svalbard 30 %, Kilpisjarvi 3 %,
   Pizol 0.2 %); their half-way dates jump (Mt Elgon season-length trend p10 -319 d). fit_trends(min_rel_amp =
   0.2) now leaves out their timing trends (typical_ndvi_rel_amp layer); level / mean / peak trends stay.
+- Robustness of the sensor offsets (2026-12-07/08, maintainer: how much could the offsets arise by chance; effect
+  of the seasonal sun elevation). `sensor_robustness(cube)` reads the observation table once (`sensor_data()`;
+  estimation in `sensor_estimate()`) and repeats the estimation under: placebo satellites (L9 vs L8 within OLI,
+  overlap-identified, true ~0), placebo eras (within one sensor class the years before a split relabelled as a
+  sensor: identified by trend continuity only, true 0), random scene halves and season-year halves (empirical
+  SD = sd(half1 - half2) / 2), and thirds of the season (constant offsets per third vs the full model's shape).
+  - Placebo L9 vs L8 (NDVI): Kilpisjarvi -0.001 +- 0.003, Svalbard -0.001 +- 0.004, Pizol -0.002 +- 0.005, Toolik
+    +0.003 +- 0.006, Bylot +0.011 +- 0.005 (z 2.2): overlap identification is sound.
+  - Step 2 as first built (independent scene x cluster noise and cluster-year anomalies) was over-confident:
+    placebo-era z sd 1.7-2.7, split-half ratios 2-4.7 (Kilpisjarvi): 8 clusters counted as 8 replicates of one
+    scene / one landscape-year. Now `offset_trend_fit()` has scene effects and landscape-year anomalies shared by
+    the clusters (variances from pair covariances of the reference sensor's departures), a landscape RW2 and
+    per-cluster linear trends (old version kept as `step2 = "independent"`). Placebo-era z sd: Kilpisjarvi
+    1.1-1.3, Pizol 1.0-1.5, Toolik 0.9-1.2 (TM NIRv 1.7), Bylot 0.7-1.2; split ratios mostly 0.6-1.5. ETMd year
+    halves 6-9 at Pizol and Toolik: its offset changes from year to year (the drift progresses; 4 years only).
+  - Svalbard TM era fails: placebo offsets up to 0.075, z mean -3.8, max 14 (sparse TM years 1985-1998 + 2006, a
+    step inside the era): continuity cannot identify the TM offset there. `sensor_inflate(cube, check)` widens
+    offset_sd by the RMS placebo z of the sensor's own class (ETMd from ETM; cap 5; offsets unchanged); Svalbard
+    NDVI mean trend 0.026 +- 0.0087 -> +- 0.019, amplitude 0.14 +- 0.06 -> +- 0.13: not significant.
+  - Seasonal dependence (thirds of the season, constant offsets): Kilpisjarvi offsets larger late (ETM -0.052
+    late vs -0.022 / -0.024 early / middle, TM -0.077 vs -0.048 / -0.043; sun 27-30 vs 38-43 deg); Pizol peaks in
+    mid-summer (ETM -0.030, TM -0.045 vs -0.005..-0.018 early / late) where the sun is not lowest; Toolik larger
+    early and late; Bylot none (constant rms z 0.51). Sun elevation and phenological stage change together, so
+    the cause is open (LEDAPS vs LaSRC at low sun; bandpass differences on senescent or full canopies). RMS z of
+    the thirds vs prediction (season / sun / constant shape): Kilpisjarvi 1.22 / 1.27 / 1.70, Pizol 2.26 / 2.21 /
+    2.09 (no quadratic shape captures the mid-summer peak), Toolik 1.41 / 1.65 / 1.51, Bylot 1.10 / 1.02 / 0.51.
+    `sensor_offsets(shape = "season")` (default): quadratic in the season position, centred (offset = season
+    mean), estimated from shared years with priors (sd 0.03); "sun" = quadratic in air mass; "none".
+  - Trend effect of the shape and step-2 changes (v2 = independent step 2, linear air mass; v3 = shared + season
+    shape): Pizol all metrics r >= 0.97 between runs (NDVI mean 0.0144 -> 0.0143); Kilpisjarvi NDVI autumn
+    -2.80 -> -2.16 d / decade (SE 2.0), spring -2.71 -> -2.55, level metrics unchanged; Svalbard NDVI mean 0.017 ->
+    0.026, amplitude 9 -> 14 %, spring -1.5 -> -2.7 d (about 1 SE; TM offset -0.101 -> -0.077). No air-mass term
+    at all (Svalbard, v2 model): trends within 0.3 d / 0.001.
+- Bug (fixed 2026-12-08): NIRv and NDMI cluster trends were 0 at every site: `cluster_trends()` took the
+  variable's own timing information, which is all zero for non-timing indices (`timing_info_var()` now uses the
+  timing variable's), so NIRv / NDMI trends were only the shrunk pixel deviations. Kilpisjarvi NIRv mean 0.0005 ->
+  0.0052 / decade, amplitude -0.2 -> +6.4 %, spring +1.0 -> -0.8 d; NDVI unaffected. Package workers load the
+  installed ruska: reinstall after code changes, or workers and main session disagree (36 vs 37 layers).
+- Landsat set 3 (2026-12-07, release `Landsat-set3`: Toolik_sub 1193 scenes, Bylot_sub 1408, Kosciuszko_sub 1784;
+  150 x 150 px). Container memory: the bash cgroup is limited to 6.4 GB in all; Bylot cube building after Toolik
+  in the same R session and Kosciuszko screening with 2 workers x 1.5 GB were OOM-killed: one site per R
+  process, workers 1 for 1700+ scenes.
+  - Toolik (sun 14-45): offsets vs OLI (NDVI, season mean) ETM -0.060 (125 shared scenes, 15 years), ETMd -0.052,
+    TM -0.079: high-latitude offsets as large as Svalbard's but overlap-identified; Kilpisjarvi at the same
+    latitude -0.028 / -0.053, so the offsets are site-specific, not a function of sun alone. Trends: NDVI mean
+    +0.013 / decade (75 % z > 2), amplitude +4 %, spring -1.2 d, autumn +1.6 d; NIRv mean +0.0063 (86 %).
+  - Bylot: ETM -0.037 (overlap -0.052), TM -0.067; NDVI mean +0.022 / decade (82 %), amplitude +7 %, spring -2.7 d;
+    NIRv mean +0.0068 (77 %).
+- Mt Elgon robustness: overlap-identified offsets calibrated (placebo L9 z -0.4, ETM / OLI eras z sd 1.1-1.2), but
+  the TM-era placebo fails as at Svalbard (z mean 1.5, sd 4.6, max 11; NIRv max 31): in sparse early eras the year
+  anomalies are larger than the model's (estimated from the reference era), so continuity-identified offsets
+  and early-era trends carry more uncertainty than reported. `fit_trends(year_range = c(1999, 2026))` leaves the
+  early era out (observations and cluster years) for sensitivity runs.
+- Model-free check (2026-12-08, maintainer: still doubts about the correction): `sensor_pairs(cube, max_days)`
+  takes scene pairs of two sensor classes within 1-3 days (adjacent paths at high latitude; tandem flights),
+  pixels kept in both, the difference after the change of the stage-1 baseline between the dates, per pair the
+  median, and compares it with the difference the fitted harmonisation predicts for the same pixels (pairs are
+  the units). NDVI observed vs predicted (pairs, SE): Kilpisjarvi ETM-OLI -0.029 / -0.025 (22, 0.004), TM-ETM
+  -0.025 / -0.026 (16), ETMd-OLI -0.035 / -0.027 (10, z -1.8); Toolik ETM-OLI -0.062 / -0.060 (22, 0.008),
+  ETMd-OLI -0.049 / -0.047, TM-ETM -0.019 / -0.017 (26); Bylot ETM-OLI -0.040 / -0.046 (18), TM-ETM -0.033 /
+  -0.029; NIRv alike. Svalbard TM-ETM 2 pairs +0.016 vs predicted -0.009 (the continuity-identified TM offset
+  again); Pizol / Mt Elgon (one path) only ETMd-OLI pairs (5-7), within 1-2 SE. Single pairs scatter by
+  0.015-0.04 NDVI, so a few pairs settle nothing.
+- Step 1 in 20-day windows (`sensor_estimate(bin_days = 20)`): sensors compared within the same cluster,
+  season-year and 20-day window, so that a season displaced from the pooled stage-1 baseline, sampled on
+  different dates by the two sensors, is not read as a sensor difference or a seasonal shape; the shape terms
+  are kept only where |z| > 3 (`shape_z`; z in coef$shape_z). Synthetic (test-trends site, ETM NIR x 0.96, no
+  seasonal sensor dependence): spring trend error vs realised +1.80 d / decade with constant offsets, +2.40
+  with the season shape over cluster-years, +2.11 with windows; autumn +1.05 / +1.40 / +0.79. Without any
+  sensor differences and without correction the error is +1.90 / +0.82: a bias of the trend model on that
+  site (early years thinned to 40 %), not of the harmonisation; the test threshold is 2.5 d.
+- Landsat set 4 (2026-12-08, release `Landsat-set4-V1`: Cairngorms_sub, NiwotRidge_sub, Togiak_sub; Kosciuszko_sub of
+  set 3 too, 1784 scenes, workers 1). Togiak: offsets vs OLI (NDVI) ETM -0.048, TM -0.058; pairs ETM-OLI -0.017 obs vs
+  -0.016 predicted (36 pairs), TM-ETM -0.026 / -0.019 (14); trends about 0. Cairngorms: ETM -0.033, TM -0.028 (the
+  overlap-only ETM estimate -0.063 disagrees; 9 pairs give -0.026 vs predicted -0.033, so the pairs side with the
+  model); NDVI mean +0.018 / decade, spring -7.6 d / decade with a kept TM season shape2 -0.074 (suspect; check with
+  shape = "none"). Kosciuszko (sensors step): ETM -0.020, TM -0.046. Over all sites with >= 5 pairs (16 site x
+  sensor-pair sets) observed vs predicted pair differences: |z| <= 1.3 except Cairngorms ETMd-OLI (-1.9); placebo-era
+  RMS z 0.5-1.7 except the TM era at Svalbard (6.8 NDVI / 5.7 NIRv) and Mt Elgon (4.5 / 12.8). So offsets identified
+  by overlap are confirmed by pairs and placebos; continuity-only offsets in sparse early eras are not.
+- Direct comparisons by level (2026-12-08): ETM+ / TM vs OLI within pixel x season-year x 20-day windows by
+  expected-NDVI class: the level dependence is real and often not linear (Kilpisjarvi ETM -0.019 / -0.037 / -0.018
+  at < 0.3 / 0.45-0.6 / > 0.75; Togiak steep; Toolik TM flat); ETM+ red 3-9 % higher and NIR 1-11 % lower than
+  OLI at most sites; within a site the offset is the same in all clusters (Toolik -0.058..-0.065, chi2/df 0.5);
+  elevation adds little once level is accounted for (Bylot, Cairngorms smaller offsets higher up, Pizol larger,
+  others none). Hypothesis: LEDAPS vs LaSRC aerosol retrieval (scene-wide; treeless sites have the largest
+  offsets); testable with SR_ATMOS_OPACITY / SR_QA_AEROSOL. Hence (sensors.R): a quadratic level term `curv`
+  (prior sd 0.3), step 1 groups by pixel (`group = "pixel"`), and `offset_source = "auto"` (offsets from the
+  step-1 shared windows where a sensor shares >= 5 years; step 2 otherwise). Shape-only RMS vs the direct
+  comparisons 0.0094 (linear) -> 0.0084; Kilpisjarvi 0.0096 -> 0.0036, Toolik 0.0117 -> 0.0132.
+- Sampling-replay simulation (2026-12-08, testdata/ls/replay/run_replay.R; `simulate_s2_site(dates, cloud)`,
+  `simulate_landsat_site(sats = data.frame(date, satid))`): a 20 x 20 px synthetic landscape observed on the real
+  calendar (dates, satellites, local cloud fractions) of Kilpisjarvi, Toolik, Togiak, Bylot, Svalbard, 1984-2026;
+  scenarios trends (spring -3, autumn +2 d/decade, peak cover +5 %/decade) or none, with or without band gains
+  (TM red x1.15 NIR x0.95, ETM+ x1.06 x0.94: true NDVI offsets -0.075 / -0.046 at 0.5); truth = realised
+  per-pixel linear trends incl. year effects, NDVI truth from the clean simulated surface. ~4.5 min per run.
+  - Old code (Toolik calendar): spring and autumn trends at 60 % / 40 % of the truth: the TM-era springs are
+    undetermined (summer-only scenes) and data-poor years were shrunk towards no shift. Fix: `cluster_priors(
+    prior_trend = NULL)` (TRUE for >= 15 season-years): the landscape shifts shrink towards a line refitted each
+    pass with the shrinkage undone (`lam` from prior_solve), undetermined years take the line. Priors also
+    converge faster (0.3-0.5 min instead of 3-4 min per run).
+  - Final code, 34 runs (seeds 1-2 complete): errors (estimate - realised, mean +- SE over runs) with trends and
+    sensor differences: spring +0.6 +- 0.5 d/decade, autumn +0.3 +- 0.3, season-mean NDVI -0.0016 +- 0.0019 (truth
+    0.035), peak NDVI +0.0050 +- 0.0006 (truth 0.020: +25 %); no trend + sensor differences: peak +0.0027 +- 0.0004
+    (false greening), mean 0.0003; trends without sensor differences: mean -0.0075 +- 0.0023, peak +0.0005. Landscape
+    spring z RMS 2.15 (SEs about half too small), autumn 1.17. Svalbard calendar worst (spring +2.0, autumn +1.5).
+  - Cause of the peak bias: the estimated offsets are attenuated: with gains under-corrected by +0.006 (ETM) /
+    +0.013 (TM) at NDVI 0.5 (more at low NDVI), without gains over-corrected by -0.006 / -0.007; partly the prior
+    (means -0.015 / -0.03, sd 0.03), partly the step-1 estimate itself (~10 % low in magnitude). Next: find the
+    step-1 attenuation, weaker / pooled priors, and inflate landscape timing SEs (or estimate them from the
+    year scatter properly).
+- Replay round 2 (2026-12-08 evening): diagnosis on kept cubes (replay_keep/, diag_offsets.R, true_offsets.R):
+  the true per-observation offsets (gained minus ungained scene, same simulation) conditional on the baseline
+  level are ETM -0.0561 / -0.0449 / -0.0262 and TM -0.0906 / -0.0746 / -0.0453 at level 0.25 / 0.5 / 0.75
+  (close to the band-gain formula). The step-1 overlap estimates were 96-97 % of these; the prior (sd 0.03)
+  pulled 2-4 % more; ETMd from step 2 (4 shared years, below min_overlap_years 5) only 60-70 %. Screening
+  selection was not the cause (flag rates equal across sensors; sensor-centred screening changed the
+  estimates by < 0.0002). Changes: `screen_cube(sensor_centre = TRUE)` (kept: harmless, principled), offset
+  priors sd 0.05, `min_overlap_years` 3, `cluster_trends()` undoes the shrinkage of the yearly shifts with
+  `priors$lam` (spring landscape z vs the imposed trend RMS 1.64 -> 1.38).
+  - v4 batch (60 runs, 5 calendars x 3 seeds, + null without gains x 2 seeds): peak NDVI trend error
+    null/no gains +0.0012 +- 0.0006, null/gains +0.0025 +- 0.0004, trends/no gains +0.0012 +- 0.0006, trends/
+    gains +0.0043 +- 0.0004 (v3 +0.0050; truth 0.020); season mean -0.0029 / -0.0007 / -0.0058 / -0.0016;
+    spring +0.4..+0.8 d/decade (n.s.), autumn +0.0..+0.3 (Svalbard +1.4, Togiak -1.0). So the peak bias is
+    ~+0.001 from the sparse sampling (a dense one-sensor calendar gave -0.001) plus +0.0013..+0.003 from the
+    harmonisation: offsets are still under-corrected at low NDVI (ETM +0.007, TM +0.009..+0.013 at 0.25) and
+    over-corrected at high NDVI (level shape too flat). Open: why the level shape is flattened in the full
+    pipeline (priors on slope / curv? the trend confounding?); a real-data rerun (run_v5.R: Kilpisjarvi,
+    Toolik, Bylot, old outputs in ruska/v5_before/) to see how much the real peak trends move.
+  - Real-data rerun with the round-2 code (Kilpisjarvi Landsat subset; old outputs in ruska/v5_before/): offsets
+    at NDVI 0.5 ETM -0.031 -> -0.046, ETMd -0.040 -> -0.048, TM -0.053 -> -0.086 (TM slope +0.015 -> -0.079, curv
+    0.17); median pixel peak trend 0.0121 -> 0.0062 / decade (r 0.92), mean 0.0124 -> 0.0062, amplitude 4.3 ->
+    2.8 %; the change grows with greenness (typical peak > 0.7: -0.010; < 0.4: +0.007). Pair check (<= 3 d):
+    ETM-OLI observed -0.030 vs predicted -0.037 (z +1.8: now over-corrected; before -0.029 vs -0.025, z -1.0),
+    TM-ETM -0.037 vs -0.041. So the 20-day-window estimate (-0.037 also in the direct by-level comparison)
+    and the near-coincident pairs (-0.030) disagree by ~0.007 on real data, while on the simulation the window
+    estimate was 3-4 % low. Real peak trends move by ~0.006 / decade (half the signal) between two defensible
+    harmonisations: the harmonisation is the dominant uncertainty of level trends and must enter the trend SEs
+    (or the analysis must run harmonisation variants). Open: why windows and pairs differ (within-window
+    phenology? adjacent-path view geometry in the pairs?); Toolik / Bylot reruns (run_v5.R) were in progress.
+- Peak trend vs greenness (2026-12-08, maintainer: low-NDVI areas brown, green ones green at Kilpisjarvi, suspicious):
+  Kilpisjarvi only (pixel r peak trend vs typical peak 0.45 new / 0.69 old correction; between clusters 0.95, within
+  -0.12: the map is the 8 cluster trends, pixel deviations shrunk); other sites (older code) negative or none: Toolik
+  -0.35, Togiak -0.55, Mt Elgon -0.45, Pizol -0.23, Svalbard -0.22, Bylot 0.06, Cairngorms 0.09. Within-sensor
+  peak-season trends per cluster without any harmonisation (testdata/ls/within_sensor.R; cluster-year medians of
+  departures from the stage-1 baseline, middle third of the window): OLI 2013-26 all clusters greening, 0.009 (peak
+  0.31) to 0.05 / decade (0.81), r 0.99 with typical peak; ETM 1999-2019 r -0.77; TM r 0.44; the low clusters do not
+  brown within any era (TM -0.016 +- 0.014, ETM +0.005, OLI +0.009). So the greening of green clusters is in the data
+  (mostly the OLI era); the long-term browning of the sparse clusters comes from the steps between eras, i.e. from
+  the correction. Per-cluster free offsets from shared years (cluster_offsets.R, year fixed effects) are smaller than
+  both applied corrections: new over-corrects by 0.012 (sparse) to 0.032 (ETM) / 0.037 (TM) (greenest), consistent
+  with the pair check; the old one under/over-corrected within -0.008..+0.024. Peak trend = relative amplitude trend
+  x typical amplitude, so the amplitude form makes absolute peak trends grow with amplitude (relative amplitude trend
+  is hump-shaped: -7 % / decade at peak 0.31, +5 % at 0.6-0.7, +2 % at 0.81); the mean trend also has the additive
+  level term, hence the weaker association.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

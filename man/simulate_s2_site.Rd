@@ -16,6 +16,8 @@ simulate_s2_site(
   scene_noise = 0,
   rate_sd = 0,
   trends = NULL,
+  dates = NULL,
+  cloud = NULL,
   seed = 1
 )
 }
@@ -53,6 +55,13 @@ green-up 20 \% faster or slower). The factors are in \code{truth$years} (\code{s
 any of \code{gmax} (relative change of peak greenness), \code{spring} and \code{autumn} (days), each c(mean, sd):
 pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
 tr_autumn. Default NULL (none), so other sites are unchanged.}
+
+\item{dates}{Optional acquisition dates (default NULL: random, one every \code{revisit} days on average), e.g.
+the scene dates of a real site, to replay its sampling; dates outside \code{years} or with the sun below 3
+degrees are dropped.}
+
+\item{cloud}{Optional cloud cover (0-1) for each of \code{dates}, e.g. a real site's cloud fractions (default
+NULL: drawn at random).}
 
 \item{seed}{Random seed.}
 }

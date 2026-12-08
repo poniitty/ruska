@@ -380,7 +380,7 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     il <- illum_covariates(cube, row, nrows, cols)
     if (!isTRUE(so$terrain)) il$dcosi <- NULL
     for (v in vars) {
-      off <- sensor_correction(so, v, sens, lev, il)
+      off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
     rm(lev, il)
@@ -489,6 +489,12 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param max_rate_step Largest change of a rate in one pass (default 0.1).
 #' @param timing_scenes Weight of "no shift" as the prior of the landscape's shifts, in scenes' worth of
 #'   its average timing information (default 1).
+#' @param prior_trend Centre of the landscape's shifts (default NULL: TRUE for records of 15 season-years or
+#'   more, e.g. Landsat). TRUE: a straight line over the season-years, refitted in every pass to the
+#'   determined landscape shifts (equal weights), instead of no shift; undetermined landscape shifts take
+#'   the line's value. Shrinking data-poor years towards no shift flattens long-term timing trends (in a
+#'   sampling-replay simulation on Toolik's Landsat calendar, spring and autumn trends came out at 60 % and
+#'   40 % of the truth).
 #' @param cluster_scenes Weight of the landscape's shift of the season-year as the prior of a cluster's
 #'   shift, in scenes' worth of the cluster's average timing information (default 3): data-poor
 #'   cluster-years stay near the landscape.
@@ -573,7 +579,7 @@ limit_gdal_cache <- function(mb = 256) {
 cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level = 24, lambda = 3, mu = 0.01,
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, rates = FALSE, rate_sd = 0.3, timing_scenes = 1,
-                           cluster_scenes = 3,
+                           cluster_scenes = 3, prior_trend = NULL,
                            min_info = 0.2, max_step = 10, init_range = 60, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4, general = NULL, typ_lambda_general = 1,
@@ -622,6 +628,16 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
   history <- list()
   prev_coef <- NULL
   prev_off <- NULL
+  if (is.null(prior_trend)) prior_trend <- ny >= 15
+  # centre of the landscape's shifts: none, or the line through the determined shifts of the last pass
+  m_land <- lapply(vars, function(v) matrix(0, ny, nt))
+  names(m_land) <- vars
+  line_fit <- function(y, ok) {
+    if (sum(ok) < 4) return(rep(0, length(y)))
+    x <- axis$years
+    b <- stats::coef(stats::lm(y[ok] ~ x[ok]))
+    b[1] + b[2] * x
+  }
   # scene noise variance per variable and cluster (0 in the first pass of a variable: plain weights)
   svar <- lapply(vars, function(v) rep(0, ncl + 1))
   names(svar) <- vars
@@ -701,7 +717,7 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
     est <- lapply(vars, function(v) {
       if (!v %in% pv) return(list())
       prior_solve(st[[v]], axis, ncl, k_level, lambda, mu, timing && v %in% timing_vars, timing_sd, min_n,
-                  cluster_scenes, timing_scenes, nt = nt, rate_sd = rate_sd)
+                  cluster_scenes, timing_scenes, nt = nt, rate_sd = rate_sd, m_land = m_land[[v]])
     })
     names(est) <- vars
     if (scene_offsets) {
@@ -734,13 +750,17 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
           bad[, , 4] <- bad[, , 4] | bad[, , 2]
         }
         for (h in seq_len(nt)) {
-          Dv[1, bad[1, , h], h] <- 0
+          Dv[1, bad[1, , h], h] <- m_land[[v]][bad[1, , h], h]
           for (i in seq_len(ncl) + 1) Dv[i, bad[i, , h], h] <- Dv[1, bad[i, , h], h]
         }
         # relative to the pixels' typical timing: centred over the determined season-years
         for (i in seq_len(ncl + 1)) for (h in seq_len(nt)) {
           ok <- !bad[i, , h]
-          if (any(ok)) Dv[i, ok, h] <- Dv[i, ok, h] - mean(Dv[i, ok, h])
+          if (any(ok)) {
+            mc <- mean(Dv[i, ok, h])
+            if (prior_trend) Dv[i, , h] <- Dv[i, , h] - mc else Dv[i, ok, h] <- Dv[i, ok, h] - mc
+            if (i == 1 && prior_trend) m_land[[v]][, h] <- m_land[[v]][, h] - mc
+          }
         }
         for (h in seq_len(nt)) for (i in seq_len(ncl) + 1) Dv[i, bad[i, , h], h] <- Dv[1, bad[i, , h], h]
         est[[v]]$D <- Dv
@@ -786,6 +806,18 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
       chg_r <- if (nt >= 4) max(sapply(timing_vars, function(v) max(abs((est[[v]]$D - D[[v]])[, , 3:4])))) else NA
       history[[pass]] <- lapply(est, `[[`, "D")
       for (v in vars) D[[v]] <- est[[v]]$D
+      if (prior_trend) {
+        # the line through the landscape shifts with their shrinkage towards the previous line undone
+        # (each season-year's estimate = lam x data + (1 - lam) x line), so that the line is not flattened
+        # by the shrunk data-poor years and converges in one pass instead of slowly
+        for (v in timing_vars) for (h in 1:2) {
+          lam_h <- est[[v]]$lam[1, , h]
+          ok <- est[[v]]$determined[1, , h] & lam_h >= 0.25
+          raw <- m_land[[v]][, h] + (D[[v]][1, , h] - m_land[[v]][, h]) / pmax(lam_h, 0.25)
+          m_land[[v]][, h] <- line_fit(raw, ok)
+        }
+        for (v in setdiff(vars, timing_vars)) m_land[[v]] <- m_land[[timing_vars[1]]]
+      }
       message("  pass ", pass, if (final) " (final)", ": largest change of a cluster shift ", round(chg, 1), " days",
               if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)), " (",
               format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
@@ -804,13 +836,14 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                  coef = lapply(est, `[[`, "coef"), timing = if (timing) D else NULL,
                  offset = offsets, scene_var = if (scene_offsets) svar else NULL,
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
-                 info = if (timing) lapply(est, `[[`, "info") else NULL, history = history,
+                 info = if (timing) lapply(est, `[[`, "info") else NULL,
+                 lam = if (timing) lapply(est, `[[`, "lam") else NULL, history = history,
                  converged = converged, passes = pass, general = gen,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
                                  typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
-                                 timing_scenes = timing_scenes,
+                                 timing_scenes = timing_scenes, prior_trend = prior_trend,
                                  cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step, init_range = init_range,
                                  passes = passes, tol = tol,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
@@ -1015,13 +1048,14 @@ timing_stat_names <- function(nt) {
 
 # Internal: level curves and shifts of every cluster and season-year from the summed statistics
 prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, cluster_scenes = 3,
-                        timing_scenes = 1, nt = 2, rate_sd = 0.3) {
+                        timing_scenes = 1, nt = 2, rate_sd = 0.3, m_land = NULL) {
   ny <- length(axis$years)
   ns <- ncol(st$N)
   if (!timing) nt <- 2
   cf <- array(0, c(ncl + 1, ny, k))
   D <- array(0, c(ncl + 1, ny, nt))
   info <- array(0, c(ncl + 1, ny, nt))
+  lam <- array(0, c(ncl + 1, ny, nt))
   res <- matrix(NA_real_, ncl + 1, ns)
   pen <- year_penalty(k, lambda, mu)
   # weak absolute priors: shifts (days) and rates (fraction of the limb's duration)
@@ -1057,11 +1091,12 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
         per_scene <- vapply(seq_len(nt), function(a) Tsum(i, use, Tn(a, a)), numeric(1)) / max(1, length(use))
         if (c0 == 0) {
           pD <- timing_scenes * per_scene + 1 / sd0^2
-          m0 <- rep(0, nt)
+          m0 <- if (is.null(m_land)) rep(0, nt) else m_land[yi, seq_len(nt)]
         } else {
           pD <- cluster_scenes * per_scene + 1 / sd0^2
           m0 <- D[1, yi, ]
         }
+        lam[i, yi, ] <- diag(Att) / (diag(Att) + pD)
         Att <- Att + diag(pD, nt)
         A <- rbind(cbind(A, crossprod(X, Tm)), cbind(crossprod(Tm, X), Att))
         rhs <- c(rhs, vapply(seq_len(nt), function(a) Tsum(i, j, paste0("T", a, "R")), numeric(1)) + pD * m0)
@@ -1082,7 +1117,7 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
       }
     }
   }
-  list(coef = cf, D = D, info = info, res = res, W = st$W, N = st$N)
+  list(coef = cf, D = D, info = info, lam = lam, res = res, W = st$W, N = st$N)
 }
 
 # Internal: scene offsets from the transient part of the scenes' mean departures from the fit: a
