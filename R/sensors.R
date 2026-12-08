@@ -70,7 +70,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
 # Internal: the observation table of sensor_offsets(): departures of the kept in-season observations of
 # evenly spaced rows from the stage-1 baselines, with level, cluster, scene, sensor class, satellite,
 # season-year, season day and the illumination covariates
-sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem = NULL) {
+sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem = NULL, max_obs = 1.2e6) {
   if (is.null(vars)) vars <- default_indices(cube)
   ss <- read_screening(cube)
   vars <- intersect(vars, ss$fit_vars)
@@ -87,9 +87,15 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
   cl <- if (file.exists(cf)) terra::values(terra::rast(cf), mat = FALSE) else rep(1L, terra::ncell(bas))
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
   rows <- unique(round(seq(1, cube$meta$nrow, length.out = min(n_rows, cube$meta$nrow))))
+  # rows in an interleaved order (every 8th first, then those between), so that stopping at max_obs
+  # observations (memory: ~1 kB per observation in the estimation) still spreads them over the site
+  ord <- order(bit_reverse_rank(length(rows)))
+  rows <- rows[ord]
   rules <- model_rules(ss$screen_args)
   out <- vector("list", length(rows))
+  n_obs <- 0
   for (j in seq_along(rows)) {
+    if (n_obs >= max_obs) break
     r <- rows[j]
     b <- read_cube(cube, r, 1, qa = FALSE)
     ix <- calc_indices(b$refl, vars)
@@ -113,12 +119,24 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i])
+    n_obs <- n_obs + nrow(i)
   }
   d <- do.call(rbind, out)
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
   d$lev <- pmin(pmax(d$level, 0), 0.9) - 0.5
   list(d = d, vars = vars, x_site = x_site, terrain = terrain, illumination = illumination,
        window = ax$window, s_scene = ax$s)
+}
+
+# Internal: ranks 1..n in bit-reversed order (0, n/2, n/4, 3n/4, ...), for spreading a prefix over 1..n
+bit_reverse_rank <- function(n) {
+  if (n <= 1) return(seq_len(n))
+  b <- ceiling(log2(n))
+  rv <- vapply(0:(2^b - 1), function(x) sum(((x %/% 2^(0:(b - 1))) %% 2) * 2^((b - 1):0)), numeric(1))
+  keep <- rv[rv < n] + 1
+  r <- integer(n)
+  r[keep] <- seq_len(n)
+  r
 }
 
 # Internal: the estimation of sensor_offsets() on a sensor_data() table (steps 1 and 2); `sec_term = FALSE`
