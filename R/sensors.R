@@ -45,6 +45,12 @@
 #' @param illumination Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 #'   found, see [terrain_layers()]).
 #' @param dem DEM for [terrain_layers()] (default the site's predictors/ALOSDEM.tif).
+#' @param ... Passed to the estimation: `group` ("pixel", default: sensors compared within the same pixel,
+#'   season-year and 20-day window; "cluster": within the same cluster), `offset_source` ("auto", default: from
+#'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (5) season-years with
+#'   the others, else from step 2; "trend": always step 2; "overlap": always step 1), `bin_days`,
+#'   `shape_z`. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
+#'   under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.
 #' @return A list of class ruska_sensors (also saved as sensors.rds in the cube directory): `coef` (per
 #'   index and sensor: offset a, slope b, sun term sec c, their posterior standard deviations, the
 #'   overlap-only offset estimate, shared scenes and years, the prior and the share of the offset's
@@ -52,11 +58,11 @@
 #'   year-anomaly standard deviations), `reference`, `terrain`.
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
-                           rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL) {
+                           rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL, ...) {
   shape <- match.arg(shape)
   cube <- open_cube(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
-  so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape)
+  so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
   weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
   if (nrow(weak)) {
@@ -114,7 +120,7 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
     if (!is.matrix(res)) res <- matrix(res, ncol = length(vars))
     colnames(res) <- vars
     il <- illum_covariates(cube, r, 1, seq_len(nrow(sc)))
-    out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]], scene = i[, 2],
+    out[[j]] <- data.frame(res, level = lev[i], cluster = cl[cells[i[, 1]]], cell = cells[i[, 1]], scene = i[, 2],
                            sensor = sens_cl[i[, 2]], satid = sc$satid[i[, 2]], year = ax$season_year[i[, 2]],
                            s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
@@ -143,7 +149,10 @@ bit_reverse_rank <- function(n) {
 # leaves the sensors' sun terms out (fixed at 0)
 sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1,
                             shape = c("season", "sun", "none"), step2 = c("shared", "independent"),
-                            bin_days = 20, shape_z = 3) {
+                            bin_days = 20, shape_z = 3, group = c("pixel", "cluster"),
+                            offset_source = c("auto", "trend", "overlap"), min_overlap_years = 5) {
+  group <- match.arg(group)
+  offset_source <- match.arg(offset_source)
   step2 <- match.arg(step2)
   shape <- match.arg(shape)
   sec_term <- shape != "none"
@@ -160,11 +169,15 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
   # step 1 compares sensors within the same cluster, season-year and window of `bin_days` (so that a
   # season displaced from the pooled baseline, sampled at different dates by the two sensors, is not read
   # as a sensor difference or a seasonal shape); shared years are counted on cluster-years
-  d$g <- if (is.null(bin_days)) paste(d$cluster, d$year) else paste(d$cluster, d$year, floor(d$s / bin_days))
+  # (by default the same pixel: level differences between pixels of a cluster then cannot be read as a
+  # level dependence of the sensor difference; the cluster grouping is kept for comparison)
+  unit <- if (group == "pixel" && !is.null(d$cell)) d$cell else d$cluster
+  d$g <- if (is.null(bin_days)) paste(unit, d$year) else paste(unit, d$year, floor(d$s / bin_days))
   d$gy <- paste(d$cluster, d$year)
   sens <- setdiff(sort(unique(d$sensor)), reference)
-  shared <- tapply(d$sensor, d$g, function(z) length(unique(z)) > 1)
-  d$shared <- shared[as.character(d$g)]
+  gs <- unique(data.frame(g = d$g, s = d$sensor))
+  ns_g <- table(gs$g)
+  d$shared <- as.vector(ns_g[d$g]) > 1
   coef <- list()
   illum <- list()
   vcs <- list()
@@ -178,8 +191,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
     X <- cbind(lev = x$lev)
     for (s in use) {
       is_s <- as.numeric(x$sensor == s)
-      m <- cbind(is_s, is_s * x$lev, if (sec_term) cbind(is_s * x$x1, is_s * x$x2))
-      colnames(m) <- paste0(s, c("_offset", "_slope", if (sec_term) c("_shape1", "_shape2")))
+      m <- cbind(is_s, is_s * x$lev, is_s * x$lev^2, if (sec_term) cbind(is_s * x$x1, is_s * x$x2))
+      colnames(m) <- paste0(s, c("_offset", "_slope", "_curv", if (sec_term) c("_shape1", "_shape2")))
       X <- cbind(X, m)
     }
     if (illumination) {
@@ -187,10 +200,11 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       if (terrain) X <- cbind(X, dcosi = x$dcosi, dcosi_lev = x$dcosi * x$lev)
     }
     w <- rep(1, length(y))
+    multi <- as.vector(table(x$g)[x$g]) > 1          # single observations of a group carry no information
     for (it in 1:3) {
       fit <- fe_wls(y, X, x$g, w, cluster = x$scene)
       e <- fit$resid
-      s_e <- 1.4826 * stats::median(abs(e))
+      s_e <- 1.4826 * stats::median(abs(e[multi]))
       u <- e / (4 * s_e)
       w <- ifelse(abs(u) < 1, (1 - u^2)^2, 0)
     }
@@ -199,7 +213,7 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
     pr <- function(s, term) {
       p <- priors[priors$var == v & priors$sensor == s, , drop = FALSE]
       if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
-      if (is.null(p[[term]])) return(c(mean = 0, sd = 0.03))
+      if (is.null(p[[term]])) return(c(mean = 0, sd = if (term == "curv") 0.3 else 0.03))
       out <- c(mean = p[[term]][1], sd = p[[paste0(term, "_sd")]][1])
       # pooled priors (pool_sensor_offsets()): the offset depends on the site's typical sun
       if (term == "offset" && !is.null(p$offset_site_sec) && is.finite(p$offset_site_sec[1])) {
@@ -220,11 +234,13 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
         # a weak shape would mostly trade off against the timing of the season-years
         keep_shape <- sec_term && any(abs(co[nm[3:4]] / se[nm[3:4]]) > shape_z, na.rm = TRUE)
         list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
+             curv = post(co[paste0(s, "_curv")], se[paste0(s, "_curv")], pr(s, "curv")),
              sec = if (keep_shape) post(co[nm[3]], se[nm[3]], pr(s, "shape1")) else c(0, 0),
              sec2 = if (keep_shape) post(co[nm[4]], se[nm[4]], pr(s, "shape2")) else c(0, 0),
              shape_z = if (sec_term) max(abs(co[nm[3:4]] / se[nm[3:4]]), na.rm = TRUE) else NA)
       } else {
-        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")), sec = c(0, 0), sec2 = c(0, 0),
+        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")), curv = unname(pr(s, "curv")),
+             sec = c(0, 0), sec2 = c(0, 0),
              shape_z = NA)
       }
     })
@@ -237,7 +253,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev
     for (s in sens) {
       j <- x$sensor == s
-      adj[j] <- adj[j] + shp[[s]]$slope[1] * x$lev[j] + shp[[s]]$sec[1] * x$x1[j] + shp[[s]]$sec2[1] * x$x2[j]
+      adj[j] <- adj[j] + shp[[s]]$slope[1] * x$lev[j] + shp[[s]]$curv[1] * x$lev[j]^2 +
+        shp[[s]]$sec[1] * x$x1[j] + shp[[s]]$sec2[1] * x$x2[j]
     }
     gs <- paste(x$scene, x$cluster)
     sw <- rowsum(w, gs)[, 1]
@@ -254,20 +271,34 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
                            scene_sd = if (is.na(sb$vc["sS"])) NA else sb$vc[["sS"]], row.names = NULL)
     for (s in sens) {
       shared_sc <- unique(x$scene[x$sensor == s & x$shared])
+      n_sy <- length(unique(x$year[x$sensor == s & x$shared]))
+      # offsets from the shared windows (step 1) instead of step 2: always ("overlap"), or where the sensor
+      # shares at least min_overlap_years season-years with the others ("auto"); standard deviation the
+      # larger of the two estimates', combined with the prior
+      src <- "trend"
+      if (offset_source != "trend" && is.finite(shp[[s]]$overlap) &&
+          (offset_source == "overlap" || n_sy >= min_overlap_years)) {
+        se_o <- max(shp[[s]]$overlap_se, sb$sd[[s]])
+        po <- post(shp[[s]]$overlap, se_o, pa[[s]])
+        sb$coef[[s]] <- po[1]
+        sb$sd[[s]] <- po[2]
+        src <- "overlap"
+      }
       coef[[length(coef) + 1]] <- data.frame(
         var = v, sensor = s, reference = reference,
-        offset = sb$coef[[s]], slope = shp[[s]]$slope[1], shape1 = shp[[s]]$sec[1], shape2 = shp[[s]]$sec2[1],
-        offset_sd = sb$sd[[s]], slope_sd = shp[[s]]$slope[2], shape1_sd = shp[[s]]$sec[2],
+        offset = sb$coef[[s]], slope = shp[[s]]$slope[1], curv = shp[[s]]$curv[1], shape1 = shp[[s]]$sec[1],
+        shape2 = shp[[s]]$sec2[1],
+        offset_sd = sb$sd[[s]], slope_sd = shp[[s]]$slope[2], curv_sd = shp[[s]]$curv[2], shape1_sd = shp[[s]]$sec[2],
         shape2_sd = shp[[s]]$sec2[2], shape_z = shp[[s]]$shape_z,
         overlap_offset = unname(shp[[s]]$overlap), overlap_se = unname(shp[[s]]$overlap_se),
         prior_offset = pa[[s]][["mean"]], prior_sd = pa[[s]][["sd"]],
         data_share = 1 - sb$sd[[s]]^2 / pa[[s]][["sd"]]^2,
         n = sum(x$sensor == s), scenes = length(unique(x$scene[x$sensor == s])),
-        shared_scenes = length(shared_sc), shared_years = length(unique(x$year[x$sensor == s & x$shared])),
+        shared_scenes = length(shared_sc), shared_years = n_sy, offset_source = src,
         row.names = NULL)
     }
   }
-  so <- list(version = 3L, reference = reference, site_sec = x_site, shape = shape, season_u = u_scene,
+  so <- list(version = 4L, reference = reference, site_sec = x_site, shape = shape, season_u = u_scene,
              coef = do.call(rbind, coef),
              illum = do.call(rbind, illum), vc = do.call(rbind, vcs), terrain = terrain, illumination = illumination,
              rw_scale = rw_scale, priors = priors, created = Sys.time())
@@ -280,7 +311,7 @@ print.ruska_sensors <- function(x, ...) {
   cat("Sensor offsets vs", x$reference, "(index units at NDVI level 0.5, season mean; shape terms:",
       if (is.null(x$shape)) "sun" else x$shape, ")\n")
   cc <- x$coef
-  num <- c("offset", "offset_sd", "slope", "shape1", "shape2", "overlap_offset", "data_share")
+  num <- intersect(c("offset", "offset_sd", "slope", "curv", "shape1", "shape2", "overlap_offset", "data_share"), names(cc))
   cc[num] <- lapply(cc[num], round, 4)
   print(cc[c("var", "sensor", num, "shared_scenes", "shared_years")], row.names = FALSE)
   cat("Illumination terms (terrain:", x$terrain, ")\n")
@@ -300,7 +331,8 @@ print.ruska_sensors <- function(x, ...) {
 #' decides by its own data and a site without keeps an honest uncertainty. Rows with var and sensor
 #' "default" apply to all others.
 #'
-#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, shape1, shape1_sd, shape2,
+#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd (curvature in level,
+#'   per squared NDVI unit around 0.5), shape1, shape1_sd, shape2,
 #'   shape2_sd.
 #' @export
 sensor_priors <- function() {
@@ -308,7 +340,7 @@ sensor_priors <- function() {
     var = c("ndvi", "ndvi", "ndvi", "default"),
     sensor = c("ETM", "ETMd", "TM", "default"),
     offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.03,
-    slope = 0, slope_sd = 0.1, shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03,
+    slope = 0, slope_sd = 0.1, curv = 0, curv_sd = 0.3, shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03,
     stringsAsFactors = FALSE)
 }
 
@@ -549,7 +581,8 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
   for (s in hit) {
     j <- which(sens == s)
     r <- cc[cc$sensor == s, ][1, ]
-    off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] +
+    cv <- if (is.null(r$curv) || !is.finite(r$curv)) 0 else r$curv
+    off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
       matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j], nrow(lev), length(j), byrow = TRUE)
   }
   if (nrow(ia)) {

@@ -18,6 +18,7 @@ cluster_priors(
   rate_sd = 0.3,
   timing_scenes = 1,
   cluster_scenes = 3,
+  prior_trend = NULL,
   min_info = 0.2,
   max_step = 10,
   init_range = 60,
@@ -91,6 +92,13 @@ its average timing information (default 1).}
 \item{cluster_scenes}{Weight of the landscape's shift of the season-year as the prior of a cluster's
 shift, in scenes' worth of the cluster's average timing information (default 3): data-poor
 cluster-years stay near the landscape.}
+
+\item{prior_trend}{Centre of the landscape's shifts (default NULL: TRUE for records of 15 season-years or
+more, e.g. Landsat). TRUE: a straight line over the season-years, refitted in every pass to the
+determined landscape shifts (equal weights), instead of no shift; undetermined landscape shifts take
+the line's value. Shrinking data-poor years towards no shift flattens long-term timing trends (in a
+sampling-replay simulation on Toolik's Landsat calendar, spring and autumn trends came out at 60 \% and
+40 \% of the truth).}
 
 \item{min_info}{A season-year's spring (autumn) shift counts as determined when its information (the
 summed squared slopes of the typical curves at its observations, scene means) is at least this

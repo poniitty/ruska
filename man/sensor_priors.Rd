@@ -7,7 +7,8 @@
 sensor_priors()
 }
 \value{
-A data frame with var, sensor, offset, offset_sd, slope, slope_sd, shape1, shape1_sd, shape2,
+A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd (curvature in level,
+per squared NDVI unit around 0.5), shape1, shape1_sd, shape2,
 shape2_sd.
 }
 \description{

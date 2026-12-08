@@ -19,7 +19,8 @@ simulate_landsat_site(
 \item{site_name}{Name of the site (default "synthetic_ls").}
 
 \item{sats}{Satellites to which the scenes are assigned in turn (default LE07, LC08), or "auto": by
-date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after).}
+date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after), or a
+data frame with columns \code{date} and \code{satid} (e.g. a real site's scenes, with \code{dates} in \code{...}).}
 
 \item{sensor_gain}{Optional named list (by satellite) of named numeric vectors (by cube band, e.g.
 \code{c(B04 = 1.05, B08 = 0.97)}): reflectance multipliers applied to that satellite's scenes.}

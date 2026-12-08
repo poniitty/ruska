@@ -195,6 +195,11 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   any of `gmax` (relative change of peak greenness), `spring` and `autumn` (days), each c(mean, sd):
 #'   pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
 #'   tr_autumn. Default NULL (none), so other sites are unchanged.
+#' @param dates Optional acquisition dates (default NULL: random, one every `revisit` days on average), e.g.
+#'   the scene dates of a real site, to replay its sampling; dates outside `years` or with the sun below 3
+#'   degrees are dropped.
+#' @param cloud Optional cloud cover (0-1) for each of `dates`, e.g. a real site's cloud fractions (default
+#'   NULL: drawn at random).
 #' @param seed Random seed.
 #' @return The truth (invisibly): a list with `pixels` (one row per pixel: type and phenology
 #'   parameters), `years` (landscape spring and autumn shifts in days, drought year), `timing`
@@ -205,7 +210,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
                              revisit = 2, drought_year = NULL, defoliation = NULL, scene_noise = 0, rate_sd = 0,
-                             trends = NULL, seed = 1) {
+                             trends = NULL, dates = NULL, cloud = NULL, seed = 1) {
   set.seed(seed)
   if (is.null(drought_year)) drought_year <- years[ceiling(length(years) / 2)]
   n <- nrow * ncol
@@ -294,11 +299,21 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   }
 
   # --- acquisitions ----------------------------------------------------------
-  all_days <- seq(as.Date(paste0(min(years), "-01-01")), as.Date(paste0(max(years), "-12-31")), by = 1)
-  keep <- stats::runif(length(all_days)) < 1 / revisit
-  dates <- all_days[keep]
+  if (is.null(dates)) {
+    all_days <- seq(as.Date(paste0(min(years), "-01-01")), as.Date(paste0(max(years), "-12-31")), by = 1)
+    keep <- stats::runif(length(all_days)) < 1 / revisit
+    dates <- all_days[keep]
+    cloud <- NULL
+  } else {
+    dates <- as.Date(dates)
+    if (!is.null(cloud) && length(cloud) != length(dates)) stop("`cloud` must have one value per date", call. = FALSE)
+    ok <- as.integer(format(dates, "%Y")) %in% years
+    dates <- dates[ok]
+    if (!is.null(cloud)) cloud <- cloud[ok]
+  }
   doys <- as.integer(format(dates, "%j"))
   sun <- sim_sun(doys, lat)
+  if (!is.null(cloud)) cloud <- cloud[sun > 3]
   dates <- dates[sun > 3]
   sun <- sun[sun > 3]
   ns <- length(dates)
@@ -334,6 +349,7 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     # haze (e.g. smoke) comes mostly on otherwise clear days
     hazy_scene <- stats::runif(1) < 0.08
     cc <- if (stats::runif(1) < (if (hazy_scene) 0.7 else 0.35)) 0 else stats::rbeta(1, 0.8, 1.2)
+    if (!is.null(cloud)) cc <- min(max(cloud[j], 0), 0.99)
     fld <- as.vector(t(sim_field(nrow, ncol, scale = max(2, round(min(nrow, ncol) / 5)))))
     thr <- stats::quantile(fld, 1 - cc, names = FALSE)
     opaque <- cc > 0 & fld > thr

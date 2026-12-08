@@ -211,7 +211,8 @@ landsat_qa_from_scl <- function(scl) {
 #' @param base_dir Directory in which the site folder is written.
 #' @param site_name Name of the site (default "synthetic_ls").
 #' @param sats Satellites to which the scenes are assigned in turn (default LE07, LC08), or "auto": by
-#'   date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after).
+#'   date as in the archive (TM to 1998, TM and ETM+ 1999-2011, ETM+ and OLI 2012-2021, OLI after), or a
+#'   data frame with columns `date` and `satid` (e.g. a real site's scenes, with `dates` in `...`).
 #' @param sensor_gain Optional named list (by satellite) of named numeric vectors (by cube band, e.g.
 #'   `c(B04 = 1.05, B08 = 0.97)`): reflectance multipliers applied to that satellite's scenes.
 #' @param keep Optional function(year) giving the probability that a scene of that year is kept, to mimic
@@ -238,7 +239,9 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
   dir.create(img_dir, recursive = TRUE, showWarnings = FALSE)
   dir.create(cls_dir, recursive = TRUE, showWarnings = FALSE)
   ns <- nrow(st)
-  satid <- if (identical(sats, "auto")) landsat_era_sats(as.Date(st$date)) else rep_len(sats, ns)
+  satid <- if (is.data.frame(sats)) {
+    sats$satid[match(format(as.Date(st$date)), format(as.Date(sats$date)))]
+  } else if (identical(sats, "auto")) landsat_era_sats(as.Date(st$date)) else rep_len(sats, ns)
   path <- ifelse(seq_len(ns) %% 2 == 0, 196L, 197L)
   time <- "095500"
   date <- as.Date(st$date)
