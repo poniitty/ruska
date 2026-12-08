@@ -1042,6 +1042,17 @@ not global linear coefficients. Long-term change is the priority; browning episo
     over-corrected at high NDVI (level shape too flat). Open: why the level shape is flattened in the full
     pipeline (priors on slope / curv? the trend confounding?); a real-data rerun (run_v5.R: Kilpisjarvi,
     Toolik, Bylot, old outputs in ruska/v5_before/) to see how much the real peak trends move.
+  - Real-data rerun with the round-2 code (Kilpisjarvi Landsat subset; old outputs in ruska/v5_before/): offsets
+    at NDVI 0.5 ETM -0.031 -> -0.046, ETMd -0.040 -> -0.048, TM -0.053 -> -0.086 (TM slope +0.015 -> -0.079, curv
+    0.17); median pixel peak trend 0.0121 -> 0.0062 / decade (r 0.92), mean 0.0124 -> 0.0062, amplitude 4.3 ->
+    2.8 %; the change grows with greenness (typical peak > 0.7: -0.010; < 0.4: +0.007). Pair check (<= 3 d):
+    ETM-OLI observed -0.030 vs predicted -0.037 (z +1.8: now over-corrected; before -0.029 vs -0.025, z -1.0),
+    TM-ETM -0.037 vs -0.041. So the 20-day-window estimate (-0.037 also in the direct by-level comparison)
+    and the near-coincident pairs (-0.030) disagree by ~0.007 on real data, while on the simulation the window
+    estimate was 3-4 % low. Real peak trends move by ~0.006 / decade (half the signal) between two defensible
+    harmonisations: the harmonisation is the dominant uncertainty of level trends and must enter the trend SEs
+    (or the analysis must run harmonisation variants). Open: why windows and pairs differ (within-window
+    phenology? adjacent-path view geometry in the pairs?); Toolik / Bylot reruns (run_v5.R) were in progress.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
