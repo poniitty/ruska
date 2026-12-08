@@ -42,6 +42,10 @@
 #'   relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseline in the season window
 #'   is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
 #'   jump between seasons). Written as typical_ndvi_rel_amp.
+#' @param year_range Optional first and last season-year of the trend period (e.g. c(1999, 2026)): the
+#'   observations and the cluster years outside it take no part in the trends (the typical curves and
+#'   priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
+#'   are not identified (placebo checks of [sensor_robustness()]) can be left out.
 #' @param memmax,max_cells,workers Memory per worker (GB), block size override and parallel workers.
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
@@ -49,8 +53,8 @@
 fit_trends <- function(cube, vars = NULL, t0 = NULL,
                        prior_sd = c(sp = 10, au = 10, amp = 0.25, lev = 0.01),
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
-                       uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, memmax = 2, max_cells = NULL,
-                       workers = 1) {
+                       uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
+                       memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, "priors.rds")
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -65,7 +69,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   k <- priors$k
   years <- axis$years
   ny <- length(years)
-  if (is.null(t0)) t0 <- mean(range(years))
+  if (is.null(t0)) t0 <- if (is.null(year_range)) mean(range(years)) else mean(year_range)
   if (is.null(lambda)) {
     sf <- file.path(cube$dir, "smoothing.rds")
     lambda <- if (file.exists(sf)) readRDS(sf)$lambda else 100
@@ -75,8 +79,9 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   trend <- list(tau = (axis$season_year - t0) / 10, prec = vapply(prior_sd, function(x) 1 / x^2, numeric(1)))
   width <- if (is.null(priors$settings$width)) 10 else priors$settings$width
   sg <- seq(axis$window[1], axis$window[2], by = step)
-  ctr <- lapply(stats::setNames(vars, vars), function(v) cluster_trends(priors, v, t0, sg))
-  sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0)
+  inyr <- if (is.null(year_range)) rep(TRUE, ny) else years >= year_range[1] & years <= year_range[2]
+  ctr <- lapply(stats::setNames(vars, vars), function(v) cluster_trends(priors, v, t0, sg, inyr))
+  sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0, inyr)
   lnames <- trend_layer_names()
   memmax <- check_memmax(memmax, workers)
   blocks <- pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
@@ -101,7 +106,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL,
   t_start <- Sys.time()
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
-                   min_rel_amp = min_rel_amp)
+                   min_rel_amp = min_rel_amp, year_range = year_range)
   for (bi in seq_along(batches)) {
     bt <- batches[[bi]]
     res <- future.apply::future_lapply(bt, function(b) {
@@ -141,7 +146,7 @@ trend_layer_names <- function() {
 # NDVI's timing, weighted by the phase's timing information, determined years only) and of the yearly
 # mean level anomaly over the season window (relative amplitude for amplitude-form indices), with
 # standard errors from the scatter of the years around the line
-cluster_trends <- function(priors, v, t0, sg) {
+cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   ncl <- priors$n_clusters + 1
   years <- priors$axis$years
   tt <- (years - t0) / 10
@@ -171,9 +176,11 @@ cluster_trends <- function(priors, v, t0, sg) {
     for (h in 1:2) {
       w <- if (!is.null(det)) as.numeric(det[i, , h]) else rep(1, length(years))
       if (!is.null(info)) w[!(info[i, , h] > 0)] <- 0
+      if (!is.null(inyr)) w[!inyr] <- 0
       out[i, (h - 1) * 2 + 1:2] <- wls(D[i, , h], w)
     }
     w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
+    if (!is.null(inyr)) w[!inyr] <- 0
     out[i, 5:6] <- wls(lev[i, ], w)
   }
   out[is.na(out)] <- 0
@@ -185,7 +192,7 @@ cluster_trends <- function(priors, v, t0, sg) {
 # cluster_trends()) of each sensor's share of the season-year's kept in-window observations. Returns, per
 # variable, list(h = cluster x sensor matrix, sd = offset standard deviations incl. the sun term at the
 # sensor's mean sun), or NULL for single-sensor cubes.
-sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
+sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL) {
   so <- sensor_table(cube)
   if (is.null(so) || is.null(so$coef$offset_sd)) return(NULL)
   ax <- priors$axis
@@ -213,6 +220,7 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0) {
     for (i in seq_len(ncl)) {
       w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
       w[tot_y == 0] <- 0
+      if (!is.null(inyr)) w[!inyr] <- 0
       if (sum(w > 0) < 4) next
       xb <- sum(w * tt) / sum(w)
       h[i, ] <- colSums(w * (tt - xb) * share) / sum(w * (tt - xb)^2)
@@ -244,6 +252,12 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   years <- axis$years
   ny <- length(years)
   d <- pm_block_data(cube, row, nrows, vars, ss, settings$uncertain_weight, settings$screen_args)
+  if (!is.null(settings$year_range) && length(d$cols)) {
+    # only the season-years of the trend period take part
+    out_yr <- axis$season_year[d$cols] < settings$year_range[1] | axis$season_year[d$cols] > settings$year_range[2]
+    d$w[, out_yr] <- 0
+    for (v in names(d$z)) d$z[[v]][, out_yr] <- 0
+  }
   npix <- d$npix
   nl <- length(trend_layer_names())
   out <- lapply(stats::setNames(vars, vars), function(v) matrix(NA_real_, npix, nl))

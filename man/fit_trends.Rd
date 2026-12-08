@@ -19,6 +19,7 @@ fit_trends(
   uncertain_weight = NULL,
   screen_args = NULL,
   min_rel_amp = 0.2,
+  year_range = NULL,
   memmax = 2,
   max_cells = NULL,
   workers = 1
@@ -50,6 +51,11 @@ priors).}
 relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseline in the season window
 is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
 jump between seasons). Written as typical_ndvi_rel_amp.}
+
+\item{year_range}{Optional first and last season-year of the trend period (e.g. c(1999, 2026)): the
+observations and the cluster years outside it take no part in the trends (the typical curves and
+priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
+are not identified (placebo checks of \code{\link[=sensor_robustness]{sensor_robustness()}}) can be left out.}
 
 \item{memmax, max_cells, workers}{Memory per worker (GB), block size override and parallel workers.}
 }
