@@ -993,6 +993,37 @@ not global linear coefficients. Long-term change is the priority; browning episo
   sensor-pair sets) observed vs predicted pair differences: |z| <= 1.3 except Cairngorms ETMd-OLI (-1.9); placebo-era
   RMS z 0.5-1.7 except the TM era at Svalbard (6.8 NDVI / 5.7 NIRv) and Mt Elgon (4.5 / 12.8). So offsets identified
   by overlap are confirmed by pairs and placebos; continuity-only offsets in sparse early eras are not.
+- Direct comparisons by level (2026-12-08): ETM+ / TM vs OLI within pixel x season-year x 20-day windows by
+  expected-NDVI class: the level dependence is real and often not linear (Kilpisjarvi ETM -0.019 / -0.037 / -0.018
+  at < 0.3 / 0.45-0.6 / > 0.75; Togiak steep; Toolik TM flat); ETM+ red 3-9 % higher and NIR 1-11 % lower than
+  OLI at most sites; within a site the offset is the same in all clusters (Toolik -0.058..-0.065, chi2/df 0.5);
+  elevation adds little once level is accounted for (Bylot, Cairngorms smaller offsets higher up, Pizol larger,
+  others none). Hypothesis: LEDAPS vs LaSRC aerosol retrieval (scene-wide; treeless sites have the largest
+  offsets); testable with SR_ATMOS_OPACITY / SR_QA_AEROSOL. Hence (sensors.R): a quadratic level term `curv`
+  (prior sd 0.3), step 1 groups by pixel (`group = "pixel"`), and `offset_source = "auto"` (offsets from the
+  step-1 shared windows where a sensor shares >= 5 years; step 2 otherwise). Shape-only RMS vs the direct
+  comparisons 0.0094 (linear) -> 0.0084; Kilpisjarvi 0.0096 -> 0.0036, Toolik 0.0117 -> 0.0132.
+- Sampling-replay simulation (2026-12-08, testdata/ls/replay/run_replay.R; `simulate_s2_site(dates, cloud)`,
+  `simulate_landsat_site(sats = data.frame(date, satid))`): a 20 x 20 px synthetic landscape observed on the real
+  calendar (dates, satellites, local cloud fractions) of Kilpisjarvi, Toolik, Togiak, Bylot, Svalbard, 1984-2026;
+  scenarios trends (spring -3, autumn +2 d/decade, peak cover +5 %/decade) or none, with or without band gains
+  (TM red x1.15 NIR x0.95, ETM+ x1.06 x0.94: true NDVI offsets -0.075 / -0.046 at 0.5); truth = realised
+  per-pixel linear trends incl. year effects, NDVI truth from the clean simulated surface. ~4.5 min per run.
+  - Old code (Toolik calendar): spring and autumn trends at 60 % / 40 % of the truth: the TM-era springs are
+    undetermined (summer-only scenes) and data-poor years were shrunk towards no shift. Fix: `cluster_priors(
+    prior_trend = NULL)` (TRUE for >= 15 season-years): the landscape shifts shrink towards a line refitted each
+    pass with the shrinkage undone (`lam` from prior_solve), undetermined years take the line. Priors also
+    converge faster (0.3-0.5 min instead of 3-4 min per run).
+  - Final code, 34 runs (seeds 1-2 complete): errors (estimate - realised, mean +- SE over runs) with trends and
+    sensor differences: spring +0.6 +- 0.5 d/decade, autumn +0.3 +- 0.3, season-mean NDVI -0.0016 +- 0.0019 (truth
+    0.035), peak NDVI +0.0050 +- 0.0006 (truth 0.020: +25 %); no trend + sensor differences: peak +0.0027 +- 0.0004
+    (false greening), mean 0.0003; trends without sensor differences: mean -0.0075 +- 0.0023, peak +0.0005. Landscape
+    spring z RMS 2.15 (SEs about half too small), autumn 1.17. Svalbard calendar worst (spring +2.0, autumn +1.5).
+  - Cause of the peak bias: the estimated offsets are attenuated: with gains under-corrected by +0.006 (ETM) /
+    +0.013 (TM) at NDVI 0.5 (more at low NDVI), without gains over-corrected by -0.006 / -0.007; partly the prior
+    (means -0.015 / -0.03, sd 0.03), partly the step-1 estimate itself (~10 % low in magnitude). Next: find the
+    step-1 attenuation, weaker / pooled priors, and inflate landscape timing SEs (or estimate them from the
+    year scatter properly).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
