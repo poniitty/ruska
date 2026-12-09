@@ -1168,6 +1168,33 @@ not global linear coefficients. Long-term change is the priority; browning episo
   offset is confounded with the trend. Corrections from different estimators differ by 0.01-0.03 NDVI at some
   sites; level trends of ~0.01 / decade at a single site are within that. sensor_pair_data() read the whole cube's
   screening per pair when codes.tif was missing (Toolik > 30 min): it now caches first.
+- Step 3 complete (2026-12-09, 9 sites; testdata/ls/step3_summary.csv; pair correction, year weights, detrended priors;
+  median pixel NDVI peak trend per decade before (window correction, v6) / pairs + curve clusters / pairs + shape
+  clusters / pairs 1999-2026): Kilpisjarvi 0.0081 / 0.0065 / 0.0066 / 0.0098; Toolik 0.0134 / 0.0159 / 0.0161 / 0.0132;
+  Bylot 0.0224 / 0.0191 / 0.0191 / -0.0047; Togiak -0.0001 / -0.0013 / -0.0027 / 0.0014; Svalbard 0.0272 / 0.0047 /
+  0.0074 / -0.0033; Cairngorms 0.0237 / 0.0195 / 0.0191 / 0.0259; Pizol 0.0110 / 0.0079 / 0.0072 / 0.0060; Mt Elgon
+  - / 0.0060 / 0.0065 / 0.0065; Kosciuszko - / 0.0053 / 0.0058 / 0.0165. Curve vs shape clusters change site medians
+  by <= 0.003 (the peak-trend / greenness correlation more: Kilpisjarvi 0.67 / 0.57, Svalbard -0.60 / -0.26); the
+  correction and the period change them by up to 0.02. Spring trends (landscape median, d / decade): Svalbard -11.9,
+  Cairngorms -10.6, Kosciuszko -8.7, Mt Elgon -5.8, Kilpisjarvi -3.2, others within +-1.5.
+- fe_wls() (step 1 of sensor_offsets) has a tiny ridge: Svalbard (one shared ETM-OLI year) stopped with a singular
+  system; unidentified terms now fall back to the priors. Svalbard's offsets then came out ETM -0.124, TM -0.131 at
+  NDVI 0.5 (continuity-identified, "trend" source; earlier -0.084 / -0.077).
+- Determined years (cluster_priors): information relative to the upper quartile of the years with information, not
+  the median (sparse records: the median was ~0, and years with 2-5 % of a recent year's information counted as
+  determined). Kilpisjarvi Landsat unchanged (32 of 43 springs determined; pixel spring -3.17 -> -3.09 d / decade, peak
+  within 0.001). Svalbard springs determined 21 -> 12 of 39 (2013-2026 only); spring trend -11.9 -> -10.0 d / decade,
+  without the prior trend line (prior_trend = FALSE) -9.5 (SE 3.7): the Svalbard spring trend comes from the OLI
+  years' own shifts (2013 +6 .. 2026 -9 d), not from the priors, so it is a 2013-2026 trend reported per decade.
+  Timing trends at sites whose early springs are undetermined describe the recent era only (report the span).
+- Pair scripts for the maintainer's 600 areas (Allas): inst/scripts/pair_extract.R (pairs of sensor classes <= 3 d
+  apart, clear in both by exact QA_PIXEL clear codes 5440 / 21824 and QA_RADSAT 0 or NA, up to 1000 px per pair, 40
+  pairs per combination spread over years, trying candidates until enough pairs give clear pixels; band DN, terrain,
+  sun angles) and inst/scripts/pair_analyse.R (per area: quadratic level model on pair x level-bin medians with
+  pair-clustered SEs and a date-difference term; band-gain alternative and constant offset by leave-one-pair-out;
+  split-half SE check; between areas: DerSimonian-Laird meta-regression on air mass, |latitude|, elevation, NDVI
+  level, slope; PDF of maps and level shapes). Mock-tested on the Kilpisjarvi subset (10 pairs per combination: ETM-OLI
+  -0.023, L8-L9 -0.005 NDVI). The Allas files are temporary (re-extraction with snowman planned).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
