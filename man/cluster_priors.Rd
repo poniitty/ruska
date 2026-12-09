@@ -102,7 +102,7 @@ sampling-replay simulation on Toolik's Landsat calendar, spring and autumn trend
 
 \item{min_info}{A season-year's spring (autumn) shift counts as determined when its information (the
 summed squared slopes of the typical curves at its observations, scene means) is at least this
-share of the median season-year's (default 0.2). Undetermined shifts (e.g. the spring of a
+share of a well-observed season-year's (upper quartile of the years with information; default 0.2). Undetermined shifts (e.g. the spring of a
 season-year whose data start in summer) get the landscape's shift, or none for the landscape, and
 are left out when the shifts are centred.}
 

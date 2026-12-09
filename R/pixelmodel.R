@@ -500,7 +500,7 @@ limit_gdal_cache <- function(mb = 256) {
 #'   cluster-years stay near the landscape.
 #' @param min_info A season-year's spring (autumn) shift counts as determined when its information (the
 #'   summed squared slopes of the typical curves at its observations, scene means) is at least this
-#'   share of the median season-year's (default 0.2). Undetermined shifts (e.g. the spring of a
+#'   share of a well-observed season-year's (upper quartile of the years with information; default 0.2). Undetermined shifts (e.g. the spring of a
 #'   season-year whose data start in summer) get the landscape's shift, or none for the landscape, and
 #'   are left out when the shifts are centred.
 #' @param typ_unimodal Variables whose typical curves must rise to a single peak within the season window
@@ -741,8 +741,14 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
         # those of the landscape, or none for the landscape itself
         info <- est[[v]]$info
         bad <- array(FALSE, dim(info))
+        # relative to a well-observed year (upper quartile of the years with information), not the median:
+        # in sparse records (Landsat 1984-2000 at Svalbard) most years have almost none, the median is
+        # near 0, and years with 2-5 % of a recent year's information counted as determined; their shifts
+        # then sat on the prior trend line and the trend read the line back as data
         for (i in seq_len(ncl + 1)) for (h in seq_len(nt)) {
-          bad[i, , h] <- !(info[i, , h] >= min_info * stats::median(info[i, , h]) & info[i, , h] > 0)
+          ih <- info[i, , h]
+          ref <- if (any(ih > 0)) stats::quantile(ih[ih > 0], 0.75, names = FALSE) else Inf
+          bad[i, , h] <- !(ih >= min_info * ref & ih > 0)
         }
         # a rate needs its phase's shift
         if (nt >= 4) {
