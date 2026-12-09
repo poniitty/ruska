@@ -542,6 +542,9 @@ fe_wls <- function(y, X, g, w, cluster = NULL) {
   Xd <- apply(X, 2, dm)
   if (!is.matrix(Xd)) Xd <- matrix(Xd, ncol = ncol(X), dimnames = list(NULL, colnames(X)))
   A <- crossprod(Xd * w, Xd)
+  # a tiny ridge keeps terms the data do not identify (e.g. a sensor sharing one year) solvable: their
+  # estimates go to ~0 with huge SEs, so the priors decide them downstream
+  A <- A + diag(1e-9 * max(diag(A), 1e-12), ncol(A))
   co <- solve(A, crossprod(Xd * w, yd))[, 1]
   e <- yd - Xd %*% co
   Ai <- solve(A)
