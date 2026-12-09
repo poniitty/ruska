@@ -14,6 +14,9 @@ sensor_offsets(
   shape = c("season", "sun", "none"),
   illumination = TRUE,
   dem = NULL,
+  pairs = c("auto", "none"),
+  pair_days = 3,
+  min_pairs = 8,
   ...
 )
 }
@@ -42,6 +45,15 @@ mid-summer (full canopy) and the air-mass terms predicted that wrongly; see \cod
 found, see \code{\link[=terrain_layers]{terrain_layers()}}).}
 
 \item{dem}{DEM for \code{\link[=terrain_layers]{terrain_layers()}} (default the site's predictors/ALOSDEM.tif).}
+
+\item{pairs}{"auto" (default): where near-simultaneous scene pairs of two sensors (within \code{pair_days},
+at least \code{min_pairs} pairs per sensor combination) tie a sensor to the reference, its offset function
+(offset, level slope and curvature, season shape) is estimated from the pairs' pixel differences
+instead of the windows (see R/sensorpairfit.R; at Kilpisjarvi the window fit over-corrected in early
+and mid season). "none": windows only. Only with \code{shape = "season"}.}
+
+\item{pair_days, min_pairs}{Largest days between the scenes of a pair (default 3) and fewest pairs per
+sensor combination (default 8).}
 
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from

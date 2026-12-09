@@ -51,6 +51,13 @@
 #'   the others, else from step 2; "trend": always step 2; "overlap": always step 1), `bin_days`,
 #'   `shape_z`. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
 #'   under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.
+#' @param pairs "auto" (default): where near-simultaneous scene pairs of two sensors (within `pair_days`,
+#'   at least `min_pairs` pairs per sensor combination) tie a sensor to the reference, its offset function
+#'   (offset, level slope and curvature, season shape) is estimated from the pairs' pixel differences
+#'   instead of the windows (see R/sensorpairfit.R; at Kilpisjarvi the window fit over-corrected in early
+#'   and mid season). "none": windows only. Only with `shape = "season"`.
+#' @param pair_days,min_pairs Largest days between the scenes of a pair (default 3) and fewest pairs per
+#'   sensor combination (default 8).
 #' @return A list of class ruska_sensors (also saved as sensors.rds in the cube directory): `coef` (per
 #'   index and sensor: offset a, slope b, sun term sec c, their posterior standard deviations, the
 #'   overlap-only offset estimate, shared scenes and years, the prior and the share of the offset's
@@ -58,11 +65,15 @@
 #'   year-anomaly standard deviations), `reference`, `terrain`.
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
-                           rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL, ...) {
+                           rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
+                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, ...) {
   shape <- match.arg(shape)
+  pairs <- match.arg(pairs)
   cube <- open_cube(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
+  if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
+                                                                     pair_days, min_pairs)
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
   weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
   if (nrow(weak)) {
@@ -70,6 +81,33 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
             paste(unique(paste(weak$sensor, weak$var)), collapse = ", "),
             "; their uncertainty enters the trend standard errors")
   }
+  so
+}
+
+# Internal: replaces the window estimates of the sensors that near-simultaneous scene pairs tie to the
+# reference (pair_offsets()) by the pair estimates; the window values are kept as window_offset etc.
+apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8) {
+  pd <- sensor_pair_data(cube, vars, max_days = pair_days)
+  if (is.null(pd)) return(so)
+  po <- pair_offsets(pd, so, vars, reference, priors, min_pairs = min_pairs)
+  so$pairs <- list(n_pairs = length(unique(pd$pair)), max_days = pair_days, estimate = po)
+  if (is.null(po)) return(so)
+  cc <- so$coef
+  for (nm in c("window_offset", "window_slope", "window_curv", "window_shape1", "window_shape2")) {
+    if (is.null(cc[[nm]])) cc[[nm]] <- cc[[sub("window_", "", nm)]]
+  }
+  if (is.null(cc$n_pairs)) cc$n_pairs <- 0L
+  for (i in seq_len(nrow(po))) {
+    j <- which(cc$var == po$var[i] & cc$sensor == po$sensor[i])
+    if (!length(j)) next
+    for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd"))
+      cc[j, nm] <- po[i, nm]
+    cc$n_pairs[j] <- po$n_pairs[i]
+    cc$offset_source[j] <- "pairs"
+    cc$data_share[j] <- 1 - po$offset_sd[i]^2 / cc$prior_sd[j]^2
+  }
+  so$coef <- cc
+  so$version <- 5L
   so
 }
 

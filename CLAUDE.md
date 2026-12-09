@@ -1112,6 +1112,34 @@ not global linear coefficients. Long-term change is the priority; browning episo
   correction's level shape is fixed (trend_diagnostics() flags it in both runs: residual ETM / TM slopes +0.054 /
   +0.063 per unit peak with shape clusters). The OLI-era within-sensor trends do show more greening in greener
   clusters (r 0.99), which the shape-cluster run shows less. Defaults left at "curve" until decided.
+- Pair-based correction (2026-12-09): why the window estimator over-corrected at Kilpisjarvi. Per season third (full-season
+  observation table; cluster-year medians, year FE): ETM free -0.037 / -0.023 / -0.059 (early / mid / late) vs applied
+  -0.043 / -0.032 / -0.047; TM -0.066 / -0.056 / -0.120 vs -0.088 / -0.069 / -0.095. Pairs (<= 3 d) by third: ETM-OLI
+  -0.028 / -0.028 / -0.047 observed vs -0.041 / -0.032 / -0.054 predicted (TM-ETM early z 2.3): the window fit's
+  quadratic season shape (shape2 -0.042 ETM, -0.078 TM, shape1 ~0) puts large offsets at both ends, the data only late.
+  Window variants (est_variants.R): 10 / 20 / 40 d and pixel / cluster units give ETM -0.044..-0.049, year groups
+  -0.036, no shape -0.038, so the shape term and window comparisons near melt-out / senescence drive it.
+  `sensor_offsets(pairs = "auto")` (R/sensorpairfit.R): `sensor_pair_data()` (pixels kept in both scenes of pairs of
+  two sensor classes <= `pair_days` 3 apart, difference after the baseline change, up to 3000 px per pair; min pixels
+  min(300, 30 % of the site)) and `pair_offsets()`: d = f_A - f_B, f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),
+  joint over pairs (TM tied to OLI through ETM; untied sensors' functions from the window fit subtracted), each pair
+  equal weight, biweight, pair-clustered sandwich SEs, shape only where |z| > 3, combined with the priors (full
+  covariance); used for sensors tied to OLI by >= `min_pairs` 8 pairs per combination; window values kept as
+  window_*; sensors.rds version 5, so$pairs. Kilpisjarvi (65 pairs: ETM-OLI 24, ETMd-OLI 23, TM-ETM 18): ETM -0.038
+  at 0.5, curv 0.34 (U-shaped as the direct by-level comparisons), no season shape; TM -0.087, curv 0.52, shape kept.
+  Residual year-FE check (check_pairfit.R): ETM overall 0.007 -> 0.003 and flat over level classes, but late third
+  -0.023 (5 late pairs, shape not kept); TM still +0.011 and level-dependent; RMS over thirds and level classes 0.0105
+  -> 0.0101. So the real-data offsets are known to ~0.005-0.01 whichever estimator. Replay (Kilpisjarvi calendar,
+  band gains): pairs ETM -0.056 / -0.044 / -0.024 at level 0.25 / 0.5 / 0.75 vs truth -0.056 / -0.045 / -0.026
+  (window -0.053 / -0.043 / -0.029); TM -0.089 / -0.070 / -0.040 vs -0.091 / -0.075 / -0.045.
+- trend_diagnostics() on the other sites (older corrections, 2026-12-09): level dependence of the residual offsets
+  flagged at Bylot (ETM -0.22, TM -0.27 per unit peak), Togiak (-0.11), Cairngorms (ETM -0.09, TM -0.25; harmonised
+  trend 0.037 / decade above every era's 0.005-0.024, TM residual -0.059), Kilpisjarvi (+0.04 / +0.05); none at Toolik,
+  Svalbard (one shared year), Pizol, Mt Elgon, Kosciuszko. So level-shape errors are common and of either sign.
+- Step 3 queue (testdata/ls/step3.R, step3_queue.sh; resumable markers in <site>/ruska/step3/): per site pair-based
+  sensor_offsets, priors, trends, diagnostics with curve clusters (cube; previous outputs in ruska/v6_before) and
+  shape + terrain clusters (cube_shape: band files symlinked). Package reinstalls while it runs corrupt its lazy-load
+  database: dev installs go to /home/claude/rlib_dev (R_LIBS) instead.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

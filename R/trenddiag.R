@@ -182,7 +182,8 @@ diag_model_trends <- function(cube, v) {
   f <- file.path(cube$dir, paste0("trend_", v, ".tif"))
   cf <- file.path(cube$dir, "cluster.tif")
   if (!file.exists(f) || !file.exists(cf)) return(NULL)
-  r <- terra::rast(f)
+  r <- tryCatch(terra::rast(f), error = function(e) NULL)
+  if (is.null(r)) return(NULL)
   keep <- intersect(c("peak_trend", "mean_trend", "amplitude_rel_trend", "spring_shift_trend", "autumn_shift_trend"), names(r))
   m <- terra::values(r[[keep]])
   cl <- terra::values(terra::rast(cf)[[1]])[, 1]
@@ -221,8 +222,8 @@ typical_peak_by_cell <- function(cube, v) {
   f <- file.path(cube$dir, paste0("trend_", v, ".tif"))
   if (!file.exists(f)) f <- file.path(cube$dir, "trend_ndvi.tif")
   if (!file.exists(f)) return(NULL)
-  r <- terra::rast(f)
-  if (!"typical_peak" %in% names(r)) return(NULL)
+  r <- tryCatch(terra::rast(f), error = function(e) NULL)
+  if (is.null(r) || !"typical_peak" %in% names(r)) return(NULL)
   terra::values(r[["typical_peak"]])[, 1]
 }
 
