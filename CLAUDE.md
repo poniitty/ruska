@@ -1149,6 +1149,15 @@ not global linear coefficients. Long-term change is the priority; browning episo
   year weights): amplitude |error| 0.0071 -> 0.0043, RMSE 0.0162 -> 0.0144, spring |error| 1.48 -> 1.19 d, slope
   0.89 -> 1.01, autumn equal, coverage 0.96-0.99. Kilpisjarvi obs-weighted runs kept in ruska/v7_obsweight/.
   `sensor_pair_data(max_pairs = 60)` per sensor combination, spread over time: Toolik's offsets step had run > 45 min.
+- Year weighting did not remove the Kilpisjarvi gradient (pair correction, curve clusters; obs- vs year-weighted:
+  peak/greenness cor 0.72 -> 0.67, sparse 20 % -0.009 -> -0.012, greenest +0.018 -> +0.016, browning z < -2 8 -> 12 %;
+  sparse cluster 3 amplitude -0.073 -> -0.099): the year weights give the sparse TM years more say. The 1999-2026 trend
+  (`fit_trends(year_range = c(1999, 2026))`, testdata/ls/run_y99.R, cube_y99) has no gradient at all: cor -0.005,
+  sparse +0.010, greenest +0.010, median +0.0098 / decade, browning 1 %. So the greenness-dependent part of the
+  full-period trend comes from the TM era: either real 1984-1998 dynamics (TM within-sensor cluster-3 trend -0.013 +-
+  0.014) or the TM correction at low NDVI (year-FE residuals +0.012..+0.023 at levels < 0.5; 18 TM-ETM pairs, curv
+  0.52), which the data cannot separate. For the 600 regions: report 1999-2026 trends as the main product and the
+  full period with its TM sensitivity (difference) as a flag.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
