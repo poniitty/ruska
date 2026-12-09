@@ -46,6 +46,20 @@ terrain_layers <- function(cube, dem = NULL, force = FALSE) {
   invisible(f)
 }
 
+# Internal: terrain features of every cell (matrix: elevation in m, slope in radians, northness = sin(slope)
+# x cos(aspect)) from snowman's DEM, for the clusters; NULL without a DEM
+terrain_features <- function(cube, dem = NULL) {
+  if (is.null(terrain_layers(cube, dem = dem))) return(NULL)
+  tv <- terra::values(terra::rast(file.path(cube$dir, "terrain.tif")))
+  if (is.null(dem)) dem <- file.path(cube$meta$base_dir, cube$meta$site_name, "predictors", "ALOSDEM.tif")
+  if (is.character(dem)) dem <- terra::rast(dem)
+  tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
+  el <- if (terra::compareGeom(dem, tmpl, stopOnError = FALSE)) dem else terra::project(dem, tmpl, method = "bilinear")
+  e <- terra::values(el)[, 1]
+  e[!is.finite(e)] <- stats::median(e, na.rm = TRUE)
+  cbind(elevation = e, slope = tv[, 1], northness = sin(tv[, 1]) * cos(tv[, 2]))
+}
+
 # Internal: the typical sun geometry of each scene's day of year (harmonic regression over the cube's
 # scenes: elevation, and the azimuth through its sine and cosine), so that only the differences between
 # scenes of the same season (overpass time, path, orbit drift) remain as illumination departures

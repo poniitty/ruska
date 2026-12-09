@@ -14,7 +14,9 @@ cluster_pixels(
   seed = 1,
   static_peak = 0.15,
   static_amp = 0.04,
-  weak_rel = 0.2
+  weak_rel = 0.2,
+  features = c("curve", "shape"),
+  terrain = FALSE
 )
 }
 \arguments{
@@ -36,6 +38,16 @@ fitted in \code{\link[=screen_cube]{screen_cube()}}; Landsat: NDVI and NDMI).}
 \item{static_peak, static_amp}{NDVI thresholds of the static class (see Details).}
 
 \item{weak_rel}{Relative NDVI amplitude below which a pixel's season is weak.}
+
+\item{features}{"curve" (default): the baseline curves themselves, so clusters differ mostly in
+greenness. "shape": each curve scaled to 0-1 between its minimum and maximum (the seasonal course:
+timing of green-up and senescence, moisture course) plus the relative NDVI amplitude, so that the
+clusters group pixels that share timing behaviour rather than greenness. For long-term trends the
+clusters carry the year-to-year anomalies only (see \code{\link[=fit_trends]{fit_trends()}}); shape and terrain describe those
+(snow regime, exposure) better than the greenness level.}
+
+\item{terrain}{Add elevation, slope and northness (from snowman's predictors/ALOSDEM.tif) as features
+(default FALSE); together they weigh as much as one curve.}
 }
 \value{
 A SpatRaster with the cluster of every pixel, also written to \code{cluster.tif} in the cube

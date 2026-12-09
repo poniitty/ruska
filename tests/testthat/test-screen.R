@@ -51,6 +51,16 @@ test_that("clusters are assigned to pixels with enough observations", {
   expect_true(all(is.na(v[test_truth$pixels$type == "lake"])))
 })
 
+test_that("shape clusters group pixels by their seasonal course rather than by greenness", {
+  cl_s <- terra::values(cluster_pixels(test_cube, n_clusters = 3, n_sample = 1000, features = "shape"))[, 1]
+  expect_equal(readRDS(file.path(test_cube$dir, "clusters.rds"))$features, "shape")
+  expect_true(all(cl_s[!is.na(cl_s)] %in% 1:3))
+  expect_true(all(is.na(cl_s[test_truth$pixels$type == "lake"])))
+  # restore the default clusters for the other tests
+  cl <- terra::values(cluster_pixels(test_cube, n_clusters = 3, n_sample = 1000))[, 1]
+  expect_equal(is.na(cl), is.na(cl_s))
+})
+
 test_that("atmospheric over-correction is rejected even when it repeats on consecutive dates", {
   b <- read_cube(test_cube)
   codes <- read_screen(test_cube)

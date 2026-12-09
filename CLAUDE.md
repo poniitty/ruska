@@ -1068,6 +1068,106 @@ not global linear coefficients. Long-term change is the priority; browning episo
   x typical amplitude, so the amplitude form makes absolute peak trends grow with amplitude (relative amplitude trend
   is hump-shaped: -7 % / decade at peak 0.31, +5 % at 0.6-0.7, +2 % at 0.81); the mean trend also has the additive
   level term, hence the weaker association.
+- Trend priors redesigned (2026-12-08, maintainer agreed: clusters are greenness classes, no reason for similar
+  trends): `fit_trends(cluster_trend = FALSE)` default: each cluster's linear trends (cluster_trends()) are removed
+  from its yearly shifts (`detrend_priors()`) and level anomalies (`trend$lev_ct`, at the observations in
+  pm_fit_timing()), so the priors carry the year anomalies only; pixel coefficients are total trends with a prior
+  centred on the landscape mean (`trend$mean0`); coefficients start at that mean (started at 0, the first typical
+  curve is blurred by the trend's shifts and the shifts come out too small: synthetic spring -8.6 vs -12.4 d/decade
+  truth, with the start -11.3). Prior widths `prior_sd = "auto"`: EM on a pilot sample (`pilot_rows()`, about 2000 px,
+  `em_steps` 3; `trend_em_update()`: tau^2 = mean((b - m)^2 + posterior var), width = tau / sqrt(median sigma^2)
+  because the posterior is sigma^2 x inverse; bounds shifts 1-30 d, amplitude 0.02-1, level 0.001-0.02). For
+  amplitude-form indices the level mean stays 0 and its width <= 0.01: a free level mean drifted against the
+  amplitude (synthetic amplitude +0.015 / decade too high). SEs: pixel posterior + tau x the removed cluster trend's
+  SE (year scatter; without it spring coverage was 0.49) + the prior mean's SE x the prior's share of the posterior
+  + sensor offsets. Saved in trends.rds (prior_sd, prior_mean, em). `cluster_trend = TRUE` = the old set-up.
+  Synthetic spatial test (testdata/ls/spatial_trend_test.R: 30 x 30, 1999-2022, ETM+ gains, pixel trends from smooth
+  random fields unrelated to the types; 4 seeds): old vs new equal in accuracy (r with realised trends 0.89-0.97,
+  RMSE equal within 5 %, coverage 0.94-1.00 both; amplitude bias +0.004 old / +0.007 new), between-cluster shares of
+  the estimates close to the truth's in both: there the cluster trends are representative, so the old set-up did no
+  harm. Kilpisjarvi (same correction): EM widths NDVI spring 1.2 d, autumn 2.0 d, amplitude 0.050, level 0.005 per
+  decade (narrower than the old fixed 10 d / 0.25: the pixel data show little spread beyond noise, so pixel maps
+  are smoother); peak trends r 0.98 with the old run, median 0.0065 -> 0.0083, correlation with typical peak 0.44 ->
+  0.51, sparse cluster 3 still -0.008. So the greenness gradient at Kilpisjarvi is not a prior artefact: it is in the
+  pixels' own (harmonised) data, i.e. from the correction's level shape (below). Pilot cost ~3.5 min of 18.6.
+- `trend_diagnostics(cube)` (R/trenddiag.R): peak-season (middle third) kept departures from the stage-1 baseline,
+  cluster-year-sensor medians (>= 20 obs): within-sensor era trends (no harmonisation), the harmonised full-record
+  trend, residual offsets per cluster after the harmonisation (shared years, year fixed effects), their regression
+  on cluster typical peak, the model's median pixel trends per cluster; flags (residual landscape offset |z| > 2;
+  level dependence |z| > 3 and |r| > 0.7, z optimistic since clusters share scenes; harmonised trend of the opposite
+  sign of every significant era trend). Writes diagnostics/trend_diagnostics.json (own `to_json()`, no jsonlite),
+  .txt and CSVs. Kilpisjarvi: residual ETM / TM offsets +0.008 at landscape level (n.s.) but rising with cluster
+  greenness, slope +0.040 / +0.048 per unit peak NDVI (r 0.97): flagged; eras: TM +0.009 (0.004), ETM +0.001 (0.008),
+  OLI +0.034 (0.011), harmonised +0.010 (0.002) per decade.
+- Clusters by shape (`cluster_pixels(features = "shape", terrain = TRUE)`): each curve scaled 0-1 between its minimum
+  and maximum + relative NDVI amplitude (+ elevation, slope, northness from ALOSDEM via `terrain_features()`), every
+  group weighted as one curve. Kilpisjarvi: R2 of typical peak NDVI on 8 clusters 0.96 (curve) -> 0.54. Priors not
+  settled in 12 passes (last changes 0.8-3.3 d). Trends (detrended priors, same correction; testdata/ls/
+  run_shape_clusters.R, cube copy cube_shape): pixel peak trends r 0.91 with the curve-cluster run, median 0.0083 ->
+  0.0080, correlation with typical peak 0.51 -> 0.19, between-cluster share 0.35 -> 0.20, sparse pixels (peak < 0.4)
+  -0.0067 -> +0.0005, greenest (> 0.7) 0.0107 -> 0.0065, browning z < -2 2.2 -> 1.1 %; landscape autumn trend -4.0 ->
+  -2.7 d / decade (spring -2.3 both). So the cluster definition still matters with detrended priors: the detrended
+  year anomalies (b x A'_c) keep the non-linear part of the era steps, which a greenness cluster shares with its
+  pixels (correction error by level) and a mixed cluster averages out. Which is closer to the truth is open until the
+  correction's level shape is fixed (trend_diagnostics() flags it in both runs: residual ETM / TM slopes +0.054 /
+  +0.063 per unit peak with shape clusters). The OLI-era within-sensor trends do show more greening in greener
+  clusters (r 0.99), which the shape-cluster run shows less. Defaults left at "curve" until decided.
+- Pair-based correction (2026-12-09): why the window estimator over-corrected at Kilpisjarvi. Per season third (full-season
+  observation table; cluster-year medians, year FE): ETM free -0.037 / -0.023 / -0.059 (early / mid / late) vs applied
+  -0.043 / -0.032 / -0.047; TM -0.066 / -0.056 / -0.120 vs -0.088 / -0.069 / -0.095. Pairs (<= 3 d) by third: ETM-OLI
+  -0.028 / -0.028 / -0.047 observed vs -0.041 / -0.032 / -0.054 predicted (TM-ETM early z 2.3): the window fit's
+  quadratic season shape (shape2 -0.042 ETM, -0.078 TM, shape1 ~0) puts large offsets at both ends, the data only late.
+  Window variants (est_variants.R): 10 / 20 / 40 d and pixel / cluster units give ETM -0.044..-0.049, year groups
+  -0.036, no shape -0.038, so the shape term and window comparisons near melt-out / senescence drive it.
+  `sensor_offsets(pairs = "auto")` (R/sensorpairfit.R): `sensor_pair_data()` (pixels kept in both scenes of pairs of
+  two sensor classes <= `pair_days` 3 apart, difference after the baseline change, up to 3000 px per pair; min pixels
+  min(300, 30 % of the site)) and `pair_offsets()`: d = f_A - f_B, f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),
+  joint over pairs (TM tied to OLI through ETM; untied sensors' functions from the window fit subtracted), each pair
+  equal weight, biweight, pair-clustered sandwich SEs, shape only where |z| > 3, combined with the priors (full
+  covariance); used for sensors tied to OLI by >= `min_pairs` 8 pairs per combination; window values kept as
+  window_*; sensors.rds version 5, so$pairs. Kilpisjarvi (65 pairs: ETM-OLI 24, ETMd-OLI 23, TM-ETM 18): ETM -0.038
+  at 0.5, curv 0.34 (U-shaped as the direct by-level comparisons), no season shape; TM -0.087, curv 0.52, shape kept.
+  Residual year-FE check (check_pairfit.R): ETM overall 0.007 -> 0.003 and flat over level classes, but late third
+  -0.023 (5 late pairs, shape not kept); TM still +0.011 and level-dependent; RMS over thirds and level classes 0.0105
+  -> 0.0101. So the real-data offsets are known to ~0.005-0.01 whichever estimator. Replay (Kilpisjarvi calendar,
+  band gains): pairs ETM -0.056 / -0.044 / -0.024 at level 0.25 / 0.5 / 0.75 vs truth -0.056 / -0.045 / -0.026
+  (window -0.053 / -0.043 / -0.029); TM -0.089 / -0.070 / -0.040 vs -0.091 / -0.075 / -0.045.
+- trend_diagnostics() on the other sites (older corrections, 2026-12-09): level dependence of the residual offsets
+  flagged at Bylot (ETM -0.22, TM -0.27 per unit peak), Togiak (-0.11), Cairngorms (ETM -0.09, TM -0.25; harmonised
+  trend 0.037 / decade above every era's 0.005-0.024, TM residual -0.059), Kilpisjarvi (+0.04 / +0.05); none at Toolik,
+  Svalbard (one shared year), Pizol, Mt Elgon, Kosciuszko. So level-shape errors are common and of either sign.
+- Step 3 queue (testdata/ls/step3.R, step3_queue.sh; resumable markers in <site>/ruska/step3/): per site pair-based
+  sensor_offsets, priors, trends, diagnostics with curve clusters (cube; previous outputs in ruska/v6_before) and
+  shape + terrain clusters (cube_shape: band files symlinked). Package reinstalls while it runs corrupt its lazy-load
+  database: dev installs go to /home/claude/rlib_dev (R_LIBS) instead.
+- Equal-year weighting of pixel trends (2026-12-09): with detrended priors the pixel's total trend came from all its
+  observations, so the data-rich OLI era decided it. Kilpisjarvi (pair correction): pixel amplitude trends ~40 %
+  steeper than the equal-year cluster trends (sparse cluster 3 -0.073 vs -0.051, greenest 0.053 vs 0.038; landscape
+  autumn -3.8 vs -1.0 d / decade), and the peak-trend / greenness correlation rose to 0.72 (curve) / 0.56 (shape).
+  `fit_trends(year_weight = TRUE)` (default): per pixel and season-year the observation weights x (mean kept obs per
+  observed year / the year's count), bounded 1/4..4 (`year_weight_cap`). Synthetic spatial test, 4 seeds (obs vs
+  year weights): amplitude |error| 0.0071 -> 0.0043, RMSE 0.0162 -> 0.0144, spring |error| 1.48 -> 1.19 d, slope
+  0.89 -> 1.01, autumn equal, coverage 0.96-0.99. Kilpisjarvi obs-weighted runs kept in ruska/v7_obsweight/.
+  `sensor_pair_data(max_pairs = 60)` per sensor combination, spread over time: Toolik's offsets step had run > 45 min.
+- Year weighting did not remove the Kilpisjarvi gradient (pair correction, curve clusters; obs- vs year-weighted:
+  peak/greenness cor 0.72 -> 0.67, sparse 20 % -0.009 -> -0.012, greenest +0.018 -> +0.016, browning z < -2 8 -> 12 %;
+  sparse cluster 3 amplitude -0.073 -> -0.099): the year weights give the sparse TM years more say. The 1999-2026 trend
+  (`fit_trends(year_range = c(1999, 2026))`, testdata/ls/run_y99.R, cube_y99) has no gradient at all: cor -0.005,
+  sparse +0.010, greenest +0.010, median +0.0098 / decade, browning 1 %. So the greenness-dependent part of the
+  full-period trend comes from the TM era: either real 1984-1998 dynamics (TM within-sensor cluster-3 trend -0.013 +-
+  0.014) or the TM correction at low NDVI (year-FE residuals +0.012..+0.023 at levels < 0.5; 18 TM-ETM pairs, curv
+  0.52), which the data cannot separate. For the 600 regions: report 1999-2026 trends as the main product and the
+  full period with its TM sensitivity (difference) as a flag.
+- Step-3 results so far (2026-12-09 morning; pair correction, year weights; testdata/ls/step3_summary.csv): Toolik
+  peak trend median 0.0134 (before) / 0.0159 (pairs) / 0.0134 (1999-2026), greenness correlation -0.35 / +0.33 / +0.18;
+  pair TM fit (26 pairs) now flagged for level dependence (-0.26 per unit peak, z -4.1) where the window fit was not.
+  Bylot 0.0224 / 0.0191 / -0.0047: the full-period greening rests on the TM era (TM within-sensor +0.034 / decade);
+  1999-2026 is nearly confounded with the ETM -> OLI switch (ETM ends 2014) and the pair ETM offset (-0.055 at 0.5,
+  season shape kept) leaves a residual -0.030 +- 0.020, i.e. probably over-corrected, which pulls the 1999-2026 trend
+  down. So 1999-2026 is not automatically safer: where one sensor covers the start and another the end, the
+  offset is confounded with the trend. Corrections from different estimators differ by 0.01-0.03 NDVI at some
+  sites; level trends of ~0.01 / decade at a single site are within that. sensor_pair_data() read the whole cube's
+  screening per pair when codes.tif was missing (Toolik > 30 min): it now caches first.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

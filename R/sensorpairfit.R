@@ -1,0 +1,210 @@
+# Sensor offsets from near-simultaneous scene pairs (used by sensor_offsets(pairs = "auto"))
+#
+# Scenes of two sensor classes taken within a few days of each other see nearly the same surface (at high
+# latitude adjacent WRS paths overlap; Landsat 7 and 8 also flew in tandem in 2013). The pixel differences
+# of such a pair, after the change of each pixel's stage-1 baseline between the two dates, are a direct
+# measure of the difference of the two sensors' offset functions at the pixel's level and season position:
+#
+#   d = f_A(level, u) - f_B(level, u),   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),  f_reference = 0,
+#
+# with lv = level - 0.5 (clamped to 0..0.9 as in sensor_correction()) and u the season position. All
+# pairs are fitted jointly (TM-ETM pairs tie TM to OLI through ETM), each pair with equal total weight,
+# robust (biweight), with standard errors clustered by pair (pairs, not pixels, are the units: scene-wide
+# atmosphere and phenology of the day are shared by a pair's pixels), and combined with the priors.
+#
+# Why: the window estimator of step 1 (sensors compared within the same pixel, season-year and 20 days)
+# over-corrected at Kilpisjarvi: its quadratic season shape put large offsets at both ends of the season,
+# while pairs showed early-season differences as in mid-season (ETM-OLI -0.028 early and mid, -0.047 late;
+# the model predicted -0.041 / -0.032 / -0.054), and its offsets were larger than those of year-fixed-effect
+# comparisons of cluster medians and of the pairs (ETM -0.046 vs -0.027 / -0.030). Window comparisons span
+# up to 20 days of rapid change at melt-out and senescence; pairs span 1-3 days.
+
+# Internal: pixel table of scene pairs of different sensor classes within max_days in the season window:
+# pair, sensors (older first), level (stage-1 NDVI baseline, mean of the two dates), season position of the
+# pair (u), and per index the difference after the baseline change. At most max_pixels pixels per pair.
+sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NULL, max_pixels = 3000, max_pairs = 60,
+                             seed = 1) {
+  cube <- open_cube(cube)
+  # at least 300 pixels kept in both scenes (fewer on small sites: 30 % of the pixels)
+  if (is.null(min_pixels)) min_pixels <- min(300, ceiling(0.3 * cube$meta$nrow * cube$meta$ncol))
+  ss <- read_screening(cube)
+  vars <- intersect(vars, ss$fit_vars)
+  sc <- cube$scenes
+  sens <- sensor_class(sc)
+  ax <- season_axis(cube)
+  inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  dt <- as.numeric(as.Date(sc$date))
+  idx <- which(inwin & sc$valid_fraction > 0)
+  rank <- c(TM = 1, ETM = 2, ETMd = 3, OLI = 4)
+  pr <- list()
+  for (a in idx) for (b in idx) {
+    if (b <= a || sens[a] == sens[b] || abs(dt[a] - dt[b]) > max_days) next
+    pr[[length(pr) + 1]] <- if (rank[sens[a]] <= rank[sens[b]]) c(a, b) else c(b, a)
+  }
+  if (!length(pr)) return(NULL)
+  pr <- do.call(rbind, pr)
+  # at most max_pairs per sensor combination, spread evenly over time (multi-path sites have hundreds;
+  # each pair reads its bands from disk)
+  combo <- paste(sens[pr[, 1]], sens[pr[, 2]])
+  keep_pr <- unlist(lapply(split(seq_len(nrow(pr)), combo), function(ix) {
+    if (length(ix) <= max_pairs) return(ix)
+    ix <- ix[order(dt[pr[ix, 1]])]
+    ix[unique(round(seq(1, length(ix), length.out = max_pairs)))]
+  }))
+  pr <- pr[sort(keep_pr), , drop = FALSE]
+  bands <- union(index_bands(vars), "B08")
+  bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")))
+  coef_of <- function(v) bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+  # the cached screening codes (reading the whole cube's screening for every pair took > 30 min at Toolik)
+  sa_def <- list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1, scene_share = 0.8,
+                 scene_blue = 2)
+  if (is.null(screen_cache_valid(cube, sa_def))) cache_screen(cube)
+  cf <- file.path(cube$dir, "codes.tif")
+  wm <- read_water_mask(cube, 1, cube$meta$nrow)
+  u_sc <- season_position(ax$s, ax$window)
+  set.seed(seed)
+  out <- list()
+  for (k in seq_len(nrow(pr))) {
+    cols <- pr[k, ]
+    code <- if (file.exists(cf)) terra::values(terra::rast(cf, lyrs = cols), mat = TRUE) else
+      read_screen(cube, 1, cube$meta$nrow)[, cols]
+    ok <- code[, 1] %in% 1:2 & code[, 2] %in% 1:2
+    if (!is.null(wm)) ok <- ok & !wm
+    if (sum(ok) < min_pixels) next
+    cells <- which(ok)
+    if (length(cells) > max_pixels) cells <- sort(sample(cells, max_pixels))
+    refl <- lapply(stats::setNames(bands, bands), function(b) {
+      m <- terra::values(terra::rast(file.path(cube$dir, paste0(b, ".tif")), lyrs = cols), mat = TRUE)[cells, , drop = FALSE]
+      pmax(sweep(m, 2, sc$offset[cols], "-"), 1) / 10000
+    })
+    ix <- calc_indices(refl, vars)
+    lev <- predict_baseline(coef_of("ndvi")[cells, , drop = FALSE], sc$doy[cols])
+    df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
+                     days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
+                     u = mean(u_sc[cols]))
+    good <- is.finite(df$level)
+    for (v in vars) {
+      base <- predict_baseline(coef_of(v)[cells, , drop = FALSE], sc$doy[cols])
+      df[[v]] <- (ix[[v]][, 1] - ix[[v]][, 2]) - (base[, 1] - base[, 2])
+      good <- good & is.finite(df[[v]]) & abs(df[[v]]) < 0.3
+    }
+    if (sum(good) >= min_pixels) out[[length(out) + 1]] <- df[good, , drop = FALSE]
+  }
+  if (!length(out)) return(NULL)
+  do.call(rbind, out)
+}
+
+# Internal: offsets from the pair table (see the head of this file). so: the window estimate (sensor
+# offsets of the sensors that pairs do not tie to the reference are taken from it). Returns the coef rows
+# to replace (offset, slope, curv, shape1, shape2 and their sds, n_pairs) per index and sensor.
+pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8) {
+  basis <- function(lev, u) {
+    lv <- pmin(pmax(lev, 0), 0.9) - 0.5
+    cbind(offset = 1, slope = lv, curv = lv^2, shape1 = u, shape2 = u^2 - 1 / 3)
+  }
+  terms <- c("offset", "slope", "curv", "shape1", "shape2")
+  edges <- unique(pd[, c("pair", "sensor_a", "sensor_b")])
+  ecount <- table(paste(edges$sensor_a, edges$sensor_b))
+  # sensors tied to the reference through edges with enough pairs
+  tied <- reference
+  repeat {
+    add <- character(0)
+    for (e in names(ecount)[ecount >= min_pairs]) {
+      ab <- strsplit(e, " ")[[1]]
+      if (ab[1] %in% tied && !(ab[2] %in% tied)) add <- c(add, ab[2])
+      if (ab[2] %in% tied && !(ab[1] %in% tied)) add <- c(add, ab[1])
+    }
+    if (!length(add)) break
+    tied <- union(tied, add)
+  }
+  est <- setdiff(tied, reference)
+  if (!length(est)) return(NULL)
+  pr <- function(v, s, term) {
+    p <- priors[priors$var == v & priors$sensor == s, , drop = FALSE]
+    if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
+    m <- p[[term]]
+    s_ <- p[[paste0(term, "_sd")]]
+    c(if (is.null(m)) 0 else m[1], if (is.null(s_)) (if (term == "curv") 0.3 else 0.05) else s_[1])
+  }
+  # pairs used: both sensors tied, or one tied and the other's offset function known from the window fit
+  use <- (pd$sensor_a %in% tied | pd$sensor_a %in% so$coef$sensor) & (pd$sensor_b %in% tied | pd$sensor_b %in% so$coef$sensor)
+  use <- use & (pd$sensor_a %in% tied | pd$sensor_b %in% tied)
+  pd <- pd[use, , drop = FALSE]
+  Z <- basis(pd$level, pd$u)
+  out <- list()
+  for (v in vars) {
+    if (is.null(pd[[v]])) next
+    y <- pd[[v]]
+    # known offset functions (window fit) of untied sensors are subtracted
+    cc <- so$coef[so$coef$var == v, , drop = FALSE]
+    known <- function(s) {
+      r <- cc[cc$sensor == s, ][1, ]
+      cv <- if (is.null(r$curv) || !is.finite(r$curv)) 0 else r$curv
+      as.vector(Z %*% c(r$offset, r$slope, cv, r$shape1, r$shape2))
+    }
+    for (s in setdiff(unique(c(pd$sensor_a, pd$sensor_b)), tied)) {
+      y <- y - ifelse(pd$sensor_a == s, known(s), 0) + ifelse(pd$sensor_b == s, known(s), 0)
+    }
+    keep_shape <- stats::setNames(rep(TRUE, length(est)), est)
+    fit_once <- function(keep_shape) {
+      cols <- list()
+      for (s in est) {
+        sgn <- (pd$sensor_a == s) - (pd$sensor_b == s)
+        tt <- if (keep_shape[[s]]) terms else terms[1:3]
+        m <- Z[, tt, drop = FALSE] * sgn
+        colnames(m) <- paste(s, tt, sep = "_")
+        cols[[s]] <- m
+      }
+      X <- do.call(cbind, cols)
+      npair <- table(pd$pair)
+      w0 <- 1 / as.vector(npair[as.character(pd$pair)])
+      w <- w0
+      for (it in 1:4) {
+        XtW <- t(X * w)
+        A <- XtW %*% X
+        beta <- solve(A + diag(1e-10, ncol(X)), XtW %*% y)
+        e <- as.vector(y - X %*% beta)
+        if (it == 4) break
+        s_e <- 1.4826 * stats::median(abs(e))
+        uu <- e / (4 * s_e)
+        w <- w0 * ifelse(abs(uu) < 1, (1 - uu^2)^2, 0)
+      }
+      Ainv <- solve(A + diag(1e-10, ncol(X)))
+      # pair-clustered sandwich
+      sc_ <- rowsum(X * (w * e), pd$pair)
+      V <- Ainv %*% crossprod(sc_) %*% Ainv
+      ng <- nrow(sc_)
+      V <- V * ng / max(ng - 1, 1)
+      list(beta = as.vector(beta), V = V, names = colnames(X))
+    }
+    f1 <- fit_once(keep_shape)
+    for (s in est) {
+      j <- match(paste(s, c("shape1", "shape2"), sep = "_"), f1$names)
+      z <- abs(f1$beta[j] / sqrt(diag(f1$V)[j]))
+      keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE)
+    }
+    f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
+    # combine with the priors (full covariance of the data estimate, independent priors)
+    pm <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[1] }, numeric(1))
+    ps <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[2] }, numeric(1))
+    Vi <- tryCatch(solve(f$V + diag(1e-12, length(f$beta))), error = function(e) NULL)
+    if (is.null(Vi)) next
+    P <- diag(1 / ps^2, length(ps))
+    Post <- solve(Vi + P)
+    mu <- as.vector(Post %*% (Vi %*% f$beta + P %*% pm))
+    names(mu) <- f$names
+    sdv <- sqrt(diag(Post))
+    names(sdv) <- f$names
+    for (s in est) {
+      g <- function(tm, what) { nm <- paste(s, tm, sep = "_"); if (nm %in% names(what)) what[[nm]] else 0 }
+      np <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
+      out[[length(out) + 1]] <- data.frame(var = v, sensor = s,
+        offset = g("offset", mu), slope = g("slope", mu), curv = g("curv", mu), shape1 = g("shape1", mu), shape2 = g("shape2", mu),
+        offset_sd = g("offset", sdv), slope_sd = g("slope", sdv), curv_sd = g("curv", sdv), shape1_sd = g("shape1", sdv),
+        shape2_sd = g("shape2", sdv), pair_offset = g("offset", stats::setNames(f$beta, f$names)),
+        pair_offset_se = g("offset", stats::setNames(sqrt(diag(f$V)), f$names)), n_pairs = np,
+        shape_kept = keep_shape[[s]], row.names = NULL)
+    }
+  }
+  if (length(out)) do.call(rbind, out) else NULL
+}

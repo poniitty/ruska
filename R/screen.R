@@ -630,12 +630,21 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' @param seed Random seed.
 #' @param static_peak,static_amp NDVI thresholds of the static class (see Details).
 #' @param weak_rel Relative NDVI amplitude below which a pixel's season is weak.
+#' @param features "curve" (default): the baseline curves themselves, so clusters differ mostly in
+#'   greenness. "shape": each curve scaled to 0-1 between its minimum and maximum (the seasonal course:
+#'   timing of green-up and senescence, moisture course) plus the relative NDVI amplitude, so that the
+#'   clusters group pixels that share timing behaviour rather than greenness. For long-term trends the
+#'   clusters carry the year-to-year anomalies only (see [fit_trends()]); shape and terrain describe those
+#'   (snow regime, exposure) better than the greenness level.
+#' @param terrain Add elevation, slope and northness (from snowman's predictors/ALOSDEM.tif) as features
+#'   (default FALSE); together they weigh as much as one curve.
 #' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the cube
 #'   directory (the centres and the grid of days in `clusters.rds`).
 #' @export
 cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,
-                           weak_rel = 0.2) {
+                           weak_rel = 0.2, features = c("curve", "shape"), terrain = FALSE) {
+  features <- match.arg(features)
   cube <- open_cube(cube)
   ss <- read_screening(cube)
   if (is.null(vars)) vars <- intersect(c("ndvi", "ndmi", "psri", "mari"), ss$fit_vars)
@@ -649,11 +658,29 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
   k <- ss$k
   axis <- season_axis(cube)
   doy_w <- season_doy(seq(axis$window[1], axis$window[2], by = 2), axis$start_doy)
+  ter <- if (terrain) terrain_features(cube) else NULL
+  if (terrain && is.null(ter)) warning("No DEM found: clusters without terrain", call. = FALSE)
   feat_block <- function(row, nrows) {
     v <- terra::values(bas, row = row, nrows = nrows, mat = TRUE)
     f <- do.call(cbind, lapply(vars, function(x) {
-      predict_baseline(v[, paste0(x, sprintf("_c%02d", seq_len(k))), drop = FALSE], grid)
+      cv <- predict_baseline(v[, paste0(x, sprintf("_c%02d", seq_len(k))), drop = FALSE], grid)
+      if (features == "shape") {
+        # the curve's shape: scaled to 0-1 between its minimum and maximum, so that pixels with the
+        # same seasonal course but another greenness fall together
+        lo <- apply(cv, 1, min)
+        cv <- (cv - lo) / pmax(apply(cv, 1, max) - lo, 0.02)
+      }
+      cv
     }))
+    if (features == "shape") {
+      nd <- predict_baseline(v[, paste0("ndvi", sprintf("_c%02d", seq_len(k))), drop = FALSE], grid)
+      pk_g <- apply(nd, 1, max)
+      f <- cbind(f, rel_amp = (pk_g - apply(nd, 1, min)) / pmax(pk_g, 0.05))
+    }
+    if (!is.null(ter)) {
+      cells <- (row - 1) * cube$meta$ncol + seq_len(nrows * cube$meta$ncol)
+      f <- cbind(f, ter[cells, , drop = FALSE])
+    }
     wm <- read_water_mask(cube, row, nrows)
     # class: from the typical NDVI curve in the season window
     cv <- predict_baseline(v[, paste0("ndvi", sprintf("_c%02d", seq_len(k))), drop = FALSE], doy_w)
@@ -681,10 +708,21 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
   samp <- do.call(rbind, samp)
   if (is.null(samp) || nrow(samp) < n_clusters * 5) stop("Too few pixels with enough kept observations", call. = FALSE)
   if (nrow(samp) > n_sample) samp <- samp[sample.int(nrow(samp), n_sample), , drop = FALSE]
+  # feature groups: each variable's curve (standardised as a whole), and, singly standardised, the
+  # relative amplitude and the terrain columns; every group gets the weight of one curve (columns scaled
+  # by sqrt(n_doy / group size))
   vi <- rep(seq_along(vars), each = n_doy)
+  n_extra <- ncol(samp) - length(vi)
+  if (n_extra > 0) vi <- c(vi, length(vars) + seq_len(n_extra))
   mu <- tapply(as.vector(samp), rep(vi, each = nrow(samp)), mean)
   sdv <- tapply(as.vector(samp), rep(vi, each = nrow(samp)), stats::sd)
-  stdz <- function(f) sweep(sweep(f, 2, mu[vi], "-"), 2, sdv[vi], "/")
+  sdv[!is.finite(sdv) | sdv == 0] <- 1
+  gw <- rep(1, length(vi))
+  if (n_extra > 0) {
+    grp <- c(rep("curve", length(vars) * n_doy), if (features == "shape") "amp", if (!is.null(ter)) rep("terrain", ncol(ter)))
+    for (g in c("amp", "terrain")) if (any(grp == g)) gw[grp == g] <- sqrt(n_doy / sum(grp == g))
+  }
+  stdz <- function(f) sweep(sweep(sweep(f, 2, mu[vi], "-"), 2, sdv[vi], "/"), 2, gw, "*")
   km <- stats::kmeans(stdz(samp), centers = n_clusters, nstart = 10, iter.max = 100)
   # pass 2: every pixel to the nearest centre
   out <- terra::rast(bas, nlyrs = 1)
@@ -709,6 +747,7 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
   terra::writeStop(out)
   terra::writeStop(cout)
   saveRDS(list(centers = km$centers, grid = grid, vars = vars, mean = mu, sd = sdv, size = km$size,
+               features = features, terrain = !is.null(ter),
                class_settings = list(static_peak = static_peak, static_amp = static_amp, weak_rel = weak_rel)),
           file.path(cube$dir, "clusters.rds"))
   invisible(terra::rast(file.path(cube$dir, "cluster.tif")))
