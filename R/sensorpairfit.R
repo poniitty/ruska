@@ -55,6 +55,10 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   bands <- union(index_bands(vars), "B08")
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")))
   coef_of <- function(v) bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
+  # the cached screening codes (reading the whole cube's screening for every pair took > 30 min at Toolik)
+  sa_def <- list(local = TRUE, radius = 300, max_share = 0.5, min_eval = 30, local_blue = 1, scene_share = 0.8,
+                 scene_blue = 2)
+  if (is.null(screen_cache_valid(cube, sa_def))) cache_screen(cube)
   cf <- file.path(cube$dir, "codes.tif")
   wm <- read_water_mask(cube, 1, cube$meta$nrow)
   u_sc <- season_position(ax$s, ax$window)
