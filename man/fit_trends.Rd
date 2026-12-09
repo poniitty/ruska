@@ -12,6 +12,8 @@ fit_trends(
   cluster_trend = FALSE,
   pilot_pixels = 2000,
   em_steps = 3,
+  year_weight = TRUE,
+  year_weight_cap = 4,
   lambda = NULL,
   mu = 0.1,
   rho = 10,
@@ -46,6 +48,13 @@ landscape trend. TRUE: the earlier set-up, pixel deviations from their cluster's
 steps (pilot fits) for \code{prior_sd = "auto"}; the estimates are bounded (shifts 1-30 d, amplitude
 0.02-1, level 0.001-0.02 per decade; for amplitude-form indices the level trend
 stays centred on 0 with width at most 0.01) and saved in trends.rds (\code{prior_sd}, \code{prior_mean}, \code{em}).}
+
+\item{year_weight, year_weight_cap}{Equal weight per season-year (default TRUE): a pixel's observations in a
+year are weighted by its mean number of kept observations per observed year divided by that year's
+number, bounded by 1 / cap and cap (default 4), so that the trend describes the years rather than the
+data-rich recent era (Landsat 8-9). On the synthetic spatial test (4 seeds) the amplitude-trend error fell
+from 0.007 to 0.004 per decade and the spring-shift slopes from 0.89 to 1.01; at Kilpisjarvi observation
+weighting had made pixel trends ~40 \% steeper than the equal-year cluster trends.}
 
 \item{lambda, mu}{Smoothing and shrinkage of the own year curves (default as \code{\link[=fit_pixels]{fit_pixels()}}: from
 smoothing.rds or 100, and 0.1).}

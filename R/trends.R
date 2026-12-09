@@ -42,6 +42,12 @@
 #'   decade: spring and autumn shift (days), amplitude (relative) and level (index units).
 #' @param cluster_trend FALSE (default): detrended cluster priors, pixel totals with a prior centred on the
 #'   landscape trend. TRUE: the earlier set-up, pixel deviations from their cluster's trend.
+#' @param year_weight,year_weight_cap Equal weight per season-year (default TRUE): a pixel's observations in a
+#'   year are weighted by its mean number of kept observations per observed year divided by that year's
+#'   number, bounded by 1 / cap and cap (default 4), so that the trend describes the years rather than the
+#'   data-rich recent era (Landsat 8-9). On the synthetic spatial test (4 seeds) the amplitude-trend error fell
+#'   from 0.007 to 0.004 per decade and the spring-shift slopes from 0.89 to 1.01; at Kilpisjarvi observation
+#'   weighting had made pixel trends ~40 % steeper than the equal-year cluster trends.
 #' @param pilot_pixels,em_steps Size of the pilot sample (pixels, in evenly spaced rows) and number of EM
 #'   steps (pilot fits) for `prior_sd = "auto"`; the estimates are bounded (shifts 1-30 d, amplitude
 #'   0.02-1, level 0.001-0.02 per decade; for amplitude-form indices the level trend
@@ -66,7 +72,7 @@
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
 fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_trend = FALSE,
-                       pilot_pixels = 2000, em_steps = 3,
+                       pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
@@ -113,7 +119,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   memmax <- check_memmax(memmax, workers)
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
-                   min_rel_amp = min_rel_amp, year_range = year_range, cluster_trend = cluster_trend)
+                   min_rel_amp = min_rel_amp, year_range = year_range, cluster_trend = cluster_trend,
+                   year_weight = year_weight, year_weight_cap = year_weight_cap)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
   nw <- max(1, future::nbrOfWorkers())
@@ -414,6 +421,23 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     out_yr <- axis$season_year[d$cols] < settings$year_range[1] | axis$season_year[d$cols] > settings$year_range[2]
     d$w[, out_yr] <- 0
     for (v in names(d$z)) d$z[[v]][, out_yr] <- 0
+  }
+  if (isTRUE(settings$year_weight) && length(d$cols)) {
+    # equal weight per season-year: a pixel's observations in a year are weighted by (its mean number of
+    # kept observations per observed year) / (that year's number), bounded by year_weight_cap, so that the
+    # trend describes the years, not the data-rich recent era
+    sy0 <- axis$season_year[d$cols]
+    pos <- d$w > 0
+    ny_obs <- sapply(axis$years, function(y) rowSums(pos[, sy0 == y, drop = FALSE]))
+    if (!is.matrix(ny_obs)) ny_obs <- matrix(ny_obs, d$npix)
+    mean_n <- rowSums(ny_obs) / pmax(rowSums(ny_obs > 0), 1)
+    cap <- if (is.null(settings$year_weight_cap)) 4 else settings$year_weight_cap
+    for (yi in seq_along(axis$years)) {
+      j <- which(sy0 == axis$years[yi])
+      if (!length(j)) next
+      f <- pmin(pmax(mean_n / pmax(ny_obs[, yi], 1), 1 / cap), cap)
+      d$w[, j] <- d$w[, j] * f
+    }
   }
   npix <- d$npix
   nl <- length(trend_layer_names())

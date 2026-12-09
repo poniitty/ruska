@@ -22,7 +22,8 @@
 # Internal: pixel table of scene pairs of different sensor classes within max_days in the season window:
 # pair, sensors (older first), level (stage-1 NDVI baseline, mean of the two dates), season position of the
 # pair (u), and per index the difference after the baseline change. At most max_pixels pixels per pair.
-sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NULL, max_pixels = 3000, seed = 1) {
+sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NULL, max_pixels = 3000, max_pairs = 60,
+                             seed = 1) {
   cube <- open_cube(cube)
   # at least 300 pixels kept in both scenes (fewer on small sites: 30 % of the pixels)
   if (is.null(min_pixels)) min_pixels <- min(300, ceiling(0.3 * cube$meta$nrow * cube$meta$ncol))
@@ -42,6 +43,15 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   }
   if (!length(pr)) return(NULL)
   pr <- do.call(rbind, pr)
+  # at most max_pairs per sensor combination, spread evenly over time (multi-path sites have hundreds;
+  # each pair reads its bands from disk)
+  combo <- paste(sens[pr[, 1]], sens[pr[, 2]])
+  keep_pr <- unlist(lapply(split(seq_len(nrow(pr)), combo), function(ix) {
+    if (length(ix) <= max_pairs) return(ix)
+    ix <- ix[order(dt[pr[ix, 1]])]
+    ix[unique(round(seq(1, length(ix), length.out = max_pairs)))]
+  }))
+  pr <- pr[sort(keep_pr), , drop = FALSE]
   bands <- union(index_bands(vars), "B08")
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")))
   coef_of <- function(v) bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]

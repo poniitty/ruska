@@ -1140,6 +1140,15 @@ not global linear coefficients. Long-term change is the priority; browning episo
   sensor_offsets, priors, trends, diagnostics with curve clusters (cube; previous outputs in ruska/v6_before) and
   shape + terrain clusters (cube_shape: band files symlinked). Package reinstalls while it runs corrupt its lazy-load
   database: dev installs go to /home/claude/rlib_dev (R_LIBS) instead.
+- Equal-year weighting of pixel trends (2026-12-09): with detrended priors the pixel's total trend came from all its
+  observations, so the data-rich OLI era decided it. Kilpisjarvi (pair correction): pixel amplitude trends ~40 %
+  steeper than the equal-year cluster trends (sparse cluster 3 -0.073 vs -0.051, greenest 0.053 vs 0.038; landscape
+  autumn -3.8 vs -1.0 d / decade), and the peak-trend / greenness correlation rose to 0.72 (curve) / 0.56 (shape).
+  `fit_trends(year_weight = TRUE)` (default): per pixel and season-year the observation weights x (mean kept obs per
+  observed year / the year's count), bounded 1/4..4 (`year_weight_cap`). Synthetic spatial test, 4 seeds (obs vs
+  year weights): amplitude |error| 0.0071 -> 0.0043, RMSE 0.0162 -> 0.0144, spring |error| 1.48 -> 1.19 d, slope
+  0.89 -> 1.01, autumn equal, coverage 0.96-0.99. Kilpisjarvi obs-weighted runs kept in ruska/v7_obsweight/.
+  `sensor_pair_data(max_pairs = 60)` per sensor combination, spread over time: Toolik's offsets step had run > 45 min.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
