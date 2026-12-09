@@ -1158,6 +1158,16 @@ not global linear coefficients. Long-term change is the priority; browning episo
   0.014) or the TM correction at low NDVI (year-FE residuals +0.012..+0.023 at levels < 0.5; 18 TM-ETM pairs, curv
   0.52), which the data cannot separate. For the 600 regions: report 1999-2026 trends as the main product and the
   full period with its TM sensitivity (difference) as a flag.
+- Step-3 results so far (2026-12-09 morning; pair correction, year weights; testdata/ls/step3_summary.csv): Toolik
+  peak trend median 0.0134 (before) / 0.0159 (pairs) / 0.0134 (1999-2026), greenness correlation -0.35 / +0.33 / +0.18;
+  pair TM fit (26 pairs) now flagged for level dependence (-0.26 per unit peak, z -4.1) where the window fit was not.
+  Bylot 0.0224 / 0.0191 / -0.0047: the full-period greening rests on the TM era (TM within-sensor +0.034 / decade);
+  1999-2026 is nearly confounded with the ETM -> OLI switch (ETM ends 2014) and the pair ETM offset (-0.055 at 0.5,
+  season shape kept) leaves a residual -0.030 +- 0.020, i.e. probably over-corrected, which pulls the 1999-2026 trend
+  down. So 1999-2026 is not automatically safer: where one sensor covers the start and another the end, the
+  offset is confounded with the trend. Corrections from different estimators differ by 0.01-0.03 NDVI at some
+  sites; level trends of ~0.01 / decade at a single site are within that. sensor_pair_data() read the whole cube's
+  screening per pair when codes.tif was missing (Toolik > 30 min): it now caches first.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
