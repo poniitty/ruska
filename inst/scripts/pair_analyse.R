@@ -11,10 +11,13 @@
 # Conventions. A combination "X-Y" (classes in alphabetical order, as in pair_extract.R) gives
 # d = index(X) - index(Y), so ETM-OLI8 / ETMd-OLI8 / ETMd-OLI9 are the ETM+ offsets relative to OLI (as in
 # ruska), ETM-TM is ETM+ minus TM (the TM offset relative to ETM+ is -d), OLI8-OLI9 is a placebo (expected ~0).
-# Per area and combination the model is fitted on medians of d in NDVI-level bins of each pair (level =
-# mean NDVI of the two scenes), every pair weighted equally, SEs clustered by pair:
-#   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt         (dt = date X - date Y in days)
-# a0 is the offset at NDVI 0.5. Alternatives compared by leave-one-pair-out prediction of the pair-bin
+# Per area and combination the model is fitted on medians of d in cells of pair x NDVI-level bin (level =
+# mean NDVI of the two scenes) x blue-difference bin, every pair weighted equally, SEs clustered by pair:
+#   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h db   (dt = date X - date Y in days,
+#                                                           db = blue X - blue Y, reflectance)
+# a0 is the offset at NDVI 0.5 without haze difference. QA_PIXEL "clear" pixels are often hazy in one
+# scene; haze raises blue and lowers NDVI by about 2.2 x the blue excess (pilot of 42 areas, same slope in
+# the L8-L9 placebo), so db enters as a covariate; pixels with |db| > haze_abs (0.05) are dropped. Alternatives compared by leave-one-pair-out prediction of the pair-bin
 # medians: constant offset (a0 + c dt) and band gains (one multiplicative gain per band, red / NIR / SWIR1,
 # from the median log ratios; the index differences they imply at each pixel). A split-half check (random
 # halves of the pairs) compares the empirical spread of a0 with its SE.
@@ -49,23 +52,46 @@ wls_cluster <- function(y, X, w, g) {
   list(coef = co, V = V, resid = e[, 1])
 }
 
+# Haze / thin-cloud screen: QA_PIXEL "clear" misses haze and thin cloud, which raise the visible bands of
+# one scene (pilot pairs: ETM+ blue up to 37 x OLI while NIR and SWIR agreed). Blue enters none of the
+# indices, so a pixel is kept only where blue agrees between the two scenes within haze_max (|log ratio|);
+# pairs where fewer than min_pass of the pixels pass are dropped whole.
+haze_screen <- function(px, A, B, haze_max = 0.25, min_pass = 0.5, haze_abs = NA) {
+  if (is.finite(haze_abs)) {
+    db <- A$blue - B$blue                      # absolute blue difference (haze adds path radiance)
+    ok <- is.finite(db) & abs(db) <= haze_abs
+  } else {
+    lr <- log(pmax(A$blue, 0.005) / pmax(B$blue, 0.005))
+    ok <- is.finite(lr) & abs(lr) <= haze_max
+  }
+  share <- ave(as.numeric(ok), px$pair, FUN = mean)
+  ok & share >= min_pass
+}
+
 # pair x level-bin medians of the index differences (robust: pixels > 4 MAD from their pair's median dropped)
-pair_cells <- function(px, A, B, pairs, bins, min_cell) {
+pair_cells <- function(px, A, B, pairs, bins, min_cell, clear = rep(TRUE, nrow(px)),
+                       db_bins = c(-Inf, seq(-0.04, 0.04, by = 0.01), Inf)) {
   lv <- (A$ndvi + B$ndvi) / 2
+  dbl <- A$blue - B$blue                         # haze covariate (blue enters none of the indices)
+  bb <- cut(dbl, db_bins)
   out <- list()
   for (v in idx_vars) {
     d <- A[[v]] - B[[v]]
-    med <- ave(d, px$pair, FUN = function(z) median(z, na.rm = TRUE))
-    mad <- ave(d, px$pair, FUN = function(z) max(mad(z, na.rm = TRUE), 0.005))
+    d[!clear] <- NA
+    med <- ave(d, px$pair, FUN = function(z) if (all(is.na(z))) NA else median(z, na.rm = TRUE))
+    mad <- ave(d, px$pair, FUN = function(z) if (all(is.na(z))) NA else max(mad(z, na.rm = TRUE), 0.005))
     ok <- is.finite(d) & is.finite(lv) & abs(d - med) <= 4 * mad
+    ok[is.na(ok)] <- FALSE
+    if (!any(ok)) next
     b <- cut(lv, bins, include.lowest = TRUE)
-    key <- interaction(px$pair, b, drop = TRUE)
+    key <- interaction(px$pair, b, bb, drop = TRUE)
     k <- droplevels(key[ok])
     n <- tapply(d[ok], k, length)
     cl <- data.frame(var = v,
                      pair = as.integer(tapply(px$pair[ok], k, `[`, 1)),
                      lv = tapply(lv[ok], k, median),
                      d = tapply(d[ok], k, median),
+                     db = tapply(dbl[ok], k, median),
                      n = as.integer(n))
     # band log ratios per cell (for the gain model)
     for (bd in c("red", "nir", "swir1")) {
@@ -75,6 +101,7 @@ pair_cells <- function(px, A, B, pairs, bins, min_cell) {
     }
     out[[v]] <- cl[cl$n >= min_cell, ]
   }
+  if (!length(out)) return(NULL)
   out <- do.call(rbind, out)
   rownames(out) <- NULL
   out$dt <- pairs$dt[match(out$pair, pairs$pair)]
@@ -83,15 +110,15 @@ pair_cells <- function(px, A, B, pairs, bins, min_cell) {
 
 fit_quadratic <- function(cl) {
   w <- cl$n / ave(cl$n, cl$pair, FUN = sum)                # every pair weighs 1
-  X <- cbind(a0 = 1, a1 = cl$lv - 0.5, a2 = (cl$lv - 0.5)^2, c_dt = cl$dt)
-  if (length(unique(cl$lv > 0.5)) < 2 || diff(range(cl$lv)) < 0.2) X <- X[, c("a0", "a1", "c_dt"), drop = FALSE]
+  X <- cbind(a0 = 1, a1 = cl$lv - 0.5, a2 = (cl$lv - 0.5)^2, c_dt = cl$dt, h_db = cl$db)
+  if (length(unique(cl$lv > 0.5)) < 2 || diff(range(cl$lv)) < 0.2) X <- X[, c("a0", "a1", "c_dt", "h_db"), drop = FALSE]
   f <- wls_cluster(cl$d, X, w, cl$pair)
   f$X <- X; f$w <- w
   f
 }
 
-pred_quadratic <- function(f, lv, dt = 0) {
-  X <- cbind(a0 = 1, a1 = lv - 0.5, a2 = (lv - 0.5)^2, c_dt = dt)[, names(f$coef), drop = FALSE]
+pred_quadratic <- function(f, lv, dt = 0, db = 0) {
+  X <- cbind(a0 = 1, a1 = lv - 0.5, a2 = (lv - 0.5)^2, c_dt = dt, h_db = db)[, names(f$coef), drop = FALSE]
   drop(X %*% f$coef)
 }
 
@@ -115,12 +142,12 @@ loo_compare <- function(cl, cl_all, v) {
   for (p in ps) {
     tr <- cl$pair != p; te <- !tr
     w <- cl$n[tr] / ave(cl$n[tr], cl$pair[tr], FUN = sum)
-    fc <- wls_cluster(cl$d[tr], cbind(1, cl$dt[tr]), w, cl$pair[tr])
-    err[te, 1] <- cl$d[te] - (fc$coef[1] + fc$coef[2] * cl$dt[te])
+    fc <- wls_cluster(cl$d[tr], cbind(1, cl$dt[tr], cl$db[tr]), w, cl$pair[tr])
+    err[te, 1] <- cl$d[te] - (fc$coef[1] + fc$coef[2] * cl$dt[te] + fc$coef[3] * cl$db[te])
     fq <- fit_quadratic(cl[tr, ])
-    err[te, 2] <- cl$d[te] - pred_quadratic(fq, cl$lv[te], cl$dt[te])
+    err[te, 2] <- cl$d[te] - pred_quadratic(fq, cl$lv[te], cl$dt[te], cl$db[te])
     gn <- gain_model(cl_all, setdiff(ps, p))
-    err[te, 3] <- cl$d[te] - pred_gain(cl[te, ], gn, v) - fc$coef[2] * cl$dt[te]
+    err[te, 3] <- cl$d[te] - pred_gain(cl[te, ], gn, v) - fc$coef[2] * cl$dt[te] - fc$coef[3] * cl$db[te]
   }
   w <- cl$n / ave(cl$n, cl$pair, FUN = sum)
   r <- sqrt(colSums(w * err^2, na.rm = TRUE) / sum(w))
@@ -140,7 +167,8 @@ split_half <- function(cl, n_split = 20) {
   sd(dd, na.rm = TRUE) / 2
 }
 
-analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pairs = 3, n_split = 20) {
+analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pairs = 3, n_split = 20,
+                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05) {
   x <- readRDS(f)
   if (is.null(x$pix) || !nrow(x$pix)) return(NULL)
   p <- x$pairs[x$pairs$n_sampled > 0, ]
@@ -150,7 +178,10 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
   p$doy <- as.integer(format(as.Date(p$date_a), "%j"))
   px <- x$pix
   A <- refl(px, "a"); B <- refl(px, "b")
-  cl_all <- pair_cells(px, A, B, p, bins, min_cell)
+  clear <- if (is.finite(haze_max) || is.finite(haze_abs)) haze_screen(px, A, B, haze_max, min_pass, haze_abs) else rep(TRUE, nrow(px))
+  p$clear_share <- as.numeric(tapply(clear, factor(px$pair, levels = p$pair), mean))
+  cl_all <- pair_cells(px, A, B, p, bins, min_cell, clear)
+  if (is.null(cl_all)) return(NULL)
   cl_all$combo <- p$combo[match(cl_all$pair, p$pair)]
   cl_all$area <- x$area
   rows <- list()
@@ -165,7 +196,7 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
       if (is.null(fq)) next
       se <- sqrt(diag(fq$V))
       lev <- c(0.2, 0.5, 0.8)
-      Xl <- cbind(a0 = 1, a1 = lev - 0.5, a2 = (lev - 0.5)^2, c_dt = 0)[, names(fq$coef), drop = FALSE]
+      Xl <- cbind(a0 = 1, a1 = lev - 0.5, a2 = (lev - 0.5)^2, c_dt = 0, h_db = 0)[, names(fq$coef), drop = FALSE]
       pl <- drop(Xl %*% fq$coef); spl <- sqrt(rowSums((Xl %*% fq$V) * Xl))
       gn <- gain_model(cc, unique(cc$pair))
       gse <- sapply(c("red", "nir", "swir1"), function(bd) {
@@ -175,11 +206,12 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
       cv <- loo_compare(cl, cc, v)
       rows[[length(rows) + 1]] <- data.frame(
         area = x$area, lon = x$lonlat[1], lat = x$lonlat[2], combo = cb, var = v,
-        n_pairs = length(unique(cl$pair)), n_pix = sum(cl$n), n_years = length(unique(format(as.Date(pc$date_a), "%Y"))),
+        n_pairs = length(unique(cl$pair)), n_pix = sum(cl$n), n_pairs_raw = nrow(pc),
+        clear_share = mean(pc$clear_share, na.rm = TRUE), n_years = length(unique(format(as.Date(pc$date_a), "%Y"))),
         a0 = fq$coef[["a0"]], a0_se = se[["a0"]],
         a1 = if ("a1" %in% names(fq$coef)) fq$coef[["a1"]] else NA, a1_se = if ("a1" %in% names(se)) se[["a1"]] else NA,
         a2 = if ("a2" %in% names(fq$coef)) fq$coef[["a2"]] else NA, a2_se = if ("a2" %in% names(se)) se[["a2"]] else NA,
-        c_dt = fq$coef[["c_dt"]], c_dt_se = se[["c_dt"]],
+        c_dt = fq$coef[["c_dt"]], c_dt_se = se[["c_dt"]], h_db = fq$coef[["h_db"]], h_db_se = se[["h_db"]],
         off_02 = pl[1], off_02_se = spl[1], off_05 = pl[2], off_08 = pl[3], off_08_se = spl[3],
         gain_red = gn[["red"]], gain_red_se = gse[["red"]], gain_nir = gn[["nir"]], gain_nir_se = gse[["nir"]],
         gain_swir1 = gn[["swir1"]], gain_swir1_se = gse[["swir1"]],
@@ -261,8 +293,9 @@ between_areas <- function(res, dir = "pairs", min_pairs = 5,
     r2 <- if (!is.null(m1) && m0$tau > 0) max(0, 1 - m1$tau^2 / m0$tau^2) else NA
     row <- data.frame(combo = cb, var = v, par = par, n_areas = m0$n, mean = m0$coef[[1]], mean_se = m0$se[[1]],
                       tau = m0$tau, median_se = m0$med_se, tau_over_se = m0$tau / m0$med_se, r2_covars = r2)
-    if (!is.null(m1)) for (cv in covars) {
-      row[[paste0("b_", cv)]] <- m1$coef[[cv]]; row[[paste0("z_", cv)]] <- m1$coef[[cv]] / m1$se[[cv]]
+    for (cv in covars) {
+      row[[paste0("b_", cv)]] <- if (is.null(m1)) NA else m1$coef[[cv]]
+      row[[paste0("z_", cv)]] <- if (is.null(m1)) NA else m1$coef[[cv]] / m1$se[[cv]]
     }
     out[[length(out) + 1]] <- row
   }
