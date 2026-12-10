@@ -1195,6 +1195,23 @@ not global linear coefficients. Long-term change is the priority; browning episo
   split-half SE check; between areas: DerSimonian-Laird meta-regression on air mass, |latitude|, elevation, NDVI
   level, slope; PDF of maps and level shapes). Mock-tested on the Kilpisjarvi subset (10 pairs per combination: ETM-OLI
   -0.023, L8-L9 -0.005 NDVI). The Allas files are temporary (re-extraction with snowman planned).
+- Pilot pair set (2026-12-10, release `paired-Landsat`, pairs_pilot.zip: 42 areas from the maintainer's Allas
+  extracts, pair_extract.R; analysed with pair_analyse.R in testdata/pairs_pilot_dl): QA_PIXEL "clear" pixels are
+  often hazy in one scene. Without screening ETM+ - OLI NDVI came out -0.10 (median over areas; Kilpisjarvi -0.124 vs
+  -0.029 from snowman-cube pairs): in half the ETM-OLI pairs the ETM+ blue was 1.5-37 x OLI's with NIR / SWIR equal.
+  Screening on the blue difference did not settle (offset at 0.5 on the same 22 areas -0.111 none, -0.059 |db| <
+  0.05, -0.053 < 0.03, -0.041 < 0.015, -0.031 < 0.008): haze is a continuum. Regressing the NDVI difference on the
+  blue difference gave the same slope in every combination incl. the L8-L9 placebo (-2.1..-2.3 NDVI per unit blue),
+  so pair_analyse.R now has a haze covariate h * db (db = blue difference, reflectance; cells pair x level bin x db
+  bin) and drops only |db| > 0.05 (keeps 72-90 % of pixels). Results (NDVI, areas with >= 5 pairs; mean over areas,
+  tau = between-area SD beyond the SEs): ETM - OLI a0 -0.031 (SE 0.002, tau 0.007 = median SE: no detectable
+  between-area variation; level shape -0.020 / -0.030 / -0.009 at NDVI 0.2 / 0.5 / 0.8, a2 +0.14), late ETM (ETMd) -
+  OLI -0.029 (tau 0.022, elevation z 4.9), ETM - TM +0.019 (tau 0.003: universal), L8 - L9 +0.002 (placebo ok); NIRv
+  ETM - OLI about -0.014, ETM - TM +0.006. So the ETM+ / TM offsets look close to universal once haze is accounted for,
+  and earlier site-specific differences (e.g. Toolik -0.06) may partly be residual haze. Band-gain model predicted
+  held-out pairs worse than the quadratic (ETM-OLI RMSE 0.040 vs 0.027). Svalbard areas (adventdalen, pyramiden) have
+  only OLI pairs: there the pooled prior is the only information. ruska's own pair fit (sensor_pair_data /
+  pair_offsets) has no haze term yet.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
