@@ -70,6 +70,31 @@ pilot_areas <- function(study_areas, n = 30,
   unique(c(intersect(include, study_areas$name), pick))
 }
 
+# Elevation, slope and aspect on the Landsat grid. ALOSDEM.tif (30 m, larger than the area) is used as
+# before; if the area has none, dem10.tif (10 m) in the same folder is averaged to a 30 m grid aligned
+# with the Landsat template (extended by `margin` cells so that slope and aspect are defined at the edges)
+# before slope and aspect are computed, so they describe 30 m terrain like ALOSDEM's.
+area_terrain <- function(areaid, tmpl, margin = 3) {
+  f_alos <- paste0(dem_dir, areaid, "/ALOSDEM.tif")
+  dem <- tryCatch(rast(f_alos), error = function(e) NULL)
+  if (!is.null(dem)) {
+    ter <- c(dem, terrain(dem, v = c("slope", "aspect"), unit = "degrees"))
+    return(list(terrain = resample(ter, tmpl, method = "bilinear"), source = "ALOSDEM"))
+  }
+  f10 <- paste0(dem_dir, areaid, "/dem10.tif")
+  dem10 <- tryCatch(rast(f10), error = function(e) NULL)
+  if (is.null(dem10)) stop("no ALOSDEM.tif or dem10.tif for ", areaid)
+  big <- extend(rast(tmpl), margin)                     # 30 m grid aligned with the Landsat pixels
+  dem30 <- if (same.crs(dem10, big)) {
+    resample(crop(dem10, ext(big), snap = "out"), big, method = "average")
+  } else {
+    project(dem10, big, method = "average")
+  }
+  names(dem30) <- "elev"
+  ter <- c(dem30, terrain(dem30, v = c("slope", "aspect"), unit = "degrees"))
+  list(terrain = crop(ter, tmpl), source = "dem10")
+}
+
 read_scene <- function(areaid, file) {
   r <- rast(paste0(landsat_dir, "landsat_", areaid, "/", file))
   names(r) <- sub("_max$", "", names(r))
@@ -132,9 +157,8 @@ extract_area <- function(areaid, lonlat, out_dir, max_days = 3, max_pairs = 40, 
 
   # template grid and terrain (DEM is larger: resampled to the Landsat grid)
   tmpl <- read_scene(areaid, p$file_a[1])[[1]]
-  dem <- rast(paste0(dem_dir, areaid, "/ALOSDEM.tif"))
-  ter <- c(dem, terrain(dem, v = c("slope", "aspect"), unit = "degrees"))
-  ter <- resample(ter, tmpl, method = "bilinear")
+  dm <- area_terrain(areaid, tmpl)
+  ter <- dm$terrain
   tv <- values(ter, mat = TRUE)
   colnames(tv) <- c("elev", "slope", "aspect")
 
@@ -172,7 +196,7 @@ extract_area <- function(areaid, lonlat, out_dir, max_days = 3, max_pairs = 40, 
             "fill_proportion", "cloud_proportion")
   out <- list(area = areaid, lonlat = lonlat, crs = crs(tmpl), ext = as.vector(ext(tmpl)),
               nrow = nrow(tmpl), ncol = ncol(tmpl), scenes = s[, intersect(keep, names(s))],
-              pairs = p, pix = pix, dn_scale = c(mult = 2.75e-5, add = -0.2),
+              pairs = p, pix = pix, dn_scale = c(mult = 2.75e-5, add = -0.2), dem_source = dm$source,
               settings = list(max_days = max_days, max_pairs = max_pairs, n_pix = n_pix, min_pix = min_pix,
                               min_q = min_q, clear_codes = clear_codes, seed = seed),
               made = Sys.time())
@@ -197,7 +221,7 @@ run_pair_extract <- function(areas, study_areas, out_dir = "pairs", workers = 1,
     on.exit(future::plan(future::sequential), add = TRUE)
     res <- future.apply::future_lapply(areas, one, future.seed = TRUE,
                                        future.globals = structure(TRUE, add = c("extract_area", "select_pairs",
-                                         "read_scene", "scene_values", "sensor_class", "sun_position",
+                                         "read_scene", "scene_values", "sensor_class", "sun_position", "area_terrain",
                                          "band_map", "clear_codes", "bands", "landsat_dir", "dem_dir")),
                                        future.packages = c("terra", "aws.s3"))
   } else {
