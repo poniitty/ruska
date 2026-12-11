@@ -1,0 +1,489 @@
+# pair_sample.R: near-coincident Landsat scene pairs of different sensors at sampled points worldwide,
+# read straight from the Microsoft Planetary Computer (Landsat Collection 2 Level-2), for the global
+# sensor-offset prior of ruska. Only the scenes of candidate pairs are read, and only a small chip
+# (default 5 x 5 km) of each; nothing else is downloaded.
+#
+# Output: one <point_id>.rds per point in the same structure as inst/scripts/pair_extract.R (so
+# pair_analyse.R runs on it unchanged) plus the atmospheric QA values of both scenes per pixel
+# (OLI qa_aerosol; TM / ETM+ atmos_opacity and cloud_qa; atran for all) and per-pair geometry.
+#
+# Workflow (interactive, RStudio on Roihu / Puhti):
+#   source("pair_sample.R")
+#   pts <- sample_pair_points(n = 200, file = "pair_points.csv", workers = 4)   # step 1 (resumable)
+#   res <- run_pair_sampling(pts, out_dir = "pairs_global", workers = 4)       # steps 2-5 (resumable)
+#   # then pair_analyse.R on out_dir
+#
+# Needs: terra, sf, rstac (as snowman), future.apply for workers > 1. GDAL signs the Planetary Computer
+# URLs itself (/vsicurl?pc_url_signing=yes&pc_collection=...), as in snowman.
+#
+# All network access goes through ps_search(), ps_read() and ps_point_value(): they are the only
+# functions that touch the Planetary Computer.
+
+suppressPackageStartupMessages({
+  library(terra)
+  library(sf)
+})
+
+ps_stac_url <- "https://planetarycomputer.microsoft.com/api/stac/v1/"
+ps_band_assets <- c(blue = "blue", green = "green", red = "red", nir = "nir08", swir1 = "swir16", swir2 = "swir22")
+ps_qa_assets <- c(qa = "qa_pixel", radsat = "qa_radsat")
+ps_atm_assets <- c(qaer = "qa_aerosol", opac = "atmos_opacity", cqa = "cloud_qa", atran = "atran")
+ps_clear_codes <- c(5440L, 21824L)   # clear land, low cloud / shadow / snow (/ cirrus) confidence
+ps_sat_map <- c("landsat-4" = "LT04", "landsat-5" = "LT05", "landsat-7" = "LE07",
+                "landsat-8" = "LC08", "landsat-9" = "LC09")
+
+# ---------------------------------------------------------------------------------------------------
+# network layer (the only functions that contact the Planetary Computer)
+# ---------------------------------------------------------------------------------------------------
+
+ps_gdal_setup <- function() {
+  Sys.setenv(GDAL_HTTP_MAX_RETRY = "10", GDAL_HTTP_RETRY_DELAY = "5",
+             GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS = ".tif,.TIF",
+             VSI_CACHE = "TRUE")
+}
+
+ps_retry <- function(fun, max_retries = 6, label = "request") {
+  for (i in seq_len(max_retries)) {
+    res <- try(fun(), silent = TRUE)
+    if (!inherits(res, "try-error")) return(res)
+    if (i == max_retries) stop(label, " failed after ", max_retries, " attempts: ", as.character(res))
+    Sys.sleep(min(300, 10 * 2^(i - 1)) * stats::runif(1, 0.75, 1.25))
+  }
+}
+
+# STAC search; returns a list of features (all pages)
+ps_search <- function(collection, bbox, start = "1982-01-01", end = Sys.Date(), limit = 1000) {
+  dt <- paste0(format(as.Date(start), "%Y-%m-%d"), "T00:00:00Z/", format(as.Date(end), "%Y-%m-%d"), "T23:59:59Z")
+  it <- ps_retry(function() {
+    rstac::stac(ps_stac_url) |>
+      rstac::stac_search(collections = collection, bbox = as.numeric(bbox), datetime = dt, limit = limit) |>
+      rstac::get_request() |>
+      rstac::items_fetch(progress = FALSE)
+  }, label = paste("STAC search", collection))
+  it$features
+}
+
+ps_vsi <- function(href, collection) {
+  paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href)
+}
+
+# read assets of one feature onto the template grid; returns a matrix (cells x assets), NA where the
+# feature has no such asset
+ps_read <- function(feature, assets, template, collection = "landsat-c2-l2", method = "near",
+                    max_retries = 4) {
+  out <- matrix(NA_real_, ncell(template), length(assets), dimnames = list(NULL, names(assets)))
+  have <- names(feature$assets)
+  for (k in seq_along(assets)) {
+    a <- assets[[k]]
+    if (!a %in% have) next
+    u <- ps_vsi(feature$assets[[a]]$href, collection)
+    v <- ps_retry(function() {
+      r <- rast(u)
+      cut <- ext(project(as.polygons(ext(template), crs = crs(template)), crs(r))) + 2 * res(r)[1]
+      r <- crop(r, cut, snap = "out")
+      values(project(r, template, method = method), mat = FALSE)
+    }, max_retries = max_retries, label = paste("read", a))
+    out[, k] <- v
+  }
+  out
+}
+
+# value of a raster asset at a lon / lat point (first feature that covers it)
+ps_point_value <- function(collection, asset, lon, lat) {
+  f <- ps_search(collection, c(lon, lat, lon, lat) + c(-1e-4, -1e-4, 1e-4, 1e-4), "2000-01-01", Sys.Date(), limit = 10)
+  if (!length(f)) return(NA_real_)
+  for (ft in f) {
+    if (!asset %in% names(ft$assets)) next
+    v <- ps_retry(function() {
+      r <- rast(ps_vsi(ft$assets[[asset]]$href, collection))
+      p <- project(vect(cbind(lon, lat), crs = "EPSG:4326"), crs(r))
+      extract(r, p)[1, 2]
+    }, label = paste("point", collection))
+    if (!is.na(v)) return(as.numeric(v))
+  }
+  NA_real_
+}
+
+# ---------------------------------------------------------------------------------------------------
+# step 1: points where pairs can exist
+# ---------------------------------------------------------------------------------------------------
+
+# rough treeline elevation (m) by absolute latitude, for the "target domain" (open natural landscapes
+# above the treeline, tundra); only used to stratify the sample
+treeline_m <- function(alat) approx(c(0, 20, 45, 60, 68, 90), c(3800, 3800, 2000, 600, 0, 0), xout = alat, rule = 2)$y
+
+# ESA WorldCover classes: 10 tree, 20 shrub, 30 grass, 40 crop, 50 built, 60 bare / sparse, 70 snow / ice,
+# 80 water, 90 wetland, 95 mangrove, 100 moss / lichen
+point_domain <- function(wc, elev, lat) {
+  open <- wc %in% c(20, 30, 60, 90, 100)
+  ifelse(is.na(wc) | wc %in% c(50, 70, 80), "excluded",
+         ifelse(open & (abs(lat) >= 60 | (!is.na(elev) & elev >= treeline_m(abs(lat)) - 300)), "target", "other"))
+}
+
+# Mountain regions (rough boxes, lon1, lon2, lat1, lat2) for the second candidate stream: uniform random
+# points almost never fall above the treeline at low latitudes, so part of the candidates are drawn
+# inside these boxes; they are used for the target domain only. Edit freely.
+mountain_boxes <- data.frame(
+  name = c("Andes north", "Andes central", "Andes south", "East African highlands", "Ethiopian highlands",
+           "Himalaya-Tibet", "Pamir-Tien Shan", "New Guinea", "Mexican highlands", "Rockies", "Alps",
+           "Caucasus", "Atlas", "Drakensberg-Lesotho", "Southern Alps NZ"),
+  lon1 = c(-80, -72, -73, 29, 36, 75, 68, 136, -104, -115, 6, 40, -8, 27, 168),
+  lon2 = c(-70, -64, -68, 38, 42, 100, 82, 148, -96, -104, 14, 48, -3, 31, 172),
+  lat1 = c(-15, -28, -42, -10, 6, 27, 37, -7, 17, 36, 45.5, 41, 30, -31, -45),
+  lat2 = c(8, -15, -28, 2, 15, 37, 44, -3, 21, 45, 47.5, 44, 34, -28, -42))
+
+candidate_stream <- function(n, lat_range, mountain_share, boxes = mountain_boxes) {
+  zr <- sin(lat_range * pi / 180)
+  lat <- asin(zr[1] + stats::runif(n) * diff(zr)) * 180 / pi
+  lon <- stats::runif(n, -180, 180)
+  src <- rep("uniform", n)
+  m <- stats::runif(n) < mountain_share
+  if (any(m)) {
+    w <- (boxes$lon2 - boxes$lon1) * abs(sin(boxes$lat2 * pi / 180) - sin(boxes$lat1 * pi / 180))
+    b <- sample.int(nrow(boxes), sum(m), replace = TRUE, prob = w)
+    lon[m] <- stats::runif(sum(m), boxes$lon1[b], boxes$lon2[b])
+    z1 <- sin(boxes$lat1[b] * pi / 180); z2 <- sin(boxes$lat2[b] * pi / 180)
+    lat[m] <- asin(z1 + stats::runif(sum(m)) * (z2 - z1)) * 180 / pi
+    src[m] <- "mountain"
+  }
+  data.frame(lon = lon, lat = lat, source = src)
+}
+
+characterise_point <- function(lon, lat, path_years = c("2014-01-01", "2015-12-31")) {
+  ps_gdal_setup()
+  wc <- tryCatch(ps_point_value("esa-worldcover", "map", lon, lat), error = function(e) NA_real_)
+  row <- data.frame(lon = lon, lat = lat, worldcover = wc, elev = NA_real_, n_paths = NA_integer_)
+  if (is.na(wc) || wc %in% c(70, 80)) return(row)
+  row$elev <- tryCatch(ps_point_value("cop-dem-glo-30", "data", lon, lat), error = function(e) NA_real_)
+  f <- tryCatch(ps_search("landsat-c2-l2", c(lon, lat, lon, lat) + c(-1e-4, -1e-4, 1e-4, 1e-4),
+                          path_years[1], path_years[2], limit = 200), error = function(e) NULL)
+  if (!is.null(f)) {
+    paths <- vapply(f, function(x) as.integer(x$properties$`landsat:wrs_path`), integer(1))
+    row$n_paths <- length(unique(paths))
+  }
+  row
+}
+
+# Draws random points (uniform on the sphere between lat_range, plus a share mountain_share inside the
+# mountain_boxes for the target domain), characterises them (WorldCover
+# class, elevation, number of WRS paths covering the point) and selects n points: target_share in the
+# target domain, the rest elsewhere, each spread evenly over the absolute-latitude bands (unfilled band
+# quotas go to the others). Only points covered by >= min_paths WRS paths are kept (pairs of different
+# sensors <= 3 days apart need two adjacent paths). Candidates are appended to `file` as they are
+# characterised, so the function can be stopped and rerun.
+sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30, 45, 60, 70, 90),
+                               lat_range = c(-56, 83), min_paths = 2, max_candidates = 8000, batch = 50,
+                               mountain_share = 0.3, file = "pair_points_candidates.csv", seed = 1,
+                               workers = 1) {
+  cand <- if (file.exists(file)) read.csv(file) else NULL
+  set.seed(seed)
+  # the candidate stream is reproducible: draw all positions up front, continue where the file ends
+  cs <- candidate_stream(max_candidates, lat_range, mountain_share)
+  lat_all <- cs$lat; lon_all <- cs$lon
+  done <- if (is.null(cand)) 0 else nrow(cand)
+  usable <- function(cand) {
+    ok <- cand[cand$domain != "excluded" & !is.na(cand$n_paths) & cand$n_paths >= min_paths, ]
+    ok[ok$domain == "target" | ok$source == "uniform", ]   # mountain-stream points only for the target domain
+  }
+  quota <- function(cand) {
+    if (is.null(cand)) return(FALSE)
+    ok <- usable(cand)
+    ok$band <- cut(abs(ok$lat), bands, include.lowest = TRUE)
+    nt <- round(n * target_share)
+    tb <- table(factor(ok$band[ok$domain == "target"], levels = levels(ok$band)))
+    ob <- table(factor(ok$band[ok$domain == "other"], levels = levels(ok$band)))
+    sum(pmin(tb, ceiling(nt / length(tb)) + 2)) >= nt && sum(pmin(ob, ceiling((n - nt) / length(ob)) + 2)) >= n - nt
+  }
+  if (workers > 1) {
+    future::plan(future::multisession, workers = workers)
+    on.exit(future::plan(future::sequential), add = TRUE)
+  }
+  while (done < max_candidates && !quota(cand)) {
+    idx <- (done + 1):min(done + batch, max_candidates)
+    one <- function(i) tryCatch(characterise_point(lon_all[i], lat_all[i]),
+                                error = function(e) data.frame(lon = lon_all[i], lat = lat_all[i], worldcover = NA,
+                                                               elev = NA, n_paths = NA))
+    rows <- if (workers > 1) future.apply::future_lapply(idx, one, future.seed = TRUE,
+                                                         future.globals = structure(TRUE, add = ls(globalenv())),
+                                                         future.packages = c("terra", "sf"))
+            else lapply(idx, one)
+    rows <- do.call(rbind, rows)
+    rows$cand <- idx
+    rows$source <- cs$source[idx]
+    rows$domain <- point_domain(rows$worldcover, rows$elev, rows$lat)
+    write.table(rows, file, sep = ",", row.names = FALSE, col.names = !file.exists(file), append = file.exists(file))
+    cand <- rbind(cand, rows)
+    done <- max(idx)
+    u <- usable(cand)
+    message(sprintf("%d candidates: %d land, %d usable (target %d, other %d)", done,
+                    sum(!is.na(cand$worldcover) & cand$worldcover != 80), nrow(u),
+                    sum(u$domain == "target"), sum(u$domain == "other")))
+  }
+  select_pair_points(usable(cand), n, target_share, bands, min_paths, seed)
+}
+
+select_pair_points <- function(cand, n, target_share, bands, min_paths, seed = 1) {
+  set.seed(seed)
+  ok <- cand[cand$domain != "excluded" & !is.na(cand$n_paths) & cand$n_paths >= min_paths, ]
+  ok$band <- cut(abs(ok$lat), bands, include.lowest = TRUE)
+  pick <- function(d, m) {
+    if (!nrow(d) || m <= 0) return(d[0, ])
+    sp <- split(d, d$band, drop = TRUE)
+    q <- setNames(rep(0, length(sp)), names(sp)); left <- m
+    while (left > 0) {                                   # even quotas, the rest to bands that have more
+      room <- vapply(names(sp), function(b) nrow(sp[[b]]) - q[[b]], numeric(1))
+      if (!any(room > 0)) break
+      give <- names(room)[room > 0]
+      add <- pmin(room[give], max(1, floor(left / length(give))))
+      add <- add[seq_len(min(length(add), left))]
+      q[names(add)] <- q[names(add)] + add; left <- m - sum(q)
+    }
+    do.call(rbind, lapply(names(sp), function(b) sp[[b]][sample.int(nrow(sp[[b]]), q[[b]]), , drop = FALSE]))
+  }
+  nt <- round(n * target_share)
+  tg <- pick(ok[ok$domain == "target", ], nt)
+  ot <- pick(ok[ok$domain == "other", ], n - nrow(tg))
+  out <- rbind(tg, ot)
+  out$point_id <- sprintf("p%05d", out$cand)
+  rownames(out) <- NULL
+  out[, intersect(c("point_id", "lon", "lat", "worldcover", "elev", "n_paths", "domain", "band", "source"), names(out))]
+}
+
+# ---------------------------------------------------------------------------------------------------
+# steps 2-4: candidates, chips, terrain
+# ---------------------------------------------------------------------------------------------------
+
+sensor_class <- function(satid, date) {
+  out <- rep(NA_character_, length(satid))
+  out[satid %in% c("LT04", "LT05")] <- "TM"
+  out[satid == "LE07"] <- ifelse(date[satid == "LE07"] >= as.Date("2020-01-01"), "ETMd", "ETM")
+  out[satid == "LC08"] <- "OLI8"
+  out[satid == "LC09"] <- "OLI9"
+  out
+}
+
+# 30 m chip grid in the point's UTM zone, aligned with the Landsat Collection 2 pixel grid
+chip_template <- function(lon, lat, size = 5000, reso = 30, origin = c(15, 15)) {
+  zone <- floor((lon + 180) / 6) + 1
+  epsg <- (if (lat >= 0) 32600 else 32700) + zone
+  xy <- sf::st_coordinates(sf::st_transform(sf::st_sfc(sf::st_point(c(lon, lat)), crs = 4326), epsg))
+  h <- size / 2
+  snap_down <- function(v, o) floor((v - o) / reso) * reso + o
+  snap_up <- function(v, o) ceiling((v - o) / reso) * reso + o
+  e <- c(snap_down(xy[1] - h, origin[1]), snap_up(xy[1] + h, origin[1]),
+         snap_down(xy[2] - h, origin[2]), snap_up(xy[2] + h, origin[2]))
+  rast(ext(e), resolution = reso, crs = paste0("EPSG:", epsg))
+}
+
+template_bbox_ll <- function(template) {
+  as.vector(ext(project(as.polygons(ext(template), crs = crs(template)), "EPSG:4326")))[c(1, 3, 2, 4)]
+}
+
+feature_table <- function(features) {
+  g <- function(x, k) { v <- x$properties[[k]]; if (is.null(v) || !length(v)) NA else v[[1]] }
+  if (!length(features)) return(NULL)
+  d <- data.frame(
+    id = vapply(features, function(x) as.character(x$id), character(1)),
+    satid = unname(ps_sat_map[vapply(features, function(x) as.character(g(x, "platform")), character(1))]),
+    path = vapply(features, function(x) as.integer(g(x, "landsat:wrs_path")), integer(1)),
+    row = vapply(features, function(x) as.integer(g(x, "landsat:wrs_row")), integer(1)),
+    datetime = vapply(features, function(x) as.character(g(x, "datetime")), character(1)),
+    cloud = vapply(features, function(x) as.numeric(g(x, "eo:cloud_cover")), numeric(1)),
+    sun_elev = vapply(features, function(x) as.numeric(g(x, "view:sun_elevation")), numeric(1)),
+    sun_az = vapply(features, function(x) as.numeric(g(x, "view:sun_azimuth")), numeric(1)),
+    off_nadir = vapply(features, function(x) as.numeric(g(x, "view:off_nadir")), numeric(1)),
+    tier = vapply(features, function(x) as.character(g(x, "landsat:collection_category")), character(1)),
+    stringsAsFactors = FALSE)
+  d$date <- as.Date(substr(d$datetime, 1, 10))
+  d$time_utc <- as.POSIXct(substr(gsub("T", " ", d$datetime), 1, 19), tz = "UTC")
+  d$class <- sensor_class(d$satid, d$date)
+  d$acq <- paste(d$satid, sprintf("%03d", d$path), format(d$date, "%Y%m%d"), sep = "_")   # one overpass
+  d$feature <- seq_along(features)
+  d
+}
+
+# acquisitions (satellite, path, date; rows of one overpass merged) and their pair candidates
+find_pair_candidates <- function(scenes, max_days = 3, max_pairs = 40, max_cloud = 80, min_sun = 10,
+                                 try_factor = 3) {
+  s <- scenes[!is.na(scenes$class) & (is.na(scenes$cloud) | scenes$cloud <= max_cloud) &
+                (is.na(scenes$sun_elev) | scenes$sun_elev >= min_sun), ]
+  if (!nrow(s)) return(NULL)
+  a <- do.call(rbind, lapply(split(s, s$acq), function(x)
+    data.frame(acq = x$acq[1], class = x$class[1], date = x$date[1], cloud = min(x$cloud, na.rm = FALSE),
+               path = x$path[1])))
+  a$q <- 1 - ifelse(is.na(a$cloud), 50, a$cloud) / 100
+  d <- as.numeric(a$date)
+  m <- abs(outer(d, d, "-")) <= max_days & outer(a$class, a$class, "!=")
+  m[lower.tri(m, diag = TRUE)] <- FALSE
+  w <- which(m, arr.ind = TRUE)
+  if (!nrow(w)) return(NULL)
+  flip <- a$class[w[, 1]] > a$class[w[, 2]]
+  ia <- ifelse(flip, w[, 2], w[, 1]); ib <- ifelse(flip, w[, 1], w[, 2])
+  p <- data.frame(acq_a = a$acq[ia], acq_b = a$acq[ib], class_a = a$class[ia], class_b = a$class[ib],
+                  date_a = a$date[ia], date_b = a$date[ib], path_a = a$path[ia], path_b = a$path[ib],
+                  q = pmin(a$q[ia], a$q[ib]), stringsAsFactors = FALSE)
+  p$combo <- paste(p$class_a, p$class_b, sep = "-")
+  p$year <- as.integer(format(p$date_a, "%Y"))
+  out <- lapply(split(p, p$combo), function(x) {
+    x <- x[order(x$year, -x$q), ]
+    x$rank <- ave(x$q, x$year, FUN = seq_along)
+    x <- x[order(x$rank, -x$q), ]
+    head(x, try_factor * max_pairs)
+  })
+  p <- do.call(rbind, out)
+  rownames(p) <- NULL
+  p
+}
+
+# one acquisition on the chip grid: its rows merged (first non-NA value)
+read_acquisition <- function(features, scenes, acq, assets, template) {
+  rows <- scenes$feature[scenes$acq == acq]
+  v <- NULL
+  for (k in rows) {
+    x <- ps_read(features[[k]], assets, template)
+    if (is.null(v)) v <- x else { na <- is.na(v[, 1]); v[na, ] <- x[na, ] }
+    if (!anyNA(v[, 1])) break
+  }
+  v
+}
+
+# elevation, slope, aspect from the Copernicus 30 m DEM on the chip grid (terrain from an extended
+# grid, so slope and aspect are defined at the chip edges)
+chip_terrain <- function(template, margin = 3) {
+  big <- extend(rast(template), margin)
+  f <- ps_search("cop-dem-glo-30", template_bbox_ll(big), "2000-01-01", Sys.Date(), limit = 20)
+  if (!length(f)) return(NULL)
+  dem <- NULL
+  for (ft in f) {
+    v <- ps_read(ft, c(elev = "data"), big, collection = "cop-dem-glo-30", method = "bilinear")
+    if (is.null(dem)) dem <- v[, 1] else { na <- is.na(dem); dem[na] <- v[na, 1] }
+  }
+  r <- rast(big, vals = dem); names(r) <- "elev"
+  ter <- c(r, terrain(r, v = c("slope", "aspect"), unit = "degrees"))
+  values(crop(ter, template), mat = TRUE)
+}
+
+# ---------------------------------------------------------------------------------------------------
+# step 5: one point
+# ---------------------------------------------------------------------------------------------------
+
+sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3, max_pairs = 40,
+                         n_pix = 1000, min_pix = 200, max_cloud = 80, min_sun = 10, seed = 1,
+                         start = "1982-01-01", end = Sys.Date(), atm = TRUE) {
+  f_out <- file.path(out_dir, paste0(point_id, ".rds"))
+  if (file.exists(f_out)) return(data.frame(area = point_id, status = "exists"))
+  t0 <- Sys.time()
+  ps_gdal_setup()
+  set.seed(seed)
+  tmpl <- chip_template(lon, lat, size)
+  feats <- ps_search("landsat-c2-l2", template_bbox_ll(tmpl), start, end)
+  sc <- feature_table(feats)
+  if (is.null(sc)) return(data.frame(area = point_id, status = "no scenes"))
+  p <- find_pair_candidates(sc, max_days, max_pairs, max_cloud, min_sun)
+  if (is.null(p)) return(data.frame(area = point_id, status = "no pairs", n_scenes = nrow(sc)))
+
+  tv <- tryCatch(chip_terrain(tmpl), error = function(e) NULL)
+  if (is.null(tv)) tv <- matrix(NA_real_, ncell(tmpl), 3, dimnames = list(NULL, c("elev", "slope", "aspect")))
+
+  assets <- c(ps_band_assets, ps_qa_assets, if (atm) ps_atm_assets)
+  bands <- names(ps_band_assets)
+  pix <- vector("list", nrow(p))
+  p$pair <- seq_len(nrow(p)); p$n_clear <- NA_integer_; p$n_sampled <- 0L; p$error <- NA_character_
+  done <- setNames(integer(length(unique(p$combo))), unique(p$combo))
+  cache <- new.env()                   # an acquisition can be part of several pairs
+  get_acq <- function(acq) {
+    if (is.null(cache[[acq]])) assign(acq, read_acquisition(feats, sc, acq, assets, tmpl), envir = cache)
+    cache[[acq]]
+  }
+  for (k in seq_len(nrow(p))) {
+    if (done[p$combo[k]] >= max_pairs) next
+    res <- tryCatch({
+      va <- get_acq(p$acq_a[k]); vb <- get_acq(p$acq_b[k])
+      okb <- function(v) rowSums(v[, bands, drop = FALSE] > 0 & v[, bands, drop = FALSE] < 65535, na.rm = TRUE) == 6
+      ok <- va[, "qa"] %in% ps_clear_codes & vb[, "qa"] %in% ps_clear_codes &
+        (is.na(va[, "radsat"]) | va[, "radsat"] == 0) & (is.na(vb[, "radsat"]) | vb[, "radsat"] == 0) &
+        okb(va) & okb(vb)
+      ok[is.na(ok)] <- FALSE
+      idx <- which(ok)
+      p$n_clear[k] <- length(idx)
+      if (length(idx) >= min_pix) {
+        if (length(idx) > n_pix) idx <- sort(sample(idx, n_pix))
+        a <- va[idx, , drop = FALSE]; b <- vb[idx, , drop = FALSE]
+        storage.mode(a) <- "integer"; storage.mode(b) <- "integer"
+        cols <- c(bands, if (atm) names(ps_atm_assets))
+        a <- a[, cols, drop = FALSE]; b <- b[, cols, drop = FALSE]
+        colnames(a) <- paste0("a_", cols); colnames(b) <- paste0("b_", cols)
+        p$n_sampled[k] <- length(idx)
+        data.frame(pair = k, cell = idx, round(tv[idx, , drop = FALSE], 1), a, b)
+      } else NULL
+    }, error = function(e) { p$error[k] <<- conditionMessage(e); NULL })
+    pix[[k]] <- res
+    if (!is.null(res)) done[p$combo[k]] <- done[p$combo[k]] + 1L
+    # free cached acquisitions no later candidate needs
+    later <- if (k < nrow(p)) unique(c(p$acq_a[(k + 1):nrow(p)], p$acq_b[(k + 1):nrow(p)])) else character(0)
+    rm(list = setdiff(ls(cache), later), envir = cache)
+  }
+  p <- p[!is.na(p$n_clear) | !is.na(p$error), ]
+  pix <- do.call(rbind, pix)
+
+  # per-pair geometry: sun elevation difference, view side (path of a minus path of b)
+  first <- function(acq, col) sc[[col]][match(acq, sc$acq)]
+  p$sun_a <- first(p$acq_a, "sun_elev"); p$sun_b <- first(p$acq_b, "sun_elev")
+  p$dsun <- p$sun_a - p$sun_b
+  p$dpath <- p$path_a - p$path_b
+  # pair_analyse.R / pair_extract.R names
+  p$file_a <- p$acq_a; p$file_b <- p$acq_b
+  scenes <- sc[sc$acq %in% c(p$acq_a, p$acq_b), ]
+  scenes$file <- scenes$acq
+  scenes <- scenes[!duplicated(scenes$acq), setdiff(names(scenes), "feature")]
+
+  out <- list(area = point_id, lonlat = c(lon, lat), crs = crs(tmpl), ext = as.vector(ext(tmpl)),
+              nrow = nrow(tmpl), ncol = ncol(tmpl), scenes = scenes, pairs = p, pix = pix,
+              dn_scale = c(mult = 2.75e-5, add = -0.2), dem_source = "cop-dem-glo-30",
+              atm_assets = if (atm) ps_atm_assets else NULL,
+              atm_scale = c(opac = 0.001, atran = 1e-4),
+              settings = list(size = size, max_days = max_days, max_pairs = max_pairs, n_pix = n_pix,
+                              min_pix = min_pix, max_cloud = max_cloud, min_sun = min_sun,
+                              clear_codes = ps_clear_codes, seed = seed, source = "planetary-computer"),
+              made = Sys.time())
+  saveRDS(out, f_out)
+  tab <- table(p$combo[p$n_sampled > 0])
+  data.frame(area = point_id, status = "ok", n_scenes = nrow(sc), n_pairs = sum(p$n_sampled > 0),
+             combos = paste(names(tab), tab, sep = ":", collapse = " "), errors = sum(!is.na(p$error)),
+             minutes = round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1))
+}
+
+# points: data frame with point_id, lon, lat (e.g. from sample_pair_points()); script: this file, sourced
+# by the workers
+run_pair_sampling <- function(points, out_dir = "pairs_global", workers = 1, script = NULL, ...) {
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  if (is.null(script)) script <- ps_script_path
+  args <- list(...)
+  one <- function(i) {
+    pt <- points[i, ]
+    r <- tryCatch(do.call(sample_point, c(list(pt$point_id, pt$lon, pt$lat, out_dir), args)),
+                  error = function(e) data.frame(area = pt$point_id, status = conditionMessage(e)))
+    r
+  }
+  if (workers > 1) {
+    future::plan(future::multisession, workers = workers)
+    on.exit(future::plan(future::sequential), add = TRUE)
+    res <- future.apply::future_lapply(seq_len(nrow(points)), function(i) {
+      source(script, local = TRUE)
+      pt <- points[i, ]
+      tryCatch(do.call(sample_point, c(list(pt$point_id, pt$lon, pt$lat, out_dir), args)),
+               error = function(e) data.frame(area = pt$point_id, status = conditionMessage(e)))
+    }, future.seed = TRUE, future.globals = list(points = points, out_dir = out_dir, args = args, script = script))
+  } else {
+    res <- lapply(seq_len(nrow(points)), function(i) {
+      r <- one(i); message(points$point_id[i], ": ", r$status, if (!is.null(r$n_pairs)) paste0(", ", r$n_pairs, " pairs")); r
+    })
+  }
+  cols <- c("area", "status", "n_scenes", "n_pairs", "combos", "errors", "minutes")
+  res <- do.call(rbind, lapply(res, function(r) { r[setdiff(cols, names(r))] <- NA; r[, cols] }))
+  f_log <- file.path(out_dir, "pair_sampling_log.csv")
+  write.table(res, f_log, sep = ",", row.names = FALSE, col.names = !file.exists(f_log), append = file.exists(f_log))
+  res
+}
+
+ps_script_path <- tryCatch(normalizePath(sys.frame(1)$ofile), error = function(e) NULL)
