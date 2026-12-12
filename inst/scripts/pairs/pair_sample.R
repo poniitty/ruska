@@ -42,24 +42,28 @@ ps_gdal_setup <- function() {
              VSI_CACHE = "TRUE")
 }
 
-ps_retry <- function(fun, max_retries = 6, label = "request") {
+# retries: getOption("ps.retries", 6) attempts, waits from getOption("ps.wait", 10) s doubling; the point
+# characterisation sets 2 attempts and 2 s, so that a request that always fails costs seconds, not minutes
+ps_retry <- function(fun, max_retries = getOption("ps.retries", 6), label = "request") {
+  base <- getOption("ps.wait", 10)
   for (i in seq_len(max_retries)) {
     res <- try(fun(), silent = TRUE)
     if (!inherits(res, "try-error")) return(res)
-    if (i == max_retries) stop(label, " failed after ", max_retries, " attempts: ", as.character(res))
-    Sys.sleep(min(300, 10 * 2^(i - 1)) * stats::runif(1, 0.75, 1.25))
+    if (i == max_retries) stop(label, " failed after ", max_retries, " attempts: ", trimws(as.character(res)))
+    Sys.sleep(min(300, base * 2^(i - 1)) * stats::runif(1, 0.75, 1.25))
   }
 }
 
 # STAC search; returns a list of features (all pages)
-ps_search <- function(collection, bbox, start = "1982-01-01", end = Sys.Date(), limit = 1000) {
+ps_search <- function(collection, bbox, start = "1982-01-01", end = Sys.Date(), limit = 1000,
+                      max_retries = getOption("ps.retries", 6)) {
   dt <- paste0(format(as.Date(start), "%Y-%m-%d"), "T00:00:00Z/", format(as.Date(end), "%Y-%m-%d"), "T23:59:59Z")
   it <- ps_retry(function() {
     rstac::stac(ps_stac_url) |>
       rstac::stac_search(collections = collection, bbox = as.numeric(bbox), datetime = dt, limit = limit) |>
       rstac::get_request() |>
       rstac::items_fetch(progress = FALSE)
-  }, label = paste("STAC search", collection))
+  }, max_retries = max_retries, label = paste("STAC search", collection))
   it$features
 }
 
@@ -70,7 +74,7 @@ ps_vsi <- function(href, collection) {
 # read assets of one feature onto the template grid; returns a matrix (cells x assets), NA where the
 # feature has no such asset
 ps_read <- function(feature, assets, template, collection = "landsat-c2-l2", method = "near",
-                    max_retries = 4) {
+                    max_retries = getOption("ps.retries", 4)) {
   out <- matrix(NA_real_, ncell(template), length(assets), dimnames = list(NULL, names(assets)))
   have <- names(feature$assets)
   for (k in seq_along(assets)) {
@@ -149,19 +153,58 @@ candidate_stream <- function(n, lat_range, mountain_share, boxes = mountain_boxe
   data.frame(lon = lon, lat = lat, source = src)
 }
 
-characterise_point <- function(lon, lat, path_years = c("2014-01-01", "2015-12-31")) {
+characterise_point <- function(lon, lat, path_years = c("2014-01-01", "2015-12-31"), retries = 2, wait = 2) {
   ps_gdal_setup()
-  wc <- tryCatch(ps_point_value("esa-worldcover", "map", lon, lat), error = function(e) NA_real_)
-  row <- data.frame(lon = lon, lat = lat, worldcover = wc, elev = NA_real_, n_paths = NA_integer_)
-  if (is.na(wc) || wc %in% c(70, 80)) return(row)
-  row$elev <- tryCatch(ps_point_value("cop-dem-glo-30", "data", lon, lat), error = function(e) NA_real_)
-  f <- tryCatch(ps_search("landsat-c2-l2", c(lon, lat, lon, lat) + c(-1e-4, -1e-4, 1e-4, 1e-4),
-                          path_years[1], path_years[2], limit = 200), error = function(e) NULL)
-  if (!is.null(f)) {
-    paths <- vapply(f, function(x) as.integer(x$properties$`landsat:wrs_path`), integer(1))
-    row$n_paths <- length(unique(paths))
+  op <- options(ps.retries = retries, ps.wait = wait); on.exit(options(op))
+  err <- character(0)
+  step <- function(label, expr) tryCatch(expr, error = function(e) { err <<- c(err, paste0(label, ": ", conditionMessage(e))); NULL })
+  t0 <- Sys.time()
+  wc <- step("worldcover", ps_point_value("esa-worldcover", "map", lon, lat))
+  row <- data.frame(lon = lon, lat = lat, worldcover = if (is.null(wc)) NA_real_ else wc, elev = NA_real_,
+                    n_paths = NA_integer_, error = NA_character_, seconds = NA_real_)
+  if (!is.null(wc) && !is.na(wc) && !wc %in% c(70, 80)) {
+    el <- step("dem", ps_point_value("cop-dem-glo-30", "data", lon, lat))
+    if (!is.null(el)) row$elev <- el
+    f <- step("landsat", ps_search("landsat-c2-l2", c(lon, lat, lon, lat) + c(-1e-4, -1e-4, 1e-4, 1e-4),
+                                   path_years[1], path_years[2], limit = 200))
+    if (!is.null(f)) row$n_paths <- length(unique(vapply(f, function(x) as.integer(x$properties$`landsat:wrs_path`), integer(1))))
   }
+  if (length(err)) row$error <- substr(paste(err, collapse = " | "), 1, 500)
+  row$seconds <- round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1)
   row
+}
+
+# Times each request type on one point and prints what fails (run this first on a new machine):
+# diagnose_pair_access(), or with a point of your choice
+diagnose_pair_access <- function(lon = 20.85, lat = 69.05) {
+  ps_gdal_setup()
+  op <- options(ps.retries = 1); on.exit(options(op))
+  tm <- function(label, expr) {
+    t0 <- Sys.time()
+    v <- tryCatch(expr, error = function(e) structure(conditionMessage(e), class = "err"))
+    cat(sprintf("%-38s %6.1f s  %s\n", label, as.numeric(difftime(Sys.time(), t0, units = "secs")),
+                if (inherits(v, "err")) paste("FAILED:", substr(v, 1, 300)) else "ok"))
+    invisible(v)
+  }
+  bb <- c(lon, lat, lon, lat) + c(-1e-4, -1e-4, 1e-4, 1e-4)
+  f1 <- tm("STAC search esa-worldcover", ps_search("esa-worldcover", bb, "2000-01-01", Sys.Date(), limit = 10))
+  if (!inherits(f1, "err") && length(f1)) {
+    cat("   assets:", paste(names(f1[[1]]$assets), collapse = ", "), "\n")
+    tm("open WorldCover COG + read point", ps_point_value("esa-worldcover", "map", lon, lat))
+  }
+  f2 <- tm("STAC search cop-dem-glo-30", ps_search("cop-dem-glo-30", bb, "2000-01-01", Sys.Date(), limit = 10))
+  if (!inherits(f2, "err") && length(f2)) {
+    cat("   assets:", paste(names(f2[[1]]$assets), collapse = ", "), "\n")
+    tm("open DEM COG + read point", ps_point_value("cop-dem-glo-30", "data", lon, lat))
+  }
+  f3 <- tm("STAC search landsat 2014-2015", ps_search("landsat-c2-l2", bb, "2014-01-01", "2015-12-31", limit = 200))
+  if (!inherits(f3, "err") && length(f3)) {
+    cat("   items:", length(f3), " paths:", paste(sort(unique(vapply(f3, function(x) as.integer(x$properties$`landsat:wrs_path`), integer(1)))), collapse = ","), "\n")
+    cat("   assets:", paste(names(f3[[1]]$assets), collapse = ", "), "\n")
+    tmpl <- chip_template(lon, lat, 1500)
+    tm("read 1.5 km chip, red band", ps_read(f3[[1]], c(red = "red"), tmpl))
+  }
+  invisible(NULL)
 }
 
 # Draws random points (uniform on the sphere between lat_range, plus a share mountain_share inside the
@@ -172,9 +215,9 @@ characterise_point <- function(lon, lat, path_years = c("2014-01-01", "2015-12-3
 # sensors <= 3 days apart need two adjacent paths). Candidates are appended to `file` as they are
 # characterised, so the function can be stopped and rerun.
 sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30, 45, 60, 70, 90),
-                               lat_range = c(-56, 83), min_paths = 2, max_candidates = 8000, batch = 50,
+                               lat_range = c(-56, 83), min_paths = 2, max_candidates = 8000, batch = 20,
                                mountain_share = 0.3, file = "pair_points_candidates.csv", seed = 1,
-                               workers = 1) {
+                               workers = 1, verbose = TRUE) {
   cand <- if (file.exists(file)) read.csv(file) else NULL
   set.seed(seed)
   # the candidate stream is reproducible: draw all positions up front, continue where the file ends
@@ -200,9 +243,16 @@ sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30,
   }
   while (done < max_candidates && !quota(cand)) {
     idx <- (done + 1):min(done + batch, max_candidates)
-    one <- function(i) tryCatch(characterise_point(lon_all[i], lat_all[i]),
-                                error = function(e) data.frame(lon = lon_all[i], lat = lat_all[i], worldcover = NA,
-                                                               elev = NA, n_paths = NA))
+    one <- function(i) {
+      r <- tryCatch(characterise_point(lon_all[i], lat_all[i]),
+                    error = function(e) data.frame(lon = lon_all[i], lat = lat_all[i], worldcover = NA, elev = NA,
+                                                   n_paths = NA, error = conditionMessage(e), seconds = NA))
+      for (k in c("error", "seconds")) if (is.null(r[[k]])) r[[k]] <- NA
+      if (verbose && workers == 1)
+        message(sprintf("  candidate %d (%.2f, %.2f): class %s, elev %s, paths %s, %s s%s", i, r$lon, r$lat,
+                        r$worldcover, round(r$elev), r$n_paths, r$seconds, if (is.na(r$error)) "" else paste0(" | ", r$error)))
+      r
+    }
     rows <- if (workers > 1) future.apply::future_lapply(idx, one, future.seed = TRUE,
                                                          future.globals = structure(TRUE, add = ls(globalenv())),
                                                          future.packages = c("terra", "sf"))
@@ -215,9 +265,13 @@ sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30,
     cand <- rbind(cand, rows)
     done <- max(idx)
     u <- usable(cand)
-    message(sprintf("%d candidates: %d land, %d usable (target %d, other %d)", done,
+    message(sprintf("%d candidates: %d land, %d usable (target %d, other %d), %d with errors", done,
                     sum(!is.na(cand$worldcover) & cand$worldcover != 80), nrow(u),
-                    sum(u$domain == "target"), sum(u$domain == "other")))
+                    sum(u$domain == "target"), sum(u$domain == "other"),
+                    if ("error" %in% names(cand)) sum(!is.na(cand$error)) else 0))
+    if ("error" %in% names(rows) && mean(!is.na(rows$error)) > 0.5)
+      warning("most candidates of this batch failed, e.g.: ", rows$error[!is.na(rows$error)][1],
+              "\nRun diagnose_pair_access() to see which request fails.", call. = FALSE, immediate. = TRUE)
   }
   select_pair_points(usable(cand), n, target_share, bands, min_paths, seed)
 }

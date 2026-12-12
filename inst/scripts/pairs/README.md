@@ -10,6 +10,9 @@ each. The output has the structure of `../pair_extract.R`, so `../pair_analyse.R
 ```r
 source("inst/scripts/pairs/pair_sample.R")
 
+# 0. Check access first: times each request type on one point and shows what fails
+diagnose_pair_access()
+
 # 1. Points: random land points, characterised by ESA WorldCover class, Copernicus elevation and the number
 #    of WRS paths covering them; 200 selected (60 % target domain = open natural land above a rough
 #    treeline or poleward of 60 degrees, 40 % elsewhere), spread evenly over |latitude| bands. Points
@@ -52,5 +55,8 @@ plus:
   target domain only: uniform random points almost never fall above the treeline at low latitudes.
 - Landsat 5 coverage outside North America is patchy in some regions and years (ground-station
   archives), so TM-ETM+ pairs may be few at many low-latitude points.
+- Point checking fails fast (2 attempts, 2 s wait) and writes each candidate's error into the csv
+  (`error`, `seconds` columns); with one worker every candidate prints a progress line. The pair runs
+  keep the longer retries (6 attempts), which ride out throttling.
 - Tested offline only (local test cubes standing in for the catalogue): the first run on Roihu is the
   test of the network part. Start with a few points, e.g. `run_pair_sampling(pts[1:3, ], ...)`.
