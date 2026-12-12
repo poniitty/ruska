@@ -541,7 +541,7 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
 # points: data frame with point_id, lon, lat (e.g. from sample_pair_points()); script: this file, sourced
 # by the workers
 run_pair_sampling <- function(points, out_dir = "pairs_global", workers = 1, script = NULL, ...) {
-  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  dir.create(file.path(out_dir, "progress"), showWarnings = FALSE, recursive = TRUE)
   if (is.null(script)) script <- ps_script_path
   args <- list(...)
   one <- function(i) {
@@ -553,12 +553,23 @@ run_pair_sampling <- function(points, out_dir = "pairs_global", workers = 1, scr
   if (workers > 1) {
     future::plan(future::multisession, workers = workers)
     on.exit(future::plan(future::sequential), add = TRUE)
+    # one task per point (future.chunk.size = 1): a point's messages arrive when it is done, and each point
+    # writes progress/<point_id>.txt when it starts and when it ends
+    read_cores <- getOption("ps.read_cores", 4)
     res <- future.apply::future_lapply(seq_len(nrow(points)), function(i) {
       source(script, local = TRUE)
+      options(ps.read_cores = read_cores)
       pt <- points[i, ]
-      tryCatch(do.call(sample_point, c(list(pt$point_id, pt$lon, pt$lat, out_dir), args)),
-               error = function(e) data.frame(area = pt$point_id, status = conditionMessage(e)))
-    }, future.seed = TRUE, future.globals = list(points = points, out_dir = out_dir, args = args, script = script))
+      pf <- file.path(out_dir, "progress", paste0(pt$point_id, ".txt"))
+      writeLines(paste(format(Sys.time()), "started"), pf)
+      r <- tryCatch(do.call(sample_point, c(list(pt$point_id, pt$lon, pt$lat, out_dir), args)),
+                    error = function(e) data.frame(area = pt$point_id, status = conditionMessage(e)))
+      cat(paste(format(Sys.time()), "finished:", r$status, if (!is.null(r$n_pairs)) paste(r$n_pairs, "pairs"),
+                if (!is.null(r$minutes)) paste(r$minutes, "min")), file = pf, append = TRUE, sep = "\n")
+      message(pt$point_id, ": ", r$status, if (!is.null(r$n_pairs)) paste0(", ", r$n_pairs, " pairs, ", r$minutes, " min"))
+      r
+    }, future.seed = TRUE, future.chunk.size = 1,
+    future.globals = list(points = points, out_dir = out_dir, args = args, script = script, read_cores = read_cores))
   } else {
     res <- lapply(seq_len(nrow(points)), function(i) {
       r <- one(i); message(points$point_id[i], ": ", r$status, if (!is.null(r$n_pairs)) paste0(", ", r$n_pairs, " pairs")); r
