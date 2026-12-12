@@ -74,22 +74,32 @@ ps_vsi <- function(href, collection) {
 }
 
 # read assets of one feature onto the template grid; returns a matrix (cells x assets), NA where the
-# feature has no such asset
+# feature has no such asset. Opening a remote file costs ~1.5 s of mostly waiting, so the assets are read
+# in parallel (forked processes, getOption("ps.read_cores", 4); 1 = one after another).
 ps_read <- function(feature, assets, template, collection = "landsat-c2-l2", method = "near",
-                    max_retries = getOption("ps.retries", 4)) {
+                    max_retries = getOption("ps.retries", 4), cores = getOption("ps.read_cores", 4)) {
   out <- matrix(NA_real_, ncell(template), length(assets), dimnames = list(NULL, names(assets)))
-  have <- names(feature$assets)
-  for (k in seq_along(assets)) {
-    a <- assets[[k]]
-    if (!a %in% have) next
-    u <- ps_vsi(feature$assets[[a]]$href, collection)
-    v <- ps_retry(function() {
+  have <- which(assets %in% names(feature$assets))
+  if (!length(have)) return(out)
+  tdef <- list(ext = as.vector(ext(template)), nrow = nrow(template), ncol = ncol(template), crs = crs(template))
+  one <- function(k) {
+    tmpl <- rast(ext(tdef$ext), nrows = tdef$nrow, ncols = tdef$ncol, crs = tdef$crs)
+    u <- ps_vsi(feature$assets[[assets[[k]]]]$href, collection)
+    ps_retry(function() {
       r <- rast(u)
-      cut <- ext(project(as.polygons(ext(template), crs = crs(template)), crs(r))) + 2 * res(r)[1]
+      cut <- ext(project(as.polygons(ext(tmpl), crs = crs(tmpl)), crs(r))) + 2 * res(r)[1]
       r <- crop(r, cut, snap = "out")
-      values(project(r, template, method = method), mat = FALSE)
-    }, max_retries = max_retries, label = paste("read", a))
-    out[, k] <- v
+      values(project(r, tmpl, method = method), mat = FALSE)
+    }, max_retries = max_retries, label = paste("read", assets[[k]]))
+  }
+  vals <- if (cores > 1 && length(have) > 1 && .Platform$OS.type == "unix") {
+    parallel::mclapply(have, function(k) tryCatch(one(k), error = function(e) e),
+                       mc.cores = min(cores, length(have)), mc.preschedule = FALSE)
+  } else lapply(have, function(k) tryCatch(one(k), error = function(e) e))
+  for (j in seq_along(have)) {
+    v <- vals[[j]]
+    if (inherits(v, "error") || is.null(v)) stop(if (inherits(v, "error")) conditionMessage(v) else "parallel read failed")
+    out[, have[j]] <- v
   }
   out
 }
@@ -424,6 +434,7 @@ chip_terrain <- function(template, margin = 3) {
 # ---------------------------------------------------------------------------------------------------
 
 sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3, max_pairs = 40,
+                         max_placebo = 15,
                          n_pix = 1000, min_pix = 200, max_cloud = 80, min_sun = 10, seed = 1,
                          start = "1982-01-01", end = Sys.Date(), atm = TRUE, verbose = TRUE) {
   f_out <- file.path(out_dir, paste0(point_id, ".rds"))
@@ -460,8 +471,9 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
     full_cache[[acq]]
   }
   n_reads <- 0L
+  cap <- function(combo) if (combo == "OLI8-OLI9") max_placebo else max_pairs   # placebo: fewer pairs
   for (k in seq_len(nrow(p))) {
-    if (done[p$combo[k]] >= max_pairs) next
+    if (done[p$combo[k]] >= cap(p$combo[k])) next
     res <- tryCatch({
       qa_a <- get_qa(p$acq_a[k]); qa_b <- get_qa(p$acq_b[k])
       ok <- qa_a %in% ps_clear_codes & qa_b %in% ps_clear_codes
@@ -514,7 +526,8 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
               dn_scale = c(mult = 2.75e-5, add = -0.2), dem_source = "cop-dem-glo-30",
               atm_assets = if (atm) ps_atm_assets else NULL,
               atm_scale = c(opac = 0.001, atran = 1e-4),
-              settings = list(size = size, max_days = max_days, max_pairs = max_pairs, n_pix = n_pix,
+              settings = list(size = size, max_days = max_days, max_pairs = max_pairs, max_placebo = max_placebo,
+                              n_pix = n_pix, read_cores = getOption("ps.read_cores", 4),
                               min_pix = min_pix, max_cloud = max_cloud, min_sun = min_sun,
                               clear_codes = ps_clear_codes, seed = seed, source = "planetary-computer"),
               made = Sys.time())
