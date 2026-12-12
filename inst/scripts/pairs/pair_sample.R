@@ -36,10 +36,12 @@ ps_sat_map <- c("landsat-4" = "LT04", "landsat-5" = "LT05", "landsat-7" = "LE07"
 # network layer (the only functions that contact the Planetary Computer)
 # ---------------------------------------------------------------------------------------------------
 
+# GDAL settings as in snowman (only HTTP retries). Do not set CPL_VSIL_CURL_ALLOWED_EXTENSIONS: GDAL then
+# checks the extension of the whole "/vsicurl?pc_url_signing=...&url=..." string and reports every
+# signed file as missing ("file does not exist"); the extra settings of an earlier version are cleared.
 ps_gdal_setup <- function() {
-  Sys.setenv(GDAL_HTTP_MAX_RETRY = "10", GDAL_HTTP_RETRY_DELAY = "5",
-             GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS = ".tif,.TIF",
-             VSI_CACHE = "TRUE")
+  Sys.unsetenv(c("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", "GDAL_DISABLE_READDIR_ON_OPEN", "VSI_CACHE"))
+  Sys.setenv(GDAL_HTTP_MAX_RETRY = "10", GDAL_HTTP_RETRY_DELAY = "5")
 }
 
 # retries: getOption("ps.retries", 6) attempts, waits from getOption("ps.wait", 10) s doubling; the point
