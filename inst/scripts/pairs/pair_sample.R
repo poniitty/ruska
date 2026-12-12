@@ -425,7 +425,7 @@ chip_terrain <- function(template, margin = 3) {
 
 sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3, max_pairs = 40,
                          n_pix = 1000, min_pix = 200, max_cloud = 80, min_sun = 10, seed = 1,
-                         start = "1982-01-01", end = Sys.Date(), atm = TRUE) {
+                         start = "1982-01-01", end = Sys.Date(), atm = TRUE, verbose = TRUE) {
   f_out <- file.path(out_dir, paste0(point_id, ".rds"))
   if (file.exists(f_out)) return(data.frame(area = point_id, status = "exists"))
   t0 <- Sys.time()
@@ -446,38 +446,54 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
   pix <- vector("list", nrow(p))
   p$pair <- seq_len(nrow(p)); p$n_clear <- NA_integer_; p$n_sampled <- 0L; p$error <- NA_character_
   done <- setNames(integer(length(unique(p$combo))), unique(p$combo))
-  cache <- new.env()                   # an acquisition can be part of several pairs
-  get_acq <- function(acq) {
-    if (is.null(cache[[acq]])) assign(acq, read_acquisition(feats, sc, acq, assets, tmpl), envir = cache)
-    cache[[acq]]
+  # Two stages per acquisition (an acquisition can be part of several pairs, so both are cached):
+  # QA_PIXEL first (one read), the other assets only for pairs with >= min_pix pixels clear in both
+  # scenes. Most candidates fail on clouds over the chip, and opening a remote asset costs ~1.5 s.
+  qa_cache <- new.env(); full_cache <- new.env()
+  rest <- assets[names(assets) != "qa"]
+  get_qa <- function(acq) {
+    if (is.null(qa_cache[[acq]])) assign(acq, read_acquisition(feats, sc, acq, assets["qa"], tmpl)[, 1], envir = qa_cache)
+    qa_cache[[acq]]
   }
+  get_full <- function(acq) {
+    if (is.null(full_cache[[acq]])) assign(acq, read_acquisition(feats, sc, acq, rest, tmpl), envir = full_cache)
+    full_cache[[acq]]
+  }
+  n_reads <- 0L
   for (k in seq_len(nrow(p))) {
     if (done[p$combo[k]] >= max_pairs) next
     res <- tryCatch({
-      va <- get_acq(p$acq_a[k]); vb <- get_acq(p$acq_b[k])
-      okb <- function(v) rowSums(v[, bands, drop = FALSE] > 0 & v[, bands, drop = FALSE] < 65535, na.rm = TRUE) == 6
-      ok <- va[, "qa"] %in% ps_clear_codes & vb[, "qa"] %in% ps_clear_codes &
-        (is.na(va[, "radsat"]) | va[, "radsat"] == 0) & (is.na(vb[, "radsat"]) | vb[, "radsat"] == 0) &
-        okb(va) & okb(vb)
-      ok[is.na(ok)] <- FALSE
-      idx <- which(ok)
-      p$n_clear[k] <- length(idx)
-      if (length(idx) >= min_pix) {
-        if (length(idx) > n_pix) idx <- sort(sample(idx, n_pix))
-        a <- va[idx, , drop = FALSE]; b <- vb[idx, , drop = FALSE]
-        storage.mode(a) <- "integer"; storage.mode(b) <- "integer"
-        cols <- c(bands, if (atm) names(ps_atm_assets))
-        a <- a[, cols, drop = FALSE]; b <- b[, cols, drop = FALSE]
-        colnames(a) <- paste0("a_", cols); colnames(b) <- paste0("b_", cols)
-        p$n_sampled[k] <- length(idx)
-        data.frame(pair = k, cell = idx, round(tv[idx, , drop = FALSE], 1), a, b)
-      } else NULL
+      qa_a <- get_qa(p$acq_a[k]); qa_b <- get_qa(p$acq_b[k])
+      ok <- qa_a %in% ps_clear_codes & qa_b %in% ps_clear_codes
+      p$n_clear[k] <- sum(ok)
+      if (sum(ok) < min_pix) NULL else {
+        va <- get_full(p$acq_a[k]); vb <- get_full(p$acq_b[k])
+        okb <- function(v) rowSums(v[, bands, drop = FALSE] > 0 & v[, bands, drop = FALSE] < 65535, na.rm = TRUE) == 6
+        ok <- ok & (is.na(va[, "radsat"]) | va[, "radsat"] == 0) & (is.na(vb[, "radsat"]) | vb[, "radsat"] == 0) &
+          okb(va) & okb(vb)
+        ok[is.na(ok)] <- FALSE
+        idx <- which(ok)
+        p$n_clear[k] <- length(idx)
+        if (length(idx) >= min_pix) {
+          if (length(idx) > n_pix) idx <- sort(sample(idx, n_pix))
+          a <- va[idx, , drop = FALSE]; b <- vb[idx, , drop = FALSE]
+          storage.mode(a) <- "integer"; storage.mode(b) <- "integer"
+          cols <- c(bands, if (atm) names(ps_atm_assets))
+          a <- a[, cols, drop = FALSE]; b <- b[, cols, drop = FALSE]
+          colnames(a) <- paste0("a_", cols); colnames(b) <- paste0("b_", cols)
+          p$n_sampled[k] <- length(idx)
+          data.frame(pair = k, cell = idx, round(tv[idx, , drop = FALSE], 1), a, b)
+        } else NULL
+      }
     }, error = function(e) { p$error[k] <<- conditionMessage(e); NULL })
     pix[[k]] <- res
     if (!is.null(res)) done[p$combo[k]] <- done[p$combo[k]] + 1L
     # free cached acquisitions no later candidate needs
     later <- if (k < nrow(p)) unique(c(p$acq_a[(k + 1):nrow(p)], p$acq_b[(k + 1):nrow(p)])) else character(0)
-    rm(list = setdiff(ls(cache), later), envir = cache)
+    rm(list = setdiff(ls(full_cache), later), envir = full_cache)
+    if (verbose && k %% 25 == 0)
+      message(sprintf("  %s: %d / %d candidates, %d good pairs, %.1f min", point_id, k, nrow(p), sum(done),
+                      as.numeric(difftime(Sys.time(), t0, units = "mins"))))
   }
   p <- p[!is.na(p$n_clear) | !is.na(p$error), ]
   pix <- do.call(rbind, pix)
