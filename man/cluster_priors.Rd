@@ -186,7 +186,10 @@ snow-free ground; PSRI then falls 2-3 residual scales below normal (Varanger, la
 colour curves dive at the end of the season. \code{dark_nir} (default 0.03) and \code{dark_vis} (default
 0.01): observations darker than this in the near infrared (B08), or for the colour indices in the
 bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ratio indices are
-unstable); 0 switches either off.}
+unstable); 0 switches either off. \code{shade_ci} (default 0.2) and \code{shade_weight} (default 0.5): in
+multi-sensor cubes with terrain, observations whose sun incidence on the slope (cos i) is below
+shade_ci get their weight multiplied by shade_weight (deep shade: noisier, largest sensor
+correction); 1 switches it off.}
 
 \item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).}
 

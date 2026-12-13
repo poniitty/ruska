@@ -1328,6 +1328,22 @@ not global linear coefficients. Long-term change is the priority; browning episo
   acquisition timing (linear dcosi term, no cast-shadow mask), is small for peak / mean NDVI (<= 0.004 / decade,
   vs the observed Pizol / Cairngorms +0.014 / +0.015) but not for the relative amplitude at Pizol and the timing
   at Kilpisjarvi. One seed each; the illumination model is the simulator's own.
+- Full terrain run (2026-12-13, maintainer's Roihu run of pair_terrain.R, 781 areas; testdata/pairs808/terrain): NDVI
+  per 30-deg pole minus equator slope ETM+ - OLI -0.0050 (tau 0.003), TM - OLI -0.013, placebo 0; per unit cos i
+  ETM+ +0.011, TM +0.027; dci (both scenes' illumination, sensor-independent, placebo too) +0.02..+0.06; east term
+  only where overpass times differ (TM, late ETM+). Binned partial residuals by cos i class (< 0.3 / 0.3-0.5 /
+  0.5-0.7 / > 0.7): ETM+ - OLI -0.014 / +0.001 / +0.004 / +0.005, TM - OLI ~-0.019 / 0 / +0.006 / +0.009, placebo
+  flat: the difference sits in deep shade / low sun, and pair scatter is ~40 % larger there. Changes:
+  - Correction term = cillum (ci - 0.6) + cdark max(0, 0.3 - ci) (`sensor_correction()`); global prior from the bins
+    (fit_global_prior.R reads pair_terrain_bins.csv next to the coef file; per area WLS on class mid-points, meta
+    over areas): NDVI cillum ETM +0.005, ETMd +0.011, TM +0.012 (sd 0.006-0.012), cdark -0.061 / -0.067 / -0.102
+    (sd 0.06-0.09); NIRv / NDMI their own (NDMI cdark positive). Version pairs808-2026-12-13b+terrain781. The deep-
+    shade step varies by region (ETM - OLI per area: |lat| < 45 -0.027, 45-62 -0.054..-0.061, 62-68 -0.044, > 68
+    -0.023; more with relief), hence wide sds. pair_terrain.R now also fits `dark` per area (M_shape).
+  - Local pair fit (`pair_offsets()`): cillum and cdark per sensor with each scene's own cos i (ci +- dci / 2).
+  - Step-1 terrain illumination term (`sensor_estimate()`, dcosi) combined with the global dci prior.
+  - Deep-shade down-weighting in the models (`pm_block_data()`; screen_args shade_ci 0.2, shade_weight 0.5; 1 off):
+    multi-sensor cubes with terrain.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

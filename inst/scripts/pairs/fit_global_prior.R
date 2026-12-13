@@ -176,13 +176,22 @@ for (v in unique(res$var)) {
 # (sun incidence on the slope, minus 0.6), from within-scene variation with pair fixed effects; TM via
 # (ETM - OLI) - (ETM - TM) per area. Random-effects means, sd = sqrt(SE^2 + tau^2). dci: the index change per
 # unit difference of the two scenes' cos(i) (illumination itself, sensor-independent: a nuisance of the pair fit)
-out$cillum <- 0; out$cillum_sd <- 0; out$dci <- NA; out$dci_sd <- NA; out$terrain_areas <- 0L
+out$cillum <- 0; out$cillum_sd <- 0; out$cdark <- 0; out$cdark_sd <- 0; out$dci <- NA; out$dci_sd <- NA
+out$terrain_areas <- 0L
 tver <- ""
 if (!is.na(terrain_file) && file.exists(terrain_file)) {
   tc <- utils::read.csv(terrain_file, stringsAsFactors = FALSE)
   tc$combo[tc$combo %in% c("ETM-OLI8", "ETM-OLI9")] <- "ETM-OLI"
   tc$combo[tc$combo %in% c("ETMd-OLI8", "ETMd-OLI9")] <- "ETMd-OLI"
   tc <- tc[tc$n_pairs >= 8, ]
+  bf <- sub("pair_terrain_coef", "pair_terrain_bins", terrain_file)
+  bins <- if (bf != terrain_file && file.exists(bf)) utils::read.csv(bf, stringsAsFactors = FALSE) else NULL
+  if (!is.null(bins)) {
+    bins$combo[bins$combo %in% c("ETM-OLI8", "ETM-OLI9")] <- "ETM-OLI"
+    bins$combo[bins$combo %in% c("ETMd-OLI8", "ETMd-OLI9")] <- "ETMd-OLI"
+    bins <- bins[is.finite(bins$mean) & is.finite(bins$se) & bins$n_pairs >= 3, ]
+    # OLI8 and OLI9 bins of one area: separate rows, used as replicates
+  }
   agg <- function(r, nm) {        # one value per area (inverse-variance mean over OLI8 / OLI9)
     w <- 1 / r[[paste0(nm, "_se")]]^2
     k <- split(seq_len(nrow(r)), r$area)
@@ -205,6 +214,46 @@ if (!is.na(terrain_file) && file.exists(terrain_file)) {
       m <- meta_reg(a$y, a$se, cbind(int = rep(1, nrow(a))))
       i <- out$var == v & out$sensor == sn
       out$cillum[i] <- m$coef[1]; out$cillum_sd[i] <- sqrt(m$V[1, 1] + m$tau^2); out$terrain_areas[i] <- m$k
+    }
+    # shape: the differences are concentrated in deep shade / low sun (binned partial residuals of the
+    # pairs without terrain terms, by cos(i) class: ETM+ - OLI -0.014 / +0.001 / +0.004 / +0.005 at < 0.3 /
+    # 0.3-0.5 / 0.5-0.7 / > 0.7). Per area: bin means ~ a + cillum (ci - 0.6) + cdark max(0, 0.3 - ci), class
+    # mid-points 0.2 / 0.4 / 0.6 / 0.85 (bins of the sectors as replicates, weights 1 / se^2); TM via
+    # (ETM - OLI) - (ETM - TM); random-effects means. Replaces the linear-only cillum where the bins exist.
+    if (!is.null(bins)) {
+      bv <- bins[bins$var == v, ]
+      fit_shape <- function(cb) {
+        r <- bv[bv$combo == cb, ]
+        do.call(rbind, lapply(split(r, r$area), function(z) {
+          x <- c("<0.3" = 0.2, "0.3-0.5" = 0.4, "0.5-0.7" = 0.6, ">0.7" = 0.85)[z$ciclass]
+          if (length(unique(x)) < 3 || !any(x < 0.3)) return(NULL)
+          X <- cbind(1, x - 0.6, pmax(0, 0.3 - x))
+          w <- 1 / pmax(z$se, 0.002)^2
+          A <- crossprod(X * w, X)
+          b <- tryCatch(solve(A, crossprod(X * w, z$mean)), error = function(e) NULL)
+          if (is.null(b)) return(NULL)
+          df <- nrow(X) - 3
+          s2 <- if (df > 0) max(1, sum(w * (z$mean - X %*% b)^2) / df) else 1
+          V <- solve(A) * s2
+          data.frame(area = z$area[1], lin = b[2], lin_se = sqrt(V[2, 2]), dark = b[3], dark_se = sqrt(V[3, 3]))
+        }))
+      }
+      e <- fit_shape("ETM-OLI"); t <- fit_shape("ETM-TM"); dd <- fit_shape("ETMd-OLI")
+      tm <- if (!is.null(e) && !is.null(t)) {
+        m <- merge(e, t, by = "area")
+        data.frame(area = m$area, lin = m$lin.x - m$lin.y, lin_se = sqrt(m$lin_se.x^2 + m$lin_se.y^2),
+                   dark = m$dark.x - m$dark.y, dark_se = sqrt(m$dark_se.x^2 + m$dark_se.y^2))
+      }
+      for (sn in c("ETM", "ETMd", "TM")) {
+        a <- switch(sn, ETM = e, ETMd = dd, TM = tm)
+        if (is.null(a) || nrow(a) < 5) next
+        i <- out$var == v & out$sensor == sn
+        m1 <- meta_reg(a$lin, a$lin_se, cbind(int = rep(1, nrow(a))))
+        m2 <- meta_reg(a$dark, a$dark_se, cbind(int = rep(1, nrow(a))))
+        out$cillum[i] <- m1$coef[1]; out$cillum_sd[i] <- sqrt(m1$V[1, 1] + m1$tau^2)
+        out$cdark[i] <- m2$coef[1]; out$cdark_sd[i] <- sqrt(m2$V[1, 1] + m2$tau^2)
+        out$terrain_areas[i] <- m1$k
+      }
     }
     all <- tc[tc$var == v & tc$combo %in% c("ETM-OLI", "ETMd-OLI", "ETM-TM", "OLI8-OLI9") & is.finite(tc$dci_se) & tc$dci_se > 0, ]
     if (nrow(all) >= 5) {

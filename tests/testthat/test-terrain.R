@@ -35,6 +35,12 @@ test_that("the sensor correction follows the illumination on the slope", {
   il <- list(dsun = rep(0, 2), sec = rep(0, 2), ci = matrix(c(0.1, 0.9), 1))
   off <- ruska:::sensor_correction(so, "ndvi", rep("TM", 2), matrix(0.5, 1, 2), il)
   expect_equal(off[1, 2] - off[1, 1], 0.035 * 0.8)          # sunlit slope: smaller TM offset than shaded
+  so$coef$cdark <- -0.1                                      # deep shade: an extra step below cos i 0.3
+  off2 <- ruska:::sensor_correction(so, "ndvi", rep("TM", 2), matrix(0.5, 1, 2), il)
+  expect_equal(off2[1, 1] - off[1, 1], -0.1 * 0.2)
+  expect_equal(off2[1, 2], off[1, 2])
   g <- sensor_priors()
   expect_gt(g$cillum[g$var == "ndvi" & g$sensor == "TM"], 0)
+  expect_lt(g$cdark[g$var == "ndvi" & g$sensor == "TM"], 0)
+  expect_true(is.finite(g$dci[g$var == "ndvi"][1]))
 })

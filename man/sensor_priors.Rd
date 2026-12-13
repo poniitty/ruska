@@ -42,9 +42,11 @@ in the season position) is that of the pairs: offsets are smallest in mid-summer
 \item OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
 sun alone). \code{drift} (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas). \code{cillum}:
 change of the offset per unit cos(i) (sun incidence on the slope, minus 0.6) from within-scene variation of
-the pairs (inst/scripts/pairs/pair_terrain.R; pilot of 40 areas: NDVI ETM+ +0.014, TM +0.035, i.e. the older
-sensors read shaded slopes lower relative to OLI than sunlit ones); \code{dci}: the index change per unit
-difference of the two scenes' cos(i) (sensor-independent, a nuisance of the pair fit).
+the pairs (inst/scripts/pairs/pair_terrain.R, 781 areas), and \code{cdark}: per unit of max(0, 0.3 - cos i), as
+the differences sit mostly in deep shade and at low sun (NDVI ETM+ - OLI -0.014 at cos i < 0.3 vs +0.005
+above 0.7; NDVI cdark ETM+ -0.061, TM -0.102); \code{dci}: the index change per unit difference of the two
+scenes' cos(i) (sensor-independent, also in the L8 - L9 placebo: the prior of the site's terrain
+illumination term and a nuisance of the pair fit).
 }
 
 \code{source = "literature"}: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd

@@ -11,6 +11,8 @@
 #                 + dt x (pole, east)
 #   M_illum:  d = pair + a1 lv + a2 lv^2 + h db + g_ci (ci - 0.6) + k_dci (ci_A - ci_B) + q_dcv (cv_A - cv_B)
 #                 + s_shade shade + dt x (pole, east)
+#   M_shape:  as M_illum without view and shade, with dark = mean over the scenes of max(0, 0.3 - ci): the
+#             sensor differences are concentrated in deep shade / low sun (808 areas, binned residuals)
 #
 #   lv     NDVI level (mean of the two scenes)          db     blue difference minus the clean-air value
 #   pole   sin(slope) cos(aspect from the pole)          east   sin(slope) sin(aspect)
@@ -154,8 +156,11 @@ terrain_area <- function(f, haze_abs = 0.05, min_pairs = 5, min_pix = 2000, vza 
                     dt_pole = dt[j] * pole[j], dt_east = dt[j] * east[j])
       m0 <- pt_fit(y, base, w0, g)
       ma <- pt_fit(y, cbind(base, pole = pole[j], east = east[j], steep = steep[j]), w0, g)
+      # sensor terms of each scene's own illumination: linear and deep shade (max(0, 0.3 - ci)), first minus second
       mi <- pt_fit(y, cbind(base, ci = ci[j] - 0.6, dci = ci_a[j] - ci_b[j], dcv = cv_a[j] - cv_b[j],
                             shade = shade[j]), w0, g)
+      ms <- pt_fit(y, cbind(base, ci = ci[j] - 0.6, dci = ci_a[j] - ci_b[j],
+                            dark = (pmax(0, 0.3 - ci_a[j]) + pmax(0, 0.3 - ci_b[j])) / 2), w0, g)
       if (is.null(m0) || is.null(ma) || is.null(mi)) next
       get <- function(m, nm) if (nm %in% m$names) c(m$coef[[nm]], m$se[[match(nm, m$names)]]) else c(NA, NA)
       row <- data.frame(area = x$area, source = if (is.null(x$settings$source)) "allas" else x$settings$source,
@@ -166,6 +171,7 @@ terrain_area <- function(f, haze_abs = 0.05, min_pairs = 5, min_pix = 2000, vza 
                         adjacent_share = mean(dpath[j] != 0), row.names = NULL)
       for (nm in c("pole", "east", "steep")) { z <- get(ma, nm); row[[nm]] <- z[1]; row[[paste0(nm, "_se")]] <- z[2] }
       for (nm in c("ci", "dci", "dcv", "shade")) { z <- get(mi, nm); row[[nm]] <- z[1]; row[[paste0(nm, "_se")]] <- z[2] }
+      z <- if (is.null(ms)) c(NA, NA) else get(ms, "dark"); row$dark <- z[1]; row$dark_se <- z[2]
       coefs[[length(coefs) + 1]] <- row
       # partial residuals of the base model by aspect sector x illumination class
       e <- m0$resid
@@ -229,7 +235,8 @@ terrain_between <- function(tr, min_pairs = 8) {
   rows <- list()
   for (cb in unique(co$combo)) for (v in unique(co$var)) {
     r <- co[co$combo == cb & co$var == v, ]
-    for (nm in c("pole", "east", "steep", "ci", "dci", "dcv", "shade")) {
+    for (nm in c("pole", "east", "steep", "ci", "dci", "dcv", "shade", "dark")) {
+      if (is.null(r[[nm]])) next
       m <- pt_meta(r[[nm]], r[[paste0(nm, "_se")]])
       if (is.null(m)) next
       mr <- pt_meta(r[[nm]], r[[paste0(nm, "_se")]], cbind(lat10 = (abs(r$lat) - 50) / 10, relief_km = r$relief / 1000))

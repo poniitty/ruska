@@ -288,12 +288,13 @@ chol_band_solve_multi <- function(L, b) {
 # Sunlit vegetation is never that dark in the near infrared. `screen_args$dark_nir` (default 0.03): B08
 # below it drops the observation; `screen_args$dark_vis` (default 0.01): for the colour indices, also
 # B03, B05 (mARI, ARI) or B06 (PSRI) below it. 0 switches either off.
-model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis")
+model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis", "shade_ci", "shade_weight")
 
 # Internal: the settings of the model-stage observation rules (low sun, darkness) from screen_args
 model_rules <- function(screen_args) {
   g <- function(n, d) if (is.null(screen_args[[n]])) d else screen_args[[n]]
-  list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01))
+  list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01),
+       shade_ci = g("shade_ci", 0.2), shade_weight = g("shade_weight", 0.5))
 }
 
 # Internal: the bands the model-stage observation rules need for these variables
@@ -382,6 +383,12 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
+    }
+    # deep shade (sun incidence on the slope cos i < shade_ci): pair differences are ~40 % noisier there and
+    # carry the largest sensor correction (781-area pairs), so these observations count less
+    if (!is.null(il$ci) && rules$shade_weight < 1) {
+      dark <- is.finite(il$ci) & il$ci < rules$shade_ci
+      w[dark] <- w[dark] * rules$shade_weight
     }
     rm(lev, il)
   }
@@ -566,7 +573,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   colour curves dive at the end of the season. `dark_nir` (default 0.03) and `dark_vis` (default
 #'   0.01): observations darker than this in the near infrared (B08), or for the colour indices in the
 #'   bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ratio indices are
-#'   unstable); 0 switches either off.
+#'   unstable); 0 switches either off. `shade_ci` (default 0.2) and `shade_weight` (default 0.5): in
+#'   multi-sensor cubes with terrain, observations whose sun incidence on the slope (cos i) is below
+#'   shade_ci get their weight multiplied by shade_weight (deep shade: noisier, largest sensor
+#'   correction); 1 switches it off.
 #' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.

@@ -6,7 +6,8 @@
 # measure of the difference of the two sensors' offset functions at the pixel's level and season position:
 #
 #   d = f_A(level, u, ci) - f_B(level, u, ci) + h (db - db0_AB) + k (ci_A - ci_B),
-#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+] [+ cillum (ci - 0.6)],
+#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+]
+#         [+ cillum (ci_s - 0.6) + cdark max(0, 0.3 - ci_s), ci_s of the sensor's own scene],
 #   f_reference = 0, ci = cos of the sun's incidence on the slope (mean of the two scenes; terrain.tif),
 #
 # with db the blue reflectance difference of the two scenes at the pixel and db0_AB the two sensors' blue
@@ -139,7 +140,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
     m <- p[[term]]
     s_ <- p[[paste0(term, "_sd")]]
-    if (term %in% c("drift", "cillum") && is.null(m)) return(c(0, 0))
+    if (term %in% c("drift", "cillum", "cdark") && is.null(m)) return(c(0, 0))
     c(if (is.null(m)) 0 else m[1], if (is.null(s_)) (if (term == "curv") 0.3 else 0.05) else s_[1])
   }
   # pairs used: both sensors tied, or one tied and the other's offset function known from the window fit
@@ -201,10 +202,17 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         m <- matrix(sgn * pd$t, ncol = 1, dimnames = list(NULL, paste(s, "drift", sep = "_")))
         cols[[paste0(s, "_d")]] <- m
       }
-      # terrain: each sensor's offset changes with the sun's incidence on the slope (cos i)
-      if (!is.null(pd$ci)) for (s in est) {
-        sgn <- (pd$sensor_a == s) - (pd$sensor_b == s)
-        cols[[paste0(s, "_ci")]] <- matrix(sgn * (pd$ci - 0.6), ncol = 1, dimnames = list(NULL, paste(s, "cillum", sep = "_")))
+      # terrain: each sensor's offset changes with the sun's incidence on the slope in its own scene (cos i):
+      # linear part and deep shade, max(0, 0.3 - cos i)
+      if (!is.null(pd$ci)) {
+        ci_a <- pd$ci + pd$dci / 2; ci_b <- pd$ci - pd$dci / 2
+        for (s in est) {
+          ia <- as.numeric(pd$sensor_a == s); ib <- as.numeric(pd$sensor_b == s)
+          cols[[paste0(s, "_ci")]] <- matrix(ia * (ci_a - 0.6) - ib * (ci_b - 0.6), ncol = 1,
+                                             dimnames = list(NULL, paste(s, "cillum", sep = "_")))
+          cols[[paste0(s, "_cd")]] <- matrix(ia * pmax(0, 0.3 - ci_a) - ib * pmax(0, 0.3 - ci_b), ncol = 1,
+                                             dimnames = list(NULL, paste(s, "cdark", sep = "_")))
+        }
       }
       X <- do.call(cbind, cols)
       if (has_haze) X <- cbind(X, haze = pd$dbx)
@@ -262,6 +270,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       p <- strsplit(nm, "_")[[1]]
       out <- pr(v, p[1], p[2])
       if (p[2] == "cillum" && (!is.finite(out[2]) || out[2] <= 0)) out <- c(0, 0.05)
+      if (p[2] == "cdark" && (!is.finite(out[2]) || out[2] <= 0)) out <- c(0, 0.1)
       out
     }
     pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))
@@ -287,6 +296,8 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         shape2_sd = g("shape2", sdv),
         cillum = if (paste(s, "cillum", sep = "_") %in% names(mu)) g("cillum", mu) else pr(v, s, "cillum")[1],
         cillum_sd = if (paste(s, "cillum", sep = "_") %in% names(sdv)) g("cillum", sdv) else pr(v, s, "cillum")[2],
+        cdark = if (paste(s, "cdark", sep = "_") %in% names(mu)) g("cdark", mu) else pr(v, s, "cdark")[1],
+        cdark_sd = if (paste(s, "cdark", sep = "_") %in% names(sdv)) g("cdark", sdv) else pr(v, s, "cdark")[2],
         drift = if (paste(s, "drift", sep = "_") %in% names(mu)) g("drift", mu) else pr(v, s, "drift")[1],
         drift_sd = if (paste(s, "drift", sep = "_") %in% names(sdv)) g("drift", sdv) else pr(v, s, "drift")[2],
         pair_offset = po,

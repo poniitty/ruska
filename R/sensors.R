@@ -118,11 +118,17 @@ window_drift <- function(cube, so, priors) {
   sens <- sensor_class(cube$scenes)
   cc$cillum <- 0
   cc$cillum_sd <- 0
+  cc$cdark <- 0
+  cc$cdark_sd <- 0
   for (i in seq_len(nrow(cc))) {
     p <- priors[priors$var == cc$var[i] & priors$sensor == cc$sensor[i], , drop = FALSE]
     if (nrow(p) && !is.null(p$cillum) && is.finite(p$cillum[1])) {
       cc$cillum[i] <- p$cillum[1]
       cc$cillum_sd[i] <- p$cillum_sd[1]
+    }
+    if (nrow(p) && !is.null(p$cdark) && is.finite(p$cdark[1])) {
+      cc$cdark[i] <- p$cdark[1]
+      cc$cdark_sd[i] <- p$cdark_sd[1]
     }
     if (!nrow(p) || !is.finite(p$drift[1]) || p$drift[1] == 0) next
     j <- which(sens == cc$sensor[i] & nk > 0)
@@ -154,7 +160,7 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     j <- which(cc$var == po$var[i] & cc$sensor == po$sensor[i])
     if (!length(j)) next
     for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd",
-                 "drift", "drift_sd", "cillum", "cillum_sd"))
+                 "drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd"))
       if (!is.null(po[[nm]])) cc[j, nm] <- po[i, nm]
     cc$n_pairs[j] <- po$n_pairs[i]
     cc$pair_offset[j] <- po$pair_offset[i]
@@ -347,6 +353,13 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
     il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0)
     hit <- intersect(names(il), names(co))
     il[hit] <- co[hit]
+    # the terrain illumination term with the global prior: within-scene pairs of 781 areas, the index change
+    # per unit cos(i) whatever the sensor (dci; NDVI +0.028, sd 0.021; also in the L8 - L9 placebo)
+    if ("dcosi" %in% hit && !is.null(priors$dci)) {
+      pdci <- priors$dci[priors$var == v & is.finite(priors$dci)]
+      sdci <- priors$dci_sd[priors$var == v & is.finite(priors$dci)]
+      if (length(pdci)) il[["dcosi"]] <- post(co[["dcosi"]], se[["dcosi"]], c(mean = pdci[1], sd = sdci[1]))[1]
+    }
     illum[[v]] <- data.frame(var = v, t(il), row.names = NULL)
     # step 2: scene x cluster means of the departures with the shape and illumination terms removed
     adj <- co[["lev"]] * x$lev + il[["dsun"]] * x$dsun + il[["dsun_lev"]] * x$dsun * x$lev +
@@ -458,9 +471,11 @@ print.ruska_sensors <- function(x, ...) {
 #' - OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
 #' sun alone). `drift` (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas). `cillum`:
 #' change of the offset per unit cos(i) (sun incidence on the slope, minus 0.6) from within-scene variation of
-#' the pairs (inst/scripts/pairs/pair_terrain.R; pilot of 40 areas: NDVI ETM+ +0.014, TM +0.035, i.e. the older
-#' sensors read shaded slopes lower relative to OLI than sunlit ones); `dci`: the index change per unit
-#' difference of the two scenes' cos(i) (sensor-independent, a nuisance of the pair fit).
+#' the pairs (inst/scripts/pairs/pair_terrain.R, 781 areas), and `cdark`: per unit of max(0, 0.3 - cos i), as
+#' the differences sit mostly in deep shade and at low sun (NDVI ETM+ - OLI -0.014 at cos i < 0.3 vs +0.005
+#' above 0.7; NDVI cdark ETM+ -0.061, TM -0.102); `dci`: the index change per unit difference of the two
+#' scenes' cos(i) (sensor-independent, also in the L8 - L9 placebo: the prior of the site's terrain
+#' illumination term and a nuisance of the pair fit).
 #'
 #' `source = "literature"`: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
 #' 0.05), for sensitivity runs.
@@ -501,11 +516,12 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
                     slope = g$slope, slope_sd = g$slope_sd, curv = g$curv, curv_sd = g$curv_sd, shp,
                     drift = if (is.null(g$drift)) 0 else g$drift, drift_sd = if (is.null(g$drift_sd)) 0 else g$drift_sd,
                     cillum = if (is.null(g$cillum)) 0 else g$cillum, cillum_sd = if (is.null(g$cillum_sd)) 0 else g$cillum_sd,
+                    cdark = if (is.null(g$cdark)) 0 else g$cdark, cdark_sd = if (is.null(g$cdark_sd)) 0 else g$cdark_sd,
                     dci = if (is.null(g$dci)) NA else g$dci, dci_sd = if (is.null(g$dci_sd)) NA else g$dci_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
                     stringsAsFactors = FALSE)
-  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "dci", "dci_sd", "haze", "haze_sd", "blue0", "tau", "version")] <-
-    list(0, 0, 0, 0, NA, NA, NA, NA, NA, NA, g$version[1])
+  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "haze", "haze_sd", "blue0",
+         "tau", "version")] <- list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, g$version[1])
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out
@@ -789,10 +805,13 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
       matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j] + dr, nrow(lev), length(j), byrow = TRUE)
     # terrain: the offset changes with the sun's incidence on the slope (shaded slopes read differently)
-    if (!is.null(il$ci) && !is.null(r$cillum) && is.finite(r$cillum) && r$cillum != 0) {
+    # the differences sit mostly in deep shade / low sun: linear part + max(0, 0.3 - cos i)
+    cl <- if (is.null(r$cillum) || !is.finite(r$cillum)) 0 else r$cillum
+    cd <- if (is.null(r$cdark) || !is.finite(r$cdark)) 0 else r$cdark
+    if (!is.null(il$ci) && (cl != 0 || cd != 0)) {
       ci <- il$ci[, j, drop = FALSE]
       ci[!is.finite(ci)] <- 0.6
-      off[, j] <- off[, j] + r$cillum * (ci - 0.6)
+      off[, j] <- off[, j] + cl * (ci - 0.6) + cd * pmax(0, 0.3 - ci)
     }
   }
   if (nrow(ia)) {
