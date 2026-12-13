@@ -1299,6 +1299,35 @@ not global linear coefficients. Long-term change is the priority; browning episo
   are not strongly biased in NDVI and a cos i mask would cost much late-season data for little. Transient blue of
   kept obs slightly higher for ETM+ / TM than OLI (bandpass) and its NDVI slope equal for all sensors. Open: cast
   shadow (horizon) and pixel-level terrain x view direction in the pairs.
+- Terrain (2026-12-13, maintainer: north vs south slope greening may become a study question): (1)
+  `inst/scripts/pairs/pair_terrain.R` (Roihu, raw pair files of both sources: per pixel elevation, slope, aspect;
+  per scene sun and path): pair fixed effects, terms pole-facing (sin slope x cos aspect from the pole), east,
+  steepness, cos(i) of the sun on the slope (mean of the scenes), its difference between the scenes, the view
+  direction on the slope (adjacent paths: western track looks from the west, 6 deg nominal, heading from the
+  inclination), shade; meta over areas (terrain_between()). Pilot (42 Allas areas, NDVI, 30-deg pole minus
+  equator slope): L8-L9 placebo +0.001 (z 1), ETM+ - OLI -0.010 (z -4.5), ETM+ - TM +0.012 (z 8.3), so TM vs OLI
+  ~-0.022, about the Pizol era step (0.017); per unit cos(i) ETM+ - OLI +0.014, ETM+ - TM -0.019; late ETM+ - OLI
+  east-facing +0.027 (z 10) and scene cos(i) difference +0.061 (z 10): late ETM+ flew ~1 h earlier, so the scenes
+  light slopes differently (illumination itself, also in the placebo-free combinations). (2) Model: global prior
+  cillum (offset per unit cos i - 0.6; NDVI ETM +0.014, ETMd +0.031, TM +0.035, sd 0.011-0.016; version
+  +terrain40) and dci (0.066 per unit cos-i difference) via fit_global_prior.R's 4th argument;
+  illum_covariates() returns cos(i); sensor_correction() adds cillum x (ci - 0.6); pair_offsets() estimates
+  cillum per sensor and dci (shared); window-estimated sensors take the prior's cillum. (3) aspect_diagnostics():
+  contrasts by era, same-years test, within-era trends, acquisition illumination. (4) simulate_landsat_site(
+  terrain = ): ridges (or a DEM), overpass local times with drifts (TM 9.75 -> 9.2 h 1995-2011, ETM+ 10.0 -> 9.0
+  h 2017-2023, OLI 10.1), sun per scene at `lonlat`, per band direct x cos(i) / sin(sun) x lit + diffuse x sky
+  view (diffuse shares at 45 deg B02 0.30 .. B12 0.04, growing at low sun), cast shadows by ray marching on the
+  buffered DEM, sensor additive errors and quantisation; predictors/ALOSDEM.tif and SUN_AZIMUTH written.
+  testdata/ls/terrain_sim/run_terrain_sim.R (24 x 24 px, 30-deg ridges every 12 px, same surface trends on all
+  slopes, real calendars, production set-up incl. the global prior): artefact per unit pole (= 30-deg pole minus
+  equator slope), per decade: Pizol (47 N) illumination only peak -0.0019 +- 0.0007, mean +0.0017, relative
+  amplitude -0.017 +- 0.0015, autumn +0.22 d; with sensor errors (TM red +0.004, ETM+ +0.002, TM quantisation
+  0.003) peak +0.0001, mean +0.0038, amplitude -0.016, autumn +0.31 d; Kilpisjarvi (69 N) illumination only
+  peak 0.0000 +- 0.0003, mean -0.0026 +- 0.0010, amplitude 0.000, spring +0.46 +- 0.19 d, autumn -0.32 +- 0.10 d;
+  with errors the same. So the sensor errors (as simulated) are absorbed; what remains comes from illumination x
+  acquisition timing (linear dcosi term, no cast-shadow mask), is small for peak / mean NDVI (<= 0.004 / decade,
+  vs the observed Pizol / Cairngorms +0.014 / +0.015) but not for the relative amplitude at Pizol and the timing
+  at Kilpisjarvi. One seed each; the illumination model is the simulator's own.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
