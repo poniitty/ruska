@@ -29,6 +29,21 @@ ps_band_assets <- c(blue = "blue", green = "green", red = "red", nir = "nir08", 
 ps_qa_assets <- c(qa = "qa_pixel", radsat = "qa_radsat")
 ps_atm_assets <- c(qaer = "qa_aerosol", opac = "atmos_opacity", cqa = "cloud_qa", atran = "atran")
 ps_clear_codes <- c(5440L, 21824L)   # clear land, low cloud / shadow / snow (/ cirrus) confidence
+# Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
+# plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
+# and worker_setup() where ruska is installed, else thread variables set to 1 for the workers.
+script_plan <- function(workers) {
+  if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
+  envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1",
+            OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+  future::plan(future::multisession, workers = workers, rscript_envs = envs)
+  function() future::plan(future::sequential)
+}
+worker_init <- function() {
+  if (requireNamespace("ruska", quietly = TRUE)) try(ruska:::worker_setup(), silent = TRUE)
+  invisible(NULL)
+}
+
 ps_sat_map <- c("landsat-4" = "LT04", "landsat-5" = "LT05", "landsat-7" = "LE07",
                 "landsat-8" = "LC08", "landsat-9" = "LC09")
 
@@ -250,12 +265,13 @@ sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30,
     sum(pmin(tb, ceiling(nt / length(tb)) + 2)) >= nt && sum(pmin(ob, ceiling((n - nt) / length(ob)) + 2)) >= n - nt
   }
   if (workers > 1) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
   }
   while (done < max_candidates && !quota(cand)) {
     idx <- (done + 1):min(done + batch, max_candidates)
     one <- function(i) {
+      if (workers > 1) worker_init()
       r <- tryCatch(characterise_point(lon_all[i], lat_all[i]),
                     error = function(e) data.frame(lon = lon_all[i], lat = lat_all[i], worldcover = NA, elev = NA,
                                                    n_paths = NA, error = conditionMessage(e), seconds = NA))
@@ -551,13 +567,14 @@ run_pair_sampling <- function(points, out_dir = "pairs_global", workers = 1, scr
     r
   }
   if (workers > 1) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
     # one task per point (future.chunk.size = 1): a point's messages arrive when it is done, and each point
     # writes progress/<point_id>.txt when it starts and when it ends
     read_cores <- getOption("ps.read_cores", 4)
     res <- future.apply::future_lapply(seq_len(nrow(points)), function(i) {
       source(script, local = TRUE)
+      worker_init()
       options(ps.read_cores = read_cores)
       pt <- points[i, ]
       pf <- file.path(out_dir, "progress", paste0(pt$point_id, ".txt"))

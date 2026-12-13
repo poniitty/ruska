@@ -24,6 +24,22 @@
 
 idx_vars <- c("ndvi", "nirv", "ndmi")
 
+# Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
+# plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
+# and worker_setup() where ruska is installed, else thread variables set to 1 for the workers.
+script_plan <- function(workers) {
+  if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
+  envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1",
+            OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+  future::plan(future::multisession, workers = workers, rscript_envs = envs)
+  function() future::plan(future::sequential)
+}
+worker_init <- function() {
+  if (requireNamespace("ruska", quietly = TRUE)) try(ruska:::worker_setup(), silent = TRUE)
+  invisible(NULL)
+}
+
+
 refl <- function(px, side) {
   g <- function(b) px[[paste0(side, "_", b)]] * 2.75e-5 - 0.2
   out <- list(blue = g("blue"), green = g("green"), red = g("red"), nir = g("nir"),
@@ -265,9 +281,9 @@ analyse_pairs <- function(dir = "pairs", workers = 1, seed = 1, ...) {
     message(basename(f), ": ", conditionMessage(e)); NULL })
   set.seed(seed)
   if (workers > 1 && requireNamespace("future.apply", quietly = TRUE)) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
-    out <- future.apply::future_lapply(files, one, future.seed = TRUE)
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
+    out <- future.apply::future_lapply(files, function(f, ...) { worker_init(); one(f) }, future.seed = TRUE)
   } else {
     out <- lapply(seq_along(files), function(i) {
       if (i %% 25 == 0) message(i, " / ", length(files))

@@ -34,6 +34,22 @@ band_map <- list(
 clear_codes <- c(5440L, 21824L)
 bands <- names(band_map$TM)
 
+# Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
+# plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
+# and worker_setup() where ruska is installed, else thread variables set to 1 for the workers.
+script_plan <- function(workers) {
+  if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
+  envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1",
+            OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+  future::plan(future::multisession, workers = workers, rscript_envs = envs)
+  function() future::plan(future::sequential)
+}
+worker_init <- function() {
+  if (requireNamespace("ruska", quietly = TRUE)) try(ruska:::worker_setup(), silent = TRUE)
+  invisible(NULL)
+}
+
+
 # Sensor classes as in ruska: ETM+ from 2020 (orbit drift) separately; L8 and L9 kept apart (placebo pair)
 sensor_class <- function(satid, date) {
   out <- rep(NA_character_, length(satid))
@@ -217,11 +233,11 @@ run_pair_extract <- function(areas, study_areas, out_dir = "pairs", workers = 1,
   one <- function(a) tryCatch(extract_area(a, xy[a, 1:2], out_dir, ...),
                               error = function(e) data.frame(area = a, status = conditionMessage(e)))
   if (workers > 1) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
-    res <- future.apply::future_lapply(areas, one, future.seed = TRUE,
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
+    res <- future.apply::future_lapply(areas, function(a, ...) { worker_init(); one(a) }, future.seed = TRUE,
                                        future.globals = structure(TRUE, add = c("extract_area", "select_pairs",
-                                         "read_scene", "scene_values", "sensor_class", "sun_position", "area_terrain",
+                                         "read_scene", "scene_values", "sensor_class", "sun_position", "area_terrain", "worker_init",
                                          "band_map", "clear_codes", "bands", "landsat_dir", "dem_dir")),
                                        future.packages = c("terra", "aws.s3"))
   } else {
