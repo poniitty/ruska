@@ -1244,6 +1244,14 @@ not global linear coefficients. Long-term change is the priority; browning episo
   prior and leaves out |db - db0| > 0.05; offsets are those of clean air. New coef columns pair_offset(_se), prior_z
   (pairs-only estimate vs the prior in combined SDs; message at |z| > 2.5), haze; sensors.rds version 6 with `priors`.
   Synthetic tests use the literature prior (simulated sensors have no real-world differences).
+- Does local evidence help? Split-half check on the 808 areas (testdata/pairs808/split_half_prior.csv; NDVI, pairs of
+  an area split at random x 5, offset from one half vs the other half): areas with a precise local estimate (SE <= 0.004)
+  median |error| ETM global 0.0076 / local 0.0059 / shrunk 0.0057, late ETM+ 0.0132 / 0.0071 / 0.0071 (misses > 0.03:
+  ETM 6.3 / 3.1 / 3.1 %); SE 0.008-0.015: 0.0155 / 0.0164 / 0.0151; SE > 0.015 (9-19 % of splits) all poor, and there
+  the reported SEs are too small (z SD 3.2-3.7 vs ~1 for precise areas): few or heterogeneous pairs make heavy tails.
+  So area deviations are reproducible in independent pairs, and partial pooling is never worse than either extreme; the
+  overshoot risk sits in imprecise local estimates whose SEs are too small (next: small-sample SE correction and a
+  heavy-tailed prior for those).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
