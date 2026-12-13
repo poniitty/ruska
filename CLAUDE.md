@@ -1404,6 +1404,34 @@ not global linear coefficients. Long-term change is the priority; browning episo
     then over pairs, in cos i (fine) x pair sun class, cos i x NIR brightness, cos i x lighting difference, with
     area covariates; to separate heterogeneity, leverage and darkness. Cast shadow not included (no horizon in the
     pair files).
+- Joint global sensor model (2026-12-14, maintainer: "a single correction model with all aspects, weighted by
+  evidence"; inst/scripts/pairs/fit_global_model.R, inst/scripts/WORKFLOW.md): the precision check showed that the
+  per-area fits averaged by DerSimonian-Laird gave imprecise areas as much say as precise ones, and their estimates
+  leaned one way (season shape2 ETM -0.004 precision-weighted vs -0.011 RE; haze -0.5..-0.8 vs -1.8; ETMd slope 0.008
+  vs 0.039; cdark -0.006 vs -0.10). Now every term but the offset is estimated once from all pairs (within areas:
+  area intercepts absorbed; pairs equal weight; biweight; SEs clustered by area); area intercepts (with the pooled
+  terms) pooled by a meta-regression on greenness and |latitude| (tau in the prior width). TM = (ETM - OLI) -
+  (ETM - TM). Prior sds floored (slope 0.02, curv 0.1, shapes 0.01, haze 0.3) so that many local pairs can still
+  move them. NDVI at 0.5: ETM -0.049 (tau 0.010), ETMd -0.043 (0.012, Egger z -8: imprecise areas more negative;
+  precision-weighted -0.031), TM -0.078 (0.010); curv +0.21 (U-shaped level dependence); haze -1.6; shape2 -0.014.
+  Leave-area-out (10 folds, offsets from the pooled model only), pair RMSE vs the previous table: NDVI ETM 0.0324 ->
+  0.0311, ETMd 0.0412 -> 0.0373; NIRv 0.0194 -> 0.0182; NDMI 0.0300 -> 0.0288 (global_model_cv.csv). Darkness
+  terms in the cell model (k1 max(0, 0.2 - NIR), k2 max(0, 0.1 - NIR)) improved held-out dark cells also in the
+  placebo (L8 - L9 dark bias -0.011 -> +0.004): in cells darkness is confounded with other things, so the darkness
+  part comes from the within-pair bins instead.
+- Shade-darkness surface (R/shade.R, inst/extdata/sensor_shade_surface.csv, version pairs781-bins-2026-12-14):
+  pair_bins ci_x_nir table, NDVI difference relative to the pair's sunlit pixels, pooled with pairs equal weight,
+  zero at cos i > 0.7 / NIR 0.2-0.3. ETM - OLI: NIR < 0.05 -0.19 (shade) / -0.02 (sunlit), 0.05-0.1 -0.06 / -0.007,
+  0.1-0.15 -0.017 / -0.007, > 0.2 ~0; TM ~1.5 x; placebo flat except noisy NIR < 0.05 cells. Darkness dominates,
+  shade adds (consistent with additive band differences acting on NDVI as 1 / brightness; ETM+ red higher). ETMd
+  uses ETM's surface. sensor_offsets(shade = "surface") default: the surface is subtracted from the NDVI
+  departures (step 1) and pair differences (nir_a / nir_b in sensor_pair_data) before estimation, stored as
+  so$shade and added in sensor_correction() by each observation's own B08 and cos i (il$nir; pm_block_data
+  always reads B08). terrain_terms default "none" with the surface (cos i would count twice). NDVI only.
+- sensor_offsets(max_obs = 8e5): with 2.2 M observations at Kilpisjarvi the session peaked > 6 GB (OOM); at 8e5
+  4.1 GB.
+- pair_sample.R stop rule: "other" points cannot exist poleward of 60 degrees, so the band quotas never filled and
+  sampling ran to max_candidates; now a band counts as filled after `band_tries` (250) candidates.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
