@@ -59,6 +59,11 @@
 #'   (offset, level slope and curvature, season shape) is estimated from the pairs' pixel differences
 #'   instead of the windows (see R/sensorpairfit.R; at Kilpisjarvi the window fit over-corrected in early
 #'   and mid season). "none": windows only. Only with `shape = "season"`.
+#' @param terrain_terms Sensor-specific cos i terms: "linear" (cillum), "all" (cillum + deep-shade hinge
+#'   cdark), "none"; default "none" with the shade surface, "linear" without.
+#' @param shade "surface" (default): the global shade-darkness surface of NDVI ([shade_surface()]) is part of
+#'   the correction; "none".
+#' @param max_obs Most observations read for the estimation (memory: ~2 kB each; default 8e5).
 #' @param pair_days,min_pairs Largest days between the scenes of a pair (default 3) and fewest pairs per
 #'   sensor combination (default 8).
 #' @return A list of class ruska_sensors (also saved as sensors.rds in the cube directory): `coef` (per
@@ -70,13 +75,13 @@
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
                            pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = NULL,
-                           shade = c("surface", "none"), ...) {
+                           shade = c("surface", "none"), max_obs = 8e5, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   shade <- match.arg(shade)
   cube <- open_cube(cube)
   if (is.null(priors)) priors <- sensor_priors(cube)
-  dd <- sensor_data(cube, vars, n_rows, illumination, dem)
+  dd <- sensor_data(cube, vars, n_rows, illumination, dem, max_obs = max_obs)
   # shade-darkness surface (R/shade.R): removed from the NDVI departures before estimation, so that the
   # offsets describe sunlit, bright-enough pixels and the surface carries the rest
   sf <- if (shade == "surface") shade_surface() else NULL

@@ -291,7 +291,7 @@ sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30,
                                mountain_share = 0.3, file = "pair_points_candidates.csv", seed = 1,
                                workers = 1, verbose = TRUE, band_draw = FALSE, relief = FALSE,
                                steep_share = 0, min_relief = 300, avoid = NULL, avoid_km = 20,
-                               id_prefix = "p") {
+                               id_prefix = "p", band_tries = 250) {
   cand <- if (file.exists(file)) read.csv(file) else NULL
   set.seed(seed)
   # the candidate stream is reproducible: draw all positions up front, continue where the file ends
@@ -322,9 +322,16 @@ sample_pair_points <- function(n = 200, target_share = 0.6, bands = c(0, 15, 30,
       steep <- ok$domain == "target" & !is.na(ok$relief) & ok$relief >= min_relief
       if (sum(steep) < ns) return(FALSE)
     }
-    tb <- table(factor(ok$band[ok$domain == "target"], levels = levels(ok$band)))
-    ob <- table(factor(ok$band[ok$domain == "other"], levels = levels(ok$band)))
-    sum(pmin(tb, ceiling(nt / length(tb)) + 2)) >= nt && sum(pmin(ob, ceiling((n - nt) / length(ob)) + 2)) >= n - nt
+    # a band counts as filled when it holds its share, or when it has had band_tries candidates (land and sea)
+    # and still does not: some bands cannot fill (no "other" domain poleward of 60 degrees, little land at
+    # 55-62 S, no WorldCover / DEM over Antarctica), and select_pair_points() gives their quota to the others
+    lv <- levels(ok$band)
+    tried <- table(factor(cut(abs(cand$lat), bands, include.lowest = TRUE), levels = lv))
+    filled <- function(cnt, share) all(cnt >= share | tried >= band_tries)
+    tb <- table(factor(ok$band[ok$domain == "target"], levels = lv))
+    ob <- table(factor(ok$band[ok$domain == "other"], levels = lv))
+    filled(tb, ceiling(nt / length(lv))) && filled(ob, ceiling((n - nt) / length(lv))) &&
+      sum(tb) >= nt && sum(ob) >= n - nt
   }
   if (workers > 1) {
     restore <- script_plan(workers)

@@ -19,6 +19,7 @@ sensor_offsets(
   min_pairs = 8,
   terrain_terms = NULL,
   shade = c("surface", "none"),
+  max_obs = 8e+05,
   ...
 )
 }
@@ -57,6 +58,14 @@ and mid season). "none": windows only. Only with \code{shape = "season"}.}
 
 \item{pair_days, min_pairs}{Largest days between the scenes of a pair (default 3) and fewest pairs per
 sensor combination (default 8).}
+
+\item{terrain_terms}{Sensor-specific cos i terms: "linear" (cillum), "all" (cillum + deep-shade hinge
+cdark), "none"; default "none" with the shade surface, "linear" without.}
+
+\item{shade}{"surface" (default): the global shade-darkness surface of NDVI (\code{\link[=shade_surface]{shade_surface()}}) is part of
+the correction; "none".}
+
+\item{max_obs}{Most observations read for the estimation (memory: ~2 kB each; default 8e5).}
 
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from
