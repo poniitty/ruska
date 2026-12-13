@@ -69,17 +69,26 @@
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
-                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = "linear", ...) {
+                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = NULL,
+                           shade = c("surface", "none"), ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
+  shade <- match.arg(shade)
   cube <- open_cube(cube)
   if (is.null(priors)) priors <- sensor_priors(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
+  # shade-darkness surface (R/shade.R): removed from the NDVI departures before estimation, so that the
+  # offsets describe sunlit, bright-enough pixels and the surface carries the rest
+  sf <- if (shade == "surface") shade_surface() else NULL
+  if (!is.null(sf) && !is.null(dd$d$ndvi)) dd$d$ndvi <- dd$d$ndvi - shade_obs(sf, dd$d$sensor, dd$d$ci, dd$d$nir)
+  # with the surface the cos i terms would count the shade twice: none by default
+  if (is.null(terrain_terms)) terrain_terms <- if (is.null(sf)) "linear" else "none"
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
   so$scene_time <- scene_time(cube$scenes$date)
   so <- window_drift(cube, so, priors)
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
-                                                                     pair_days, min_pairs)
+                                                                     pair_days, min_pairs, shade = sf)
+  so$shade <- sf
   so$priors <- priors
   # sensor-specific terrain terms (cillum, cdark) are kept as estimates but not applied unless asked: at Pizol
   # they made ETMd and OLI disagree on the north-south contrast in the same years (z 1.7 -> 3.4), and in the
@@ -163,9 +172,14 @@ window_drift <- function(cube, so, priors) {
 
 # Internal: replaces the window estimates of the sensors that near-simultaneous scene pairs tie to the
 # reference (pair_offsets()) by the pair estimates; the window values are kept as window_offset etc.
-apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8) {
+apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8, shade = NULL) {
   pd <- sensor_pair_data(cube, vars, max_days = pair_days)
   if (is.null(pd)) return(so)
+  if (!is.null(shade) && !is.null(pd$ndvi) && !is.null(pd$nir_a)) {
+    ca <- if (is.null(pd$ci)) NULL else pd$ci + pd$dci / 2
+    cb <- if (is.null(pd$ci)) NULL else pd$ci - pd$dci / 2
+    pd$ndvi <- pd$ndvi - shade_obs(shade, pd$sensor_a, ca, pd$nir_a) + shade_obs(shade, pd$sensor_b, cb, pd$nir_b)
+  }
   po <- pair_offsets(pd, so, vars, reference, priors, min_pairs = min_pairs)
   so$pairs <- list(n_pairs = length(unique(pd$pair)), max_days = pair_days, estimate = po)
   if (is.null(po)) return(so)
@@ -247,7 +261,8 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i],
                            ddark = if (is.null(il$ddark)) 0 else il$ddark[i],
-                           ci = if (is.null(il$ci)) NA_real_ else il$ci[i])
+                           ci = if (is.null(il$ci)) NA_real_ else il$ci[i],
+                           nir = if (is.null(b$refl$B08)) NA_real_ else b$refl$B08[i])
     n_obs <- n_obs + nrow(i)
   }
   d <- do.call(rbind, out)
@@ -849,6 +864,12 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
       ci <- il$ci[, j, drop = FALSE]
       ci[!is.finite(ci)] <- 0.6
       off[, j] <- off[, j] + cl * (ci - 0.6) + cd * pmax(0, 0.3 - ci)
+    }
+    # shade-darkness surface (NDVI; R/shade.R): by the observation's own NIR reflectance and cos i
+    if (!is.null(so$shade) && v %in% so$shade$var && !is.null(il$nir)) {
+      off[, j] <- off[, j] + shade_lookup(so$shade[so$shade$var == v, ], s,
+                                          if (is.null(il$ci)) NULL else il$ci[, j, drop = FALSE],
+                                          il$nir[, j, drop = FALSE])
     }
   }
   if (nrow(ia)) {

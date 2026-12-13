@@ -92,7 +92,8 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
                      t = mean(scene_time(sc$date[cols])) - 2021.5,
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
-                     u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2])
+                     u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2],
+                     nir_a = refl$B08[, 1], nir_b = refl$B08[, 2])
     if (!is.null(il$ci)) {
       df$ci <- (il$ci[cells, 1] + il$ci[cells, 2]) / 2
       df$dci <- il$ci[cells, 1] - il$ci[cells, 2]

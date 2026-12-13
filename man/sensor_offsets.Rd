@@ -17,7 +17,8 @@ sensor_offsets(
   pairs = c("auto", "none"),
   pair_days = 3,
   min_pairs = 8,
-  terrain_terms = "linear",
+  terrain_terms = NULL,
+  shade = c("surface", "none"),
   ...
 )
 }

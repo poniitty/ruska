@@ -38,7 +38,8 @@ aspect_diagnostics <- function(cube, var = "ndvi", n_rows = 75, min_slope = 20, 
   if (harmonised && !is.null(so)) {
     il <- list(dsun = d$dsun * 10, sec = d$sec + sd$x_site, dcosi = matrix(d$dcosi, 1),
                ddark = if (!is.null(d$ddark)) matrix(d$ddark, 1),
-               ci = if (isTRUE(so$terrain)) matrix(d$ci, 1))
+               ci = if (isTRUE(so$terrain)) matrix(d$ci, 1),
+               nir = if (!is.null(d$nir)) matrix(d$nir, 1))
     off <- sensor_correction(so, var, d$sensor, matrix(d$level, 1), il, cols = d$scene)
     if (!is.null(off)) y <- y - off[1, ]
   }

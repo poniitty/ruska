@@ -40,7 +40,22 @@ test_that("the sensor correction follows the illumination on the slope", {
   expect_equal(off2[1, 1] - off[1, 1], -0.1 * 0.2)
   expect_equal(off2[1, 2], off[1, 2])
   g <- sensor_priors()
-  expect_gt(g$cillum[g$var == "ndvi" & g$sensor == "TM"], 0)
-  expect_lt(g$cdark[g$var == "ndvi" & g$sensor == "TM"], 0)
   expect_true(is.finite(g$dci[g$var == "ndvi"][1]))
+  expect_lt(g$offset[g$var == "ndvi" & g$sensor == "TM"], g$offset[g$var == "ndvi" & g$sensor == "ETM"])
+})
+
+test_that("the shade-darkness surface darkens ETM+ / TM NDVI of dark pixels, more in shade", {
+  sf <- shade_surface()
+  expect_true(all(c("ETM", "ETMd", "TM") %in% sf$sensor))
+  v <- ruska:::shade_lookup(sf, "ETM", c(0.05, 0.85, 0.85), c(0.04, 0.04, 0.3))
+  expect_lt(v[1], v[2])                    # shaded darker than sunlit at the same NIR
+  expect_lt(v[2], v[3])                    # dark below bright
+  expect_lt(abs(v[3]), 0.005)              # bright sunlit pixels: no extra offset
+  so <- list(coef = data.frame(var = "ndvi", sensor = "TM", offset = -0.07, slope = 0, curv = 0, shape1 = 0,
+                               shape2 = 0), illum = data.frame(var = "ndvi", dsun = 0, dsun_lev = 0, dcosi = 0,
+                               dcosi_lev = 0), shape = "none", shade = sf)
+  il <- list(dsun = rep(0, 2), sec = rep(0, 2), nir = matrix(c(0.04, 0.3), 1))
+  off <- ruska:::sensor_correction(so, "ndvi", rep("TM", 2), matrix(0.5, 1, 2), il)
+  expect_lt(off[1, 1], off[1, 2] - 0.02)
+  expect_equal(ruska:::sensor_correction(so, "nirv", rep("TM", 2), matrix(0.5, 1, 2), il), NULL)
 })

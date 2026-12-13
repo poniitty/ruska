@@ -352,10 +352,11 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
   out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv, static = static)
   if (length(cols) == 0) return(out)
   w <- w[, cols, drop = FALSE]
-  rb <- union(index_bands(vars), rule_bands(rules, vars))
+  rb <- union(union(index_bands(vars), rule_bands(rules, vars)), "B08")
   refl <- read_cube(cube, row = row, nrows = nrows, bands = rb, qa = FALSE)$refl
   if (length(cols) < ns) for (b in names(refl)) refl[[b]] <- refl[[b]][, cols, drop = FALSE]
   w[rule_drop(refl, cube$scenes$sun_elevation[cols], rules, vars)] <- 0
+  nir_obs <- refl$B08
   refl <- refl[intersect(names(refl), index_bands(vars))]
   ind <- calc_indices(refl, vars)
   rm(refl)
@@ -380,6 +381,7 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     sens <- sensor_class(cube$scenes)[cols]
     il <- illum_covariates(cube, row, nrows, cols)
     if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ddark <- NULL
+    il$nir <- nir_obs
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
@@ -392,6 +394,7 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     }
     rm(lev, il)
   }
+  rm(nir_obs)
   for (v in vars) z[[v]][w == 0] <- 0
   # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside
   # for the level metrics of fit_pixels()
