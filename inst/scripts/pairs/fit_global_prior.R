@@ -177,6 +177,7 @@ for (v in unique(res$var)) {
 # (ETM - OLI) - (ETM - TM) per area. Random-effects means, sd = sqrt(SE^2 + tau^2). dci: the index change per
 # unit difference of the two scenes' cos(i) (illumination itself, sensor-independent: a nuisance of the pair fit)
 out$cillum <- 0; out$cillum_sd <- 0; out$cdark <- 0; out$cdark_sd <- 0; out$dci <- NA; out$dci_sd <- NA
+out$ddark <- NA; out$ddark_sd <- NA
 out$terrain_areas <- 0L
 tver <- ""
 if (!is.na(terrain_file) && file.exists(terrain_file)) {
@@ -222,6 +223,16 @@ if (!is.na(terrain_file) && file.exists(terrain_file)) {
     # (ETM - OLI) - (ETM - TM); random-effects means. Replaces the linear-only cillum where the bins exist.
     # preferred: the within-pair dark term of pair_terrain.R (pair fixed effects, the scenes' illumination
     # difference held: M_shape), per area; the bins (residuals without the dci term) only as a fallback
+    # M_shape2 (dark2 / ddark2 / dci2: with the shared deep-shade difference term) preferred over M_shape
+    if (!is.null(tc$dark2) && any(is.finite(tc$dark2[tc$var == v]))) {
+      tc$dark[tc$var == v] <- tc$dark2[tc$var == v]; tc$dark_se[tc$var == v] <- tc$dark2_se[tc$var == v]
+      tc$dci[tc$var == v] <- tc$dci2[tc$var == v]; tc$dci_se[tc$var == v] <- tc$dci2_se[tc$var == v]
+      sh <- tc[tc$var == v & is.finite(tc$ddark2) & is.finite(tc$ddark2_se) & tc$ddark2_se > 0, ]
+      if (nrow(sh) >= 5) {
+        m <- meta_reg(sh$ddark2, sh$ddark2_se, cbind(int = rep(1, nrow(sh))))
+        out$ddark[out$var == v] <- m$coef[1]; out$ddark_sd[out$var == v] <- sqrt(m$V[1, 1] + m$tau^2)
+      }
+    }
     has_dark <- !is.null(tc$dark) && any(is.finite(tc$dark[tc$var == v]))
     if (has_dark) {
       gd <- function(cb) {
@@ -286,7 +297,7 @@ if (!is.na(terrain_file) && file.exists(terrain_file)) {
   }
   tver <- paste0("+terrain", length(unique(tc$area)))
 }
-out$version <- paste0("pairs808-2026-12-13b", tver)
+out$version <- paste0("pairs808-2026-12-13c", tver)
 dir.create(dirname(out_file), showWarnings = FALSE, recursive = TRUE)
 utils::write.csv(out, out_file, row.names = FALSE)
 utils::write.csv(res, file.path(dirname(cells_file), "prior_area_fits.csv"), row.names = FALSE)

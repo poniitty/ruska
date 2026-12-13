@@ -1370,6 +1370,28 @@ not global linear coefficients. Long-term change is the priority; browning episo
     0.03-0.10, so at cdark ~-0.10 to -0.12 the uncorrected pole-minus-equator sensor difference is ~0.003-0.012
     NDVI (TM largest at Toolik / Pizol): a TM -> OLI switch then reads as ~+0.001-0.004 / decade extra greening
     of pole slopes (same sign as the observed +0.007..+0.033), less for 1999-2026.
+  - With the shared deep-shade term (maintainer's run of M_shape2, 781 areas, testdata/pairs808/terrain3; NDVI
+    sensor dark terms, M_shape -> M_shape2): ETM - OLI -0.099 -> -0.102, ETMd - OLI8 -0.082 -> -0.083, ETMd - OLI9
+    -0.070 -> -0.039, ETM - TM +0.020 -> +0.018, placebo 0; the shared ddark -0.02..-0.07 (z -13 in ETMd pairs, the
+    placebo -0.034). NIRv ETMd changes sign (-0.003 / -0.007 -> +0.006 / +0.009), NDMI ETMd halves (0.136 / 0.165
+    -> 0.065 / 0.083); ETM - OLI stable in all indices. So the ETM+ / TM deep-shade terms are sensor differences;
+    for late ETM+ (earlier overpass) and NIRv / NDMI part was time-of-day physics. Per-area estimates with both
+    terms are noisy (ETMd dark vs dark2 r 0.29): leaving each area out, its term deviates from the others' prior
+    by robust z SD 1.0-1.8 but SD 3-6, and 62-72 % of areas have the mean's sign (NDVI).
+  - Implemented (2026-12-13, prior version pairs808-2026-12-13c+terrain781): fit_global_prior.R takes cdark,
+    dci and the shared `ddark` (NDVI -0.027, sd 0.054; NIRv -0.022; NDMI +0.040) from M_shape2 (cdark NDVI ETM
+    -0.103, ETMd -0.080, TM -0.111); illum_covariates() gives ddark = max(0, 0.3 - cos i) - the same under the
+    typical sun (sensor-independent, step 1 with the global prior, applied to all observations); pair_offsets()
+    has the shared ddark term (prior from the table) and the few-pairs penalty also on cdark; terrain_terms = TRUE
+    by default again.
+  - Transfer test (inst/scripts/pairs/pair_terrain.R transfer_pairs() / transfer_summary(); pilot 42 areas,
+    testdata/pilot_transfer): fitted on half the pairs, held-out within-pair contrast deep shade minus sunlit,
+    NDVI, with / without the deep-shade terms: ETM - OLI (similar lighting, 21 areas) +0.002 +- 0.004 / -0.017 +-
+    0.003; ETMd - OLI8 (lit differently, 19) +0.002 +- 0.004 / -0.013 +- 0.005; ETMd - OLI9 (11) +0.013 +- 0.005 /
+    +0.005 +- 0.006 (over-corrects); placebo 0.002 / -0.002. Full run on Roihu pending.
+  - Simulator (Kilpisjarvi calendar, truth 0) with the shared term: ETMd cdark +0.031 -> +0.012, TM still +0.039
+    (the simulator's cast shadows and sun-dependent diffuse share are not a cos i hinge); pole trend artefacts
+    unchanged across v1 / v2 / v3 (peak 0.000, mean -0.002 per decade, spring +0.47 d).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

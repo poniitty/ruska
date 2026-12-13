@@ -69,7 +69,7 @@
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
-                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = FALSE, ...) {
+                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = TRUE, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   cube <- open_cube(cube)
@@ -238,6 +238,7 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i],
+                           ddark = if (is.null(il$ddark)) 0 else il$ddark[i],
                            ci = if (is.null(il$ci)) NA_real_ else il$ci[i])
     n_obs <- n_obs + nrow(i)
   }
@@ -313,7 +314,11 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
     }
     if (illumination) {
       X <- cbind(X, dsun = x$dsun, dsun_lev = x$dsun * x$lev)
-      if (terrain) X <- cbind(X, dcosi = x$dcosi, dcosi_lev = x$dcosi * x$lev)
+      if (terrain) {
+        X <- cbind(X, dcosi = x$dcosi, dcosi_lev = x$dcosi * x$lev)
+        if (!is.null(x$ddark) && isTRUE(stats::sd(x$ddark, na.rm = TRUE) > 1e-6))
+          X <- cbind(X, ddark = ifelse(is.finite(x$ddark), x$ddark, 0))
+      }
     }
     w <- rep(1, length(y))
     multi <- as.vector(table(x$g)[x$g]) > 1          # single observations of a group carry no information
@@ -321,8 +326,10 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       fit <- fe_wls(y, X, x$g, w, cluster = x$scene)
       e <- fit$resid
       s_e <- 1.4826 * stats::median(abs(e[multi]))
+      if (!is.finite(s_e) || s_e <= 0) s_e <- stats::sd(e[multi])
+      if (getOption("ruska.debug_fe", FALSE)) message("step 1 it ", it, ": s_e ", signif(s_e, 3), ", NA resid ", sum(!is.finite(e)))
       u <- e / (4 * s_e)
-      w <- ifelse(abs(u) < 1, (1 - u^2)^2, 0)
+      w <- ifelse(is.finite(u) & abs(u) < 1, (1 - u^2)^2, 0)
     }
     co <- fit$coef
     se <- fit$se
@@ -361,7 +368,7 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
              shape_z = NA)
       }
     })
-    il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0)
+    il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0, ddark = 0)
     hit <- intersect(names(il), names(co))
     il[hit] <- co[hit]
     # the terrain illumination term with the global prior: within-scene pairs of 781 areas, the index change
@@ -371,10 +378,20 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       sdci <- priors$dci_sd[priors$var == v & is.finite(priors$dci)]
       if (length(pdci)) il[["dcosi"]] <- post(co[["dcosi"]], se[["dcosi"]], c(mean = pdci[1], sd = sdci[1]))[1]
     }
+    # and its deep-shade counterpart (ddark; NDVI -0.02..-0.07; estimated best from pairs lit differently)
+    if (!is.null(priors$ddark)) {
+      pdd <- priors$ddark[priors$var == v & is.finite(priors$ddark)]
+      sdd <- priors$ddark_sd[priors$var == v & is.finite(priors$ddark)]
+      if (length(pdd)) {
+        il[["ddark"]] <- if ("ddark" %in% hit) post(co[["ddark"]], se[["ddark"]], c(mean = pdd[1], sd = sdd[1]))[1]
+                         else if (terrain) pdd[1] else 0
+      }
+    }
     illum[[v]] <- data.frame(var = v, t(il), row.names = NULL)
     # step 2: scene x cluster means of the departures with the shape and illumination terms removed
     adj <- co[["lev"]] * x$lev + il[["dsun"]] * x$dsun + il[["dsun_lev"]] * x$dsun * x$lev +
-      il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev
+      il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev +
+      il[["ddark"]] * (if (is.null(x$ddark)) 0 else x$ddark)
     for (s in sens) {
       j <- x$sensor == s
       adj[j] <- adj[j] + shp[[s]]$slope[1] * x$lev[j] + shp[[s]]$curv[1] * x$lev[j]^2 +
@@ -529,10 +546,11 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
                     cillum = if (is.null(g$cillum)) 0 else g$cillum, cillum_sd = if (is.null(g$cillum_sd)) 0 else g$cillum_sd,
                     cdark = if (is.null(g$cdark)) 0 else g$cdark, cdark_sd = if (is.null(g$cdark_sd)) 0 else g$cdark_sd,
                     dci = if (is.null(g$dci)) NA else g$dci, dci_sd = if (is.null(g$dci_sd)) NA else g$dci_sd,
+                    ddark = if (is.null(g$ddark)) NA else g$ddark, ddark_sd = if (is.null(g$ddark_sd)) NA else g$ddark_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
                     stringsAsFactors = FALSE)
-  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "haze", "haze_sd", "blue0",
-         "tau", "version")] <- list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, g$version[1])
+  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "ddark", "ddark_sd", "haze",
+         "haze_sd", "blue0", "tau", "version")] <- list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, NA, NA, g$version[1])
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out
@@ -829,6 +847,7 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)
     off <- off + ia$dsun * ds + ia$dsun_lev * ds * lv
     if (!is.null(il$dcosi)) off <- off + ia$dcosi * il$dcosi + ia$dcosi_lev * il$dcosi * lv
+    if (!is.null(il$ddark) && !is.null(ia$ddark) && is.finite(ia$ddark)) off <- off + ia$ddark * il$ddark
   }
   off
 }

@@ -217,6 +217,10 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       X <- do.call(cbind, cols)
       if (has_haze) X <- cbind(X, haze = pd$dbx)
       if (!is.null(pd$dci)) X <- cbind(X, dci = pd$dci)
+      # the deep-shade difference between the two scenes, shared by all sensors (illumination physics);
+      # without it a sensor flying at another time of day takes part of the physics into its own cdark
+      if (!is.null(pd$ci) && !is.null(pd$dci))
+        X <- cbind(X, ddark = pmax(0, 0.3 - (pd$ci + pd$dci / 2)) - pmax(0, 0.3 - (pd$ci - pd$dci / 2)))
       npair <- table(pd$pair)
       w0 <- 1 / as.vector(npair[as.character(pd$pair)])
       w <- w0
@@ -257,6 +261,14 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       tau_s <- if (length(tau_s) && is.finite(tau_s[1])) tau_s[1] else 0.0156
       np_s <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
       f$V[j, j] <- f$V[j, j] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
+      # the same for the deep-shade term: leaving each of the 781 areas out, its deep-shade term deviated
+      # from the others' prior by robust z SD 1.0-1.8 but SD 3-6 (pair-clustered SEs too small in the tails)
+      jd <- match(paste(s, "cdark", sep = "_"), f$names)
+      if (!is.na(jd)) {
+        sd_d <- pr(v, s, "cdark")[2]
+        if (!is.finite(sd_d) || sd_d <= 0) sd_d <- 0.05
+        f$V[jd, jd] <- f$V[jd, jd] + (pair_sd_factor * sd_d)^2 / max(np_s, 1)
+      }
     }
     # combine with the priors (full covariance of the data estimate, independent priors)
     dci_prior <- function(v) {
@@ -264,8 +276,15 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       if (is.null(priors$dci) || !nrow(p) || !is.finite(p$dci[1])) return(c(0, 0.2))
       c(p$dci[1], p$dci_sd[1])
     }
+    ddark_prior <- function(v) {
+      if (is.null(priors$ddark)) return(c(0, 0.2))
+      p <- priors[priors$var == v & is.finite(priors$ddark), , drop = FALSE]
+      if (!nrow(p)) return(c(0, 0.2))
+      c(p$ddark[1], p$ddark_sd[1])
+    }
     prn <- function(nm) {
       if (nm == "haze") return(haze_prior(v))
+      if (nm == "ddark") return(ddark_prior(v))
       if (nm == "dci") return(dci_prior(v))
       p <- strsplit(nm, "_")[[1]]
       out <- pr(v, p[1], p[2])

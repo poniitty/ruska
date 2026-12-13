@@ -274,3 +274,153 @@ terrain_between <- function(tr, min_pairs = 8) {
   cat(txt, sep = "\n")
   invisible(out)
 }
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Transfer tests (2026-12-13): does a deep-shade sensor term estimated from one set of pairs predict the
+# deep-shade contrast in other pairs, above all in pairs whose two scenes are lit differently (late ETM+ ~1 h
+# earlier, 2-3 day pairs)? That is the situation of the time series, where the two sensors observe on
+# different dates. Per area x combination x index, `n_split` random halves of the pairs: M_shape2 and a model
+# without the deep-shade terms (base + ci + dci) are fitted on one half; on the other half the within-pair
+# residual contrast deep shade (cos i < 0.3) minus sunlit (cos i > 0.5) is computed per pair. A model that
+# transfers leaves contrasts ~0; the model without deep-shade terms leaves the sensor's deep-shade difference.
+# Pairs are classed by lighting difference: |mean (cos i_a - cos i_b)| of their deep-shade pixels < 0.05
+# ("same") or >= 0.05 ("different").
+#   source("pair_terrain.R"); tt <- transfer_pairs("pairs", workers = 8); transfer_summary(tt)
+# Writes pair_transfer.csv (per area x combo x var x split x lighting class) and pair_transfer_summary.csv.
+
+pt_prep <- function(f, haze_abs = 0.05, min_pix = 2000, vza = 6) {
+  x <- readRDS(f)
+  if (is.null(x$pix) || !nrow(x$pix) || is.null(x$pix$slope)) return(NULL)
+  scale <- if (!is.null(x$dn_scale)) x$dn_scale else c(mult = 2.75e-5, add = -0.2)
+  lat <- unname(x$lonlat[2])
+  p <- x$pairs[x$pairs$n_sampled > 0 & !is.na(x$pairs$n_sampled), ]
+  if (!nrow(p)) return(NULL)
+  sc <- x$scenes
+  px <- x$pix[x$pix$pair %in% p$pair & is.finite(x$pix$slope) & is.finite(x$pix$aspect), ]
+  if (nrow(px) < min_pix) return(NULL)
+  mp <- match(px$pair, p$pair)
+  ia <- match(p$file_a[mp], sc$file); ib <- match(p$file_b[mp], sc$file)
+  za <- 90 - sc$sun_elev[ia]; zb <- 90 - sc$sun_elev[ib]
+  ci_a <- pt_cosi(za, sc$sun_az[ia], px$slope, px$aspect)
+  ci_b <- pt_cosi(zb, sc$sun_az[ib], px$slope, px$aspect)
+  # view direction: adjacent paths (path numbers grow westwards; 233 and 1 are neighbours)
+  dpath <- ((sc$path[ia] - sc$path[ib] + 116) %% 233) - 116
+  head <- 180 + asin(pmax(-1, pmin(1, -cos(98.2 * pi / 180) / cos(lat * pi / 180)))) * 180 / pi
+  az_w <- (head + 90) %% 360; az_e <- (head - 90) %% 360          # pixel -> sensor on the western / eastern track
+  vaz_a <- ifelse(dpath > 0, az_w, ifelse(dpath < 0, az_e, NA))
+  vaz_b <- ifelse(dpath > 0, az_e, ifelse(dpath < 0, az_w, NA))
+  cv_a <- ifelse(is.na(vaz_a), cos(vza * pi / 180), pt_cosi(vza, vaz_a, px$slope, px$aspect))
+  cv_b <- ifelse(is.na(vaz_b), cos(vza * pi / 180), pt_cosi(vza, vaz_b, px$slope, px$aspect))
+  r <- pi / 180
+  asp_pole <- if (lat >= 0) px$aspect else (px$aspect + 180) %% 360
+  pole <- sin(px$slope * r) * cos(asp_pole * r)
+  east <- sin(px$slope * r) * sin(px$aspect * r)
+  steep <- sin(px$slope * r)
+  A <- pt_refl(px, "a", scale); B <- pt_refl(px, "b", scale)
+  combo <- p$combo[mp]
+  db <- A$blue - B$blue - ifelse(combo %in% names(pt_db0), pt_db0[combo], 0)
+  dt <- as.numeric(as.Date(p$date_a[mp]) - as.Date(p$date_b[mp]))
+  lv <- (A$ndvi + B$ndvi) / 2
+  ci <- (ci_a + ci_b) / 2
+  shade <- as.numeric(ci_a < 0.2 & ci_b < 0.2)
+  ok <- is.finite(db) & abs(db) <= haze_abs & is.finite(lv) & lv > -0.1 & lv < 1
+  sector <- ifelse(px$slope < 15, "flat", c("pole", "east", "equator", "west")[
+    1 + floor(((asp_pole + 45) %% 360) / 90)])
+  # east / west follow the true aspect also in the south
+  sector[sector %in% c("east", "west") & lat < 0] <- ifelse(sector[sector %in% c("east", "west") & lat < 0] == "east", "west", "east")
+  ciclass <- cut(ci, c(-1, 0.3, 0.5, 0.7, 1.01), labels = c("<0.3", "0.3-0.5", "0.5-0.7", ">0.7"))
+  list(x = x, px = px, combo = combo, ok = ok, A = A, B = B, lv = lv, db = db, dt = dt, pole = pole, east = east,
+       ci = ci, ci_a = ci_a, ci_b = ci_b)
+}
+
+transfer_area <- function(f, n_split = 5, min_pairs = 10, haze_abs = 0.05, seed = 1) {
+  pp <- pt_prep(f, haze_abs = haze_abs)
+  if (is.null(pp)) return(NULL)
+  with(pp, {
+    out <- list()
+    for (cb in unique(combo)) {
+      j <- which(combo == cb & ok)
+      prs <- unique(px$pair[j])
+      if (length(prs) < min_pairs) next
+      g <- px$pair[j]
+      w0 <- 1 / as.vector(table(g)[as.character(g)])
+      ha <- pmax(0, 0.3 - ci_a[j]); hb <- pmax(0, 0.3 - ci_b[j])
+      # lighting difference of each pair in its deep shade
+      sh <- (ci_a[j] + ci_b[j]) / 2 < 0.3
+      ld <- tapply(abs(ci_a[j] - ci_b[j])[sh], g[sh], mean)
+      for (v in pt_vars) {
+        y <- A[[v]][j] - B[[v]][j]
+        base <- cbind(lv = lv[j] - 0.5, lv2 = (lv[j] - 0.5)^2, haze = db[j], dt_pole = dt[j] * pole[j],
+                      dt_east = dt[j] * east[j], ci = ci[j] - 0.6, dci = ci_a[j] - ci_b[j])
+        full <- cbind(base, dark = (ha + hb) / 2, ddark = ha - hb)
+        set.seed(seed)
+        for (k in seq_len(n_split)) {
+          trn <- sample(prs, floor(length(prs) / 2))
+          it <- g %in% trn
+          f0 <- pt_fit(y[it], base[it, , drop = FALSE], w0[it], g[it])
+          f1 <- pt_fit(y[it], full[it, , drop = FALSE], w0[it], g[it])
+          if (is.null(f0) || is.null(f1)) next
+          pred <- function(fm, X) drop(X[, fm$names, drop = FALSE] %*% fm$coef)
+          te <- !it & stats::complete.cases(full) & is.finite(y)
+          for (mod in c("no_dark", "dark")) {
+            fm <- if (mod == "dark") f1 else f0
+            X <- if (mod == "dark") full else base
+            e <- y[te] - pred(fm, X[te, , drop = FALSE])
+            gg <- g[te]; cc <- (ci_a[j][te] + ci_b[j][te]) / 2
+            e <- e - stats::ave(e, gg)                                     # pair fixed effect
+            ds <- tapply(e[cc < 0.3], gg[cc < 0.3], mean); sl <- tapply(e[cc > 0.5], gg[cc > 0.5], mean)
+            nd <- tapply(cc < 0.3, gg, sum)
+            k2 <- intersect(names(ds), names(sl))
+            k2 <- k2[nd[k2] >= 20]
+            if (length(k2) < 3) next
+            con <- ds[k2] - sl[k2]
+            cls <- ifelse(is.finite(ld[k2]) & ld[k2] >= 0.05, "different", "same")
+            for (cl in unique(cls)) {
+              z <- con[cls == cl]
+              out[[length(out) + 1]] <- data.frame(area = x$area, lat = x$lonlat[2], combo = cb, var = v,
+                split = k, model = mod, lighting = cl, n_pairs = length(z), contrast = mean(z),
+                se = if (length(z) > 1) stats::sd(z) / sqrt(length(z)) else NA_real_,
+                dark_fit = if (mod == "dark") f1$coef[match("dark", f1$names)] else NA_real_)
+            }
+          }
+        }
+      }
+    }
+    if (length(out)) do.call(rbind, out)
+  })
+}
+
+transfer_pairs <- function(dir = "pairs", workers = 1, ...) {
+  files <- list.files(dir, pattern = "\\.rds$", full.names = TRUE)
+  files <- files[!grepl("^pair_", basename(files))]
+  t0 <- Sys.time()
+  one <- function(f, ...) tryCatch(transfer_area(f, ...), error = function(e) { message(basename(f), ": ", conditionMessage(e)); NULL })
+  if (workers > 1) {
+    restore <- pt_plan(workers)
+    on.exit(restore(), add = TRUE)
+    out <- future.apply::future_lapply(files, function(f, ...) { pt_worker_init(); one(f, ...) }, ...,
+                                       future.seed = TRUE, future.chunk.size = 1)
+  } else out <- lapply(files, one, ...)
+  tt <- do.call(rbind, out)
+  utils::write.csv(tt, file.path(dir, "pair_transfer.csv"), row.names = FALSE)
+  message(sprintf("%d areas, %.1f min", length(unique(tt$area)), as.numeric(difftime(Sys.time(), t0, units = "mins"))))
+  invisible(tt)
+}
+
+# Over areas: mean held-out deep-shade contrast per combination x index x model x lighting class (areas
+# weighted equally, SE over areas), and the share of areas whose mean contrast is within 2 SE of 0
+transfer_summary <- function(tt, dir = NULL) {
+  tt$combo[tt$combo %in% c("ETM-OLI8", "ETM-OLI9")] <- "ETM-OLI"
+  a <- stats::aggregate(cbind(contrast, n_pairs) ~ area + combo + var + model + lighting, tt, mean)
+  key <- interaction(a$combo, a$var, a$model, a$lighting, drop = TRUE)
+  s <- do.call(rbind, lapply(split(a, key), function(z) data.frame(combo = z$combo[1], var = z$var[1],
+    model = z$model[1], lighting = z$lighting[1], areas = nrow(z), mean_contrast = mean(z$contrast),
+    se = stats::sd(z$contrast) / sqrt(nrow(z)), median_contrast = stats::median(z$contrast),
+    rms_contrast = sqrt(mean(z$contrast^2)))))
+  s <- s[order(s$var, s$combo, s$lighting, s$model), ]
+  rownames(s) <- NULL
+  if (!is.null(dir)) utils::write.csv(s, file.path(dir, "pair_transfer_summary.csv"), row.names = FALSE)
+  print(s, digits = 3)
+  invisible(s)
+}

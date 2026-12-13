@@ -102,6 +102,11 @@ illum_covariates <- function(cube, row, nrows, cols) {
     out$dcosi <- ci(el, az) - ci(el0, az0)
     # cos(i) itself (sun incidence on the slope; pixel x scene): the sensors' offsets differ with it
     out$ci <- outer(cos(sl), sin(el)) + outer(sin(sl), cos(el)) * cos(outer(-as, az, "+"))
+    # deep shade (max(0, 0.3 - cos i)) minus that under the typical sun: the non-linear part of the
+    # illumination physics, shared by all sensors (781-area pairs: NDVI -0.02..-0.07 per unit)
+    ci0 <- outer(cos(sl), sin(el0)) + outer(sin(sl), cos(el0)) * cos(outer(-as, az0, "+"))
+    out$ddark <- pmax(0, 0.3 - out$ci) - pmax(0, 0.3 - ci0)
+    out$ddark[!is.finite(out$ddark)] <- 0
   }
   out
 }
