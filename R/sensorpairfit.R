@@ -5,8 +5,14 @@
 # of such a pair, after the change of each pixel's stage-1 baseline between the two dates, are a direct
 # measure of the difference of the two sensors' offset functions at the pixel's level and season position:
 #
-#   d = f_A(level, u) - f_B(level, u),   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),  f_reference = 0,
+#   d = f_A(level, u) - f_B(level, u) + h (db - db0_AB),
+#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),  f_reference = 0,
 #
+# with db the blue reflectance difference of the two scenes at the pixel and db0_AB the two sensors' blue
+# difference in clean air (blue0 of sensor_priors(): ETM+ 0.006 and TM 0.010 above OLI). Pair pixels are
+# screened, but thin haze that one scene has and the other not still lowers its NDVI by about 2 per unit of
+# blue excess (808 areas, the same slope in the L8-L9 placebo); the offsets are those of clean air (h with
+# the global prior).
 # with lv = level - 0.5 (clamped to 0..0.9 as in sensor_correction()) and u the season position. All
 # pairs are fitted jointly (TM-ETM pairs tie TM to OLI through ETM), each pair with equal total weight,
 # robust (biweight), with standard errors clustered by pair (pairs, not pixels, are the units: scene-wide
@@ -52,7 +58,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     ix[unique(round(seq(1, length(ix), length.out = max_pairs)))]
   }))
   pr <- pr[sort(keep_pr), , drop = FALSE]
-  bands <- union(index_bands(vars), "B08")
+  bands <- union(index_bands(vars), c("B08", "B02"))
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")))
   coef_of <- function(v) bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
   # the cached screening codes (reading the whole cube's screening for every pair took > 30 min at Toolik)
@@ -81,8 +87,8 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     lev <- predict_baseline(coef_of("ndvi")[cells, , drop = FALSE], sc$doy[cols])
     df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
-                     u = mean(u_sc[cols]))
-    good <- is.finite(df$level)
+                     u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2])
+    good <- is.finite(df$level) & is.finite(df$db)
     for (v in vars) {
       base <- predict_baseline(coef_of(v)[cells, , drop = FALSE], sc$doy[cols])
       df[[v]] <- (ix[[v]][, 1] - ix[[v]][, 2]) - (base[, 1] - base[, 2])
@@ -97,7 +103,8 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
 # Internal: offsets from the pair table (see the head of this file). so: the window estimate (sensor
 # offsets of the sensors that pairs do not tie to the reference are taken from it). Returns the coef rows
 # to replace (offset, slope, curv, shape1, shape2 and their sds, n_pairs) per index and sensor.
-pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8) {
+pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8,
+                         haze_abs = 0.05) {
   basis <- function(lev, u) {
     lv <- pmin(pmax(lev, 0), 0.9) - 0.5
     cbind(offset = 1, slope = lv, curv = lv^2, shape1 = u, shape2 = u^2 - 1 / 3)
@@ -130,6 +137,28 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
   use <- (pd$sensor_a %in% tied | pd$sensor_a %in% so$coef$sensor) & (pd$sensor_b %in% tied | pd$sensor_b %in% so$coef$sensor)
   use <- use & (pd$sensor_a %in% tied | pd$sensor_b %in% tied)
   pd <- pd[use, , drop = FALSE]
+  # haze: the blue difference of the two scenes beyond the sensors' clean-air blue difference (ETM+ is bluer
+  # than OLI by 0.006 even when both scenes have low aerosol, TM by 0.010); the offsets are evaluated in clean
+  # air (haze 0). Pixels with a blue excess beyond haze_abs are left out.
+  has_haze <- !is.null(pd$db)
+  if (has_haze) {
+    b0 <- landsat_blue0
+    if (!is.null(priors$blue0)) {
+      pb <- priors[is.finite(priors$blue0), c("sensor", "blue0")]
+      pb <- pb[!duplicated(pb$sensor), ]
+      b0[pb$sensor] <- pb$blue0
+    }
+    b0f <- function(s) ifelse(s %in% names(b0), b0[s], 0)
+    pd$dbx <- pd$db - (b0f(pd$sensor_a) - b0f(pd$sensor_b))
+    pd <- pd[abs(pd$dbx) <= haze_abs, , drop = FALSE]
+  }
+  haze_prior <- function(v) {
+    if (is.null(priors$haze)) return(c(0, 5))
+    p <- priors[priors$var == v & is.finite(priors$haze), , drop = FALSE]
+    if (!nrow(p)) return(c(0, 5))
+    p <- p[if ("ETM" %in% p$sensor) which(p$sensor == "ETM")[1] else 1, ]
+    c(p$haze, p$haze_sd)
+  }
   Z <- basis(pd$level, pd$u)
   out <- list()
   for (v in vars) {
@@ -156,6 +185,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         cols[[s]] <- m
       }
       X <- do.call(cbind, cols)
+      if (has_haze) X <- cbind(X, haze = pd$dbx)
       npair <- table(pd$pair)
       w0 <- 1 / as.vector(npair[as.character(pd$pair)])
       w <- w0
@@ -185,8 +215,9 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     }
     f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
     # combine with the priors (full covariance of the data estimate, independent priors)
-    pm <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[1] }, numeric(1))
-    ps <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[2] }, numeric(1))
+    prn <- function(nm) if (nm == "haze") haze_prior(v) else { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2]) }
+    pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))
+    ps <- vapply(f$names, function(nm) prn(nm)[2], numeric(1))
     Vi <- tryCatch(solve(f$V + diag(1e-12, length(f$beta))), error = function(e) NULL)
     if (is.null(Vi)) next
     P <- diag(1 / ps^2, length(ps))
@@ -198,11 +229,17 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     for (s in est) {
       g <- function(tm, what) { nm <- paste(s, tm, sep = "_"); if (nm %in% names(what)) what[[nm]] else 0 }
       np <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
+      # how far the pairs alone put the offset from the prior, in combined standard deviations
+      po <- g("offset", stats::setNames(f$beta, f$names))
+      po_se <- g("offset", stats::setNames(sqrt(diag(f$V)), f$names))
+      pz <- (po - pr(v, s, "offset")[1]) / sqrt(po_se^2 + pr(v, s, "offset")[2]^2)
       out[[length(out) + 1]] <- data.frame(var = v, sensor = s,
         offset = g("offset", mu), slope = g("slope", mu), curv = g("curv", mu), shape1 = g("shape1", mu), shape2 = g("shape2", mu),
         offset_sd = g("offset", sdv), slope_sd = g("slope", sdv), curv_sd = g("curv", sdv), shape1_sd = g("shape1", sdv),
-        shape2_sd = g("shape2", sdv), pair_offset = g("offset", stats::setNames(f$beta, f$names)),
-        pair_offset_se = g("offset", stats::setNames(sqrt(diag(f$V)), f$names)), n_pairs = np,
+        shape2_sd = g("shape2", sdv), pair_offset = po,
+        pair_offset_se = po_se, prior_z = pz,
+        haze = if ("haze" %in% names(mu)) mu[["haze"]] else NA_real_,
+        haze_se = if ("haze" %in% names(sdv)) sdv[["haze"]] else NA_real_, n_pairs = np,
         shape_kept = keep_shape[[s]], row.names = NULL)
     }
   }

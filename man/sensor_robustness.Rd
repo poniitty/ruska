@@ -13,7 +13,7 @@ sensor_robustness(
   min_years = 8,
   seed = 1,
   reference = "OLI",
-  priors = sensor_priors(),
+  priors = NULL,
   rw_scale = 1,
   shape = c("season", "sun", "none"),
   step2 = c("shared", "independent"),

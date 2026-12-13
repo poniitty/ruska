@@ -4,19 +4,43 @@
 \alias{sensor_priors}
 \title{Prior distributions of the Landsat sensor terms}
 \usage{
-sensor_priors()
+sensor_priors(cube = NULL, source = c("global", "literature"), file = NULL)
+}
+\arguments{
+\item{cube}{A cube (see \code{\link[=open_cube]{open_cube()}}) or its directory, after \code{\link[=screen_cube]{screen_cube()}}; NULL gives the prior at
+greenness 0.5 and latitude 60 degrees.}
+
+\item{source}{"global" (default) or "literature".}
+
+\item{file}{The global prior table (default the package's).}
 }
 \value{
-A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd (curvature in level,
-per squared NDVI unit around 0.5), shape1, shape1_sd, shape2,
-shape2_sd.
+A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd, shape1,
+shape1_sd, shape2, shape2_sd, and for the global prior haze, haze_sd, blue0, tau, version; attribute
+\code{site} (greenness, latitude).
 }
 \description{
-Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and the site's
-typical sun), level slopes (b, per NDVI unit) and sun terms (c, per unit of air mass 1 / sin(sun
-elevation)) of each sensor relative to OLI, used by \code{\link[=sensor_offsets]{sensor_offsets()}}. The offset means follow the
-published cross-calibrations (OLI NDVI about 0.01-0.02 above ETM+, TM about 0.02 below ETM+: Roy et
-al. 2016, Ju & Masek 2016); the standard deviations are wide (0.03), so a site with good overlap
-decides by its own data and a site without keeps an honest uncertainty. Rows with var and sensor
-"default" apply to all others.
+Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5), level slopes
+(b, per NDVI unit) and curvatures (c, per squared NDVI unit around 0.5) of each sensor class relative to
+OLI, used by \code{\link[=sensor_offsets]{sensor_offsets()}}.
+}
+\details{
+\code{source = "global"} (default) reads the global prior fitted to near-simultaneous scene pairs of 808 areas
+worldwide (inst/extdata/sensor_prior_global.csv, made by inst/scripts/pairs/fit_global_prior.R): per
+index and sensor class the offset in clean air (pair differences regressed on the blue difference of the
+two scenes, evaluated at the blue difference the two sensors show when both scenes have low aerosol), a
+meta-regression of the offset on landscape greenness and |latitude|, and the between-area standard
+deviation tau. With a cube, the prior mean is the meta-regression's prediction for the site's greenness
+(median over pixels of the stage-1 NDVI baseline in the season window) and latitude, and the prior
+standard deviation sqrt(prediction variance + tau^2 + source_sd^2): local data may move the offset
+as far as areas actually differ from each other, not further unless they are precise. NDVI at 0.5:
+ETM+ about -0.047, late ETM+ -0.037, TM -0.074 below OLI, tau 0.016-0.020. Also the haze slope of the
+pair differences per unit blue difference (\code{haze}, \code{haze_sd}) and the clean-air blue excess over OLI
+(\code{blue0}), used by the local pair fit.
+
+\code{source = "literature"}: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
+0.05), for sensitivity runs.
+
+Rows with var and sensor "default" apply to all others (offset 0, sd 0.05; placebo sensors of
+\code{\link[=sensor_robustness]{sensor_robustness()}} fall there).
 }

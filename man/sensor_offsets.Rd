@@ -9,7 +9,7 @@ sensor_offsets(
   vars = NULL,
   reference = "OLI",
   n_rows = 40,
-  priors = sensor_priors(),
+  priors = NULL,
   rw_scale = 1,
   shape = c("season", "sun", "none"),
   illumination = TRUE,
@@ -29,7 +29,8 @@ sensor_offsets(
 
 \item{n_rows}{Number of evenly spaced rows to use (default 40).}
 
-\item{priors}{Prior means and standard deviations of the sensor terms (default \code{\link[=sensor_priors]{sensor_priors()}}).}
+\item{priors}{Prior means and standard deviations of the sensor terms (default \code{\link[=sensor_priors]{sensor_priors()}} of the
+cube: the global pair-based prior at the site's greenness and latitude).}
 
 \item{rw_scale}{Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
 the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller

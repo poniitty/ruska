@@ -1,0 +1,161 @@
+# Global prior of the Landsat sensor offsets from the pair cells of many areas
+#
+# Input: pair_cells.rds written by pair_analyse.R (cells = pair x NDVI-level bin x blue-difference bin, with
+# the mean index difference d = sensor A - sensor B, the blue difference db, n pixels, dt, combo, area, year,
+# source) and pair_area_results.csv (area coordinates and terrain). Output: a versioned table of prior means
+# and standard deviations per index and sensor class relative to OLI (ETM, ETMd, TM), read by
+# ruska::sensor_priors(cube) through inst/extdata/sensor_prior_global.csv.
+#
+# Model, per area x sensor combination x index (pairs with equal weight, robust, standard errors clustered by
+# pair):
+#   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h (db - db0)
+# a0 is the offset at NDVI 0.5 in clean air (db0: the blue difference of the two sensors when both scenes
+# have low aerosol; ETM+ is bluer than OLI by 0.006 even then). Between areas, per combination and index, a
+# DerSimonian-Laird meta-regression of a0 on landscape greenness (lv_med - 0.5) and |latitude| ((|lat| - 60)
+# / 10) gives the prior mean for a site and tau (the between-area SD beyond sampling error), which is the
+# prior's width together with the SE of the predicted mean and a source term (Allas vs Planetary Computer
+# extracts differ by ~0.004 after covariates). a1, a2 and h: random-effects means and tau.
+#
+# Usage (Rscript, from the ruska source directory):
+#   Rscript inst/scripts/pairs/fit_global_prior.R <pair_cells.rds> <pair_area_results.csv> [out.csv]
+
+args <- commandArgs(trailingOnly = TRUE)
+cells_file <- if (length(args) >= 1) args[1] else "pair_cells.rds"
+areas_file <- if (length(args) >= 2) args[2] else "pair_area_results.csv"
+out_file <- if (length(args) >= 3) args[3] else "inst/extdata/sensor_prior_global.csv"
+
+db0 <- c("ETM-OLI8" = 0.006, "ETM-OLI9" = 0.006, "ETMd-OLI8" = 0.006, "ETMd-OLI9" = 0.006,
+         "ETM-TM" = -0.004, "ETMd-TM" = -0.004, "OLI8-OLI9" = 0)
+haze_abs <- 0.05      # cells whose blue excess over clean air is larger are left out
+min_pairs <- 5
+source_sd <- 0.004    # Allas vs Planetary Computer, after covariates
+
+cl <- readRDS(cells_file)
+cl$combo[cl$combo %in% c("ETMd-OLI8", "ETMd-OLI9")] <- "ETMd-OLI"   # one class in ruska
+cl$combo[cl$combo == "ETM-OLI9"] <- "ETM-OLI"
+cl$combo[cl$combo == "ETM-OLI8"] <- "ETM-OLI"
+db0["ETM-OLI"] <- 0.006
+db0["ETMd-OLI"] <- 0.006
+cl$dbx <- cl$db - ifelse(cl$combo %in% names(db0), db0[cl$combo], 0)
+cl <- cl[abs(cl$dbx) <= haze_abs & is.finite(cl$d), ]
+cl$pid <- paste(cl$area, cl$source, cl$pair, sep = "|")
+
+ar <- utils::read.csv(areas_file)
+ar <- ar[!duplicated(paste(ar$area, ar$source)), c("area", "source", "lon", "lat", "elev", "slope")]
+bad <- is.finite(ar$elev) & (ar$elev > 9000 | (is.finite(ar$slope) & ar$slope > 60))   # dem10 in cm
+ar$elev[bad] <- ar$elev[bad] / 100
+lvm <- with(cl[cl$var == "ndvi", ], tapply(lv * n, paste(area, source), sum) / tapply(n, paste(area, source), sum))
+ar$lv_med <- as.vector(lvm[paste(ar$area, ar$source)])
+
+fit_area <- function(x) {
+  np <- length(unique(x$pid))
+  if (np < min_pairs) return(NULL)
+  wide <- diff(range(x$lv)) >= 0.2 && length(unique(x$lv > 0.5)) == 2
+  X <- cbind(a0 = 1, a1 = x$lv - 0.5, a2 = (x$lv - 0.5)^2, c = x$dt, h = x$dbx)
+  if (!wide) X <- X[, c("a0", "a1", "c", "h")]
+  w0 <- x$n / as.vector(tapply(x$n, x$pid, sum)[x$pid])
+  w <- w0
+  for (it in 1:3) {
+    A <- crossprod(X * w, X)
+    b <- tryCatch(solve(A + diag(1e-9, ncol(X)), crossprod(X * w, x$d)), error = function(e) NULL)
+    if (is.null(b)) return(NULL)
+    e <- as.vector(x$d - X %*% b)
+    if (it == 3) break
+    s <- 1.4826 * stats::median(abs(e))
+    u <- e / (4 * max(s, 1e-4))
+    w <- w0 * ifelse(abs(u) < 1, (1 - u^2)^2, 0)
+  }
+  Ai <- solve(A + diag(1e-9, ncol(X)))
+  sc <- rowsum(X * (w * e), x$pid)
+  V <- Ai %*% crossprod(sc) %*% Ai * np / max(np - 1, 1)
+  co <- stats::setNames(rep(NA_real_, 5), c("a0", "a1", "a2", "c", "h"))
+  se <- co
+  co[colnames(X)] <- b
+  se[colnames(X)] <- sqrt(diag(V))
+  data.frame(n_pairs = np, a0 = co[["a0"]], a0_se = se[["a0"]], a1 = co[["a1"]], a1_se = se[["a1"]],
+             a2 = co[["a2"]], a2_se = se[["a2"]], h = co[["h"]], h_se = se[["h"]],
+             year = stats::median(x$year))
+}
+
+keys <- split(seq_len(nrow(cl)), paste(cl$area, cl$source, cl$combo, cl$var, sep = "#"))
+res <- lapply(names(keys), function(k) {
+  f <- fit_area(cl[keys[[k]], ])
+  if (is.null(f)) return(NULL)
+  p <- strsplit(k, "#")[[1]]
+  cbind(area = p[1], source = p[2], combo = p[3], var = p[4], f)
+})
+res <- do.call(rbind, res)
+res <- merge(res, ar, by = c("area", "source"), all.x = TRUE)
+
+# TM - OLI per area: (ETM - OLI) - (ETM - TM), sampling errors added (different pairs)
+mk_tm <- function(v) {
+  e <- res[res$combo == "ETM-OLI" & res$var == v, ]
+  t <- res[res$combo == "ETM-TM" & res$var == v, ]
+  m <- merge(e, t, by = c("area", "source"), suffixes = c("", ".t"))
+  if (!nrow(m)) return(NULL)
+  out <- m[, names(e)]
+  out$combo <- "TM-OLI"
+  for (p in c("a0", "a1", "a2")) {
+    out[[p]] <- m[[p]] - m[[paste0(p, ".t")]]
+    out[[paste0(p, "_se")]] <- sqrt(m[[paste0(p, "_se")]]^2 + m[[paste0(p, "_se.t")]]^2)
+  }
+  out$h <- NA
+  out$n_pairs <- pmin(m$n_pairs, m$n_pairs.t)
+  out
+}
+res <- rbind(res, do.call(rbind, lapply(unique(res$var), mk_tm)))
+
+# DerSimonian-Laird meta-regression
+meta_reg <- function(y, se, X) {
+  ok <- is.finite(y) & is.finite(se) & se > 0 & stats::complete.cases(X)
+  y <- y[ok]; se <- se[ok]; X <- X[ok, , drop = FALSE]
+  w <- 1 / se^2
+  b <- solve(crossprod(X * w, X), crossprod(X * w, y))
+  Q <- sum(w * (y - X %*% b)^2)
+  P <- diag(w) - (X * w) %*% solve(crossprod(X * w, X), t(X * w))
+  tau2 <- max(0, (Q - (length(y) - ncol(X))) / sum(diag(P)))
+  w2 <- 1 / (se^2 + tau2)
+  V <- solve(crossprod(X * w2, X))
+  b2 <- V %*% crossprod(X * w2, y)
+  list(coef = as.vector(b2), V = V, tau = sqrt(tau2), k = length(y), names = colnames(X))
+}
+
+sens_of <- c("ETM-OLI" = "ETM", "ETMd-OLI" = "ETMd", "TM-OLI" = "TM")
+out <- list()
+for (v in unique(res$var)) for (cb in names(sens_of)) {
+  r <- res[res$var == v & res$combo == cb & res$n_pairs >= min_pairs, ]
+  if (nrow(r) < 10) next
+  Xo <- cbind(int = 1, lv = r$lv_med - 0.5, lat = (abs(r$lat) - 60) / 10)
+  mo <- meta_reg(r$a0, r$a0_se, Xo)
+  m1 <- meta_reg(r$a1, r$a1_se, cbind(int = rep(1, nrow(r))))
+  m2 <- meta_reg(r$a2, r$a2_se, cbind(int = rep(1, nrow(r))))
+  mh <- if (all(is.na(r$h))) NULL else meta_reg(r$h, r$h_se, cbind(int = rep(1, nrow(r))))
+  out[[length(out) + 1]] <- data.frame(
+    var = v, sensor = sens_of[[cb]],
+    offset = mo$coef[1], offset_lv = mo$coef[2], offset_lat = mo$coef[3],
+    v_int = mo$V[1, 1], v_lv = mo$V[2, 2], v_lat = mo$V[3, 3], c_int_lv = mo$V[1, 2], c_int_lat = mo$V[1, 3],
+    c_lv_lat = mo$V[2, 3], tau = mo$tau, source_sd = source_sd,
+    slope = m1$coef[1], slope_sd = sqrt(m1$V[1, 1] + m1$tau^2),
+    curv = m2$coef[1], curv_sd = sqrt(m2$V[1, 1] + m2$tau^2),
+    haze = if (is.null(mh)) NA else mh$coef[1], haze_sd = if (is.null(mh)) NA else sqrt(mh$V[1, 1] + mh$tau^2),
+    blue0 = c(ETM = 0.006, ETMd = 0.006, TM = 0.010)[[sens_of[[cb]]]], n_areas = mo$k, row.names = NULL)
+}
+out <- do.call(rbind, out)
+# blue0: clean-air blue excess over OLI (TM: 0.006 + 0.004, from ETM-TM -0.004), so that a pair of any two
+# sensors gets its clean-air blue difference blue0_A - blue0_B. haze of TM: the slope of TM-ETM pairs
+for (v in unique(res$var)) {
+  r <- res[res$var == v & res$combo == "ETM-TM" & res$n_pairs >= min_pairs, ]
+  mh <- meta_reg(r$h, r$h_se, cbind(int = rep(1, nrow(r))))
+  out$haze[out$var == v & out$sensor == "TM"] <- mh$coef[1]
+  out$haze_sd[out$var == v & out$sensor == "TM"] <- sqrt(mh$V[1, 1] + mh$tau^2)
+}
+out$version <- "pairs808-2026-12-13"
+dir.create(dirname(out_file), showWarnings = FALSE, recursive = TRUE)
+utils::write.csv(out, out_file, row.names = FALSE)
+utils::write.csv(res, file.path(dirname(cells_file), "prior_area_fits.csv"), row.names = FALSE)
+print(out[, c("var", "sensor", "offset", "offset_lv", "offset_lat", "tau", "slope", "slope_sd", "curv", "curv_sd",
+              "haze", "haze_sd", "n_areas")], digits = 3)
+
+# late ETM+ by year (documentation; ruska has one ETMd class)
+e <- res[res$combo == "ETMd-OLI" & res$var == "ndvi", ]
+print(sapply(split(e, e$year), function(r) c(mean = stats::weighted.mean(r$a0, 1 / r$a0_se^2), n = nrow(r))), digits = 3)

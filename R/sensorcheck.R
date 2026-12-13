@@ -43,11 +43,12 @@
 #' @export
 sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite", "placebo_era", "split", "season"),
                               n_rows = 40, n_split = 10, min_years = 8, seed = 1, reference = "OLI",
-                              priors = sensor_priors(), rw_scale = 1, shape = c("season", "sun", "none"),
+                              priors = NULL, rw_scale = 1, shape = c("season", "sun", "none"),
                               step2 = c("shared", "independent"), dd = NULL) {
   step2 <- match.arg(step2)
   shape <- match.arg(shape)
   cube <- open_cube(cube)
+  if (is.null(priors)) priors <- sensor_priors(cube)
   tests <- match.arg(tests, several.ok = TRUE)
   set.seed(seed)
   t_start <- Sys.time()

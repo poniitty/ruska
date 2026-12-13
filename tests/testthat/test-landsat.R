@@ -70,7 +70,9 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   cb <- suppressMessages(build_cube("synthetic_ls", b2))
   suppressMessages(screen_cube(cb, workers = 1))
   suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
-  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi"))
+  # the synthetic sensors have no real-world differences: the wide literature prior, so the test is of the
+  # estimator (the global pair prior would pull TM towards -0.07)
+  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi", priors = sensor_priors(source = "literature")))
   expect_s3_class(so, "ruska_sensors")
   etm <- so$coef[so$coef$sensor == "ETM", ]
   tm <- so$coef[so$coef$sensor == "TM", ]
@@ -88,6 +90,43 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   expect_s3_class(rb, "ruska_sensor_check")
   expect_true(all(c("empirical_sd", "ratio") %in% names(rb$split)))
   expect_true(all(c("early", "middle", "late") %in% rb$season$third))
+})
+
+test_that("the global sensor prior gives site-specific means and widths", {
+  g <- sensor_priors()
+  etm <- g[g$var == "ndvi" & g$sensor == "ETM", ]
+  tm <- g[g$var == "ndvi" & g$sensor == "TM", ]
+  expect_lt(etm$offset, -0.03)
+  expect_lt(tm$offset, etm$offset)
+  expect_gt(etm$offset_sd, etm$tau)                       # tau + prediction + source uncertainty
+  expect_lt(etm$offset_sd, 0.03)
+  expect_true(all(c("haze", "blue0") %in% names(g)))
+  expect_true("default" %in% g$sensor)
+  lit <- sensor_priors(source = "literature")
+  expect_equal(lit$offset_sd[1], 0.05)
+})
+
+test_that("the pair fit removes haze and evaluates the offset in clean air", {
+  set.seed(1)
+  np <- 30
+  pd <- do.call(rbind, lapply(seq_len(np), function(k) {
+    n <- 400
+    lev <- runif(n, 0.1, 0.8)
+    haze <- rnorm(1, 0, 0.012) + rnorm(n, 0, 0.004)        # scene-wide haze of one scene + local variation
+    db <- 0.006 + haze                                     # ETM+ bluer than OLI in clean air, plus haze
+    d <- -0.045 + 0.1 * (lev - 0.5)^2 - 2 * haze + rnorm(1, 0, 0.004) + rnorm(n, 0, 0.02)
+    data.frame(pair = k, sensor_a = "ETM", sensor_b = "OLI", level = lev, u = runif(1, -1, 1), db = db, ndvi = d)
+  }))
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETM", offset = 0, slope = 0, curv = 0, shape1 = 0, shape2 = 0))
+  po <- ruska:::pair_offsets(pd, so, "ndvi", priors = sensor_priors(source = "literature"))
+  expect_lt(abs(po$offset - (-0.045)), 0.006)
+  expect_lt(abs(po$haze - (-2)), 0.4)
+  expect_true(is.finite(po$prior_z))
+  # without the blue difference the scene haze stays in the offset's noise but the clean-air reference is lost
+  pd0 <- pd
+  pd0$db <- NULL
+  po0 <- ruska:::pair_offsets(pd0, so, "ndvi", priors = sensor_priors(source = "literature"))
+  expect_gt(po0$pair_offset_se, po$pair_offset_se)
 })
 
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {

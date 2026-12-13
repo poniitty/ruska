@@ -1228,6 +1228,22 @@ not global linear coefficients. Long-term change is the priority; browning episo
   haze response is steeper in the Allas data (-0.114 vs -0.092 NDVI at blue excess 0.03-0.05), so part of the gap
   is the linear haze term. (4) Offsets shrink with aerosol: clean-cell ETM - OLI -0.035 at low ETM+ opacity, -0.017
   at > 0.4; by OLI aerosol level -0.035 / -0.031 / -0.020. (5) Late ETM+ still drifts by year (see the pilot).
+- Global prior and haze term in the local pair fit (2026-12-13): `inst/scripts/pairs/fit_global_prior.R` fits per area x
+  sensor combination x index d = a0 + a1 lv + a2 lv^2 + c dt + h (db - db0) on the 808-area pair cells (|db - db0| <=
+  0.05, pairs equal weight, biweight, pair-clustered SEs), TM - OLI per area as (ETM - OLI) - (ETM - TM), and between
+  areas a DerSimonian-Laird meta-regression of a0 on greenness (lv_med - 0.5) and (|lat| - 60) / 10 (tau = between-area
+  SD), random-effects means of a1, a2, h; table inst/extdata/sensor_prior_global.csv (version pairs808-2026-12-13).
+  NDVI at 0.5: ETM -0.047 (tau 0.016, +0.035 per unit greenness), ETMd -0.037 (0.020), TM -0.074 (0.019); NIRv -0.017 /
+  -0.018 / -0.022 (tau 0.008); NDMI -0.031 / -0.011 / -0.038; haze slope NDVI -1.8..-2.0 per unit blue. Late ETM+ by
+  year (NDVI, inverse-variance means over areas): 2020 -0.041, 2021 -0.035, 2022 -0.027, 2023 -0.011 (one ETMd class in
+  ruska: the spread is in tau). `sensor_priors(cube)` (default of sensor_offsets() and sensor_robustness()): prior mean
+  = the meta-regression at the site's greenness (`site_covariates()`: median over land pixels of the stage-1 NDVI
+  baseline averaged over the in-window scene dates) and latitude, sd = sqrt(prediction var + tau^2 + 0.004^2 source);
+  `source = "literature"` = the old wide priors (sd 0.05). `sensor_pair_data()` keeps the blue difference db;
+  `pair_offsets()` adds h (db - (blue0_A - blue0_B)) (blue0 over OLI: ETM / ETMd 0.006, TM 0.010) with the global haze
+  prior and leaves out |db - db0| > 0.05; offsets are those of clean air. New coef columns pair_offset(_se), prior_z
+  (pairs-only estimate vs the prior in combined SDs; message at |z| > 2.5), haze; sensors.rds version 6 with `priors`.
+  Synthetic tests use the literature prior (simulated sensors have no real-world differences).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

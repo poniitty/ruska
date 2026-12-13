@@ -33,7 +33,8 @@
 #' @param vars Indices (default those the cube's bands allow).
 #' @param reference Reference sensor (default "OLI").
 #' @param n_rows Number of evenly spaced rows to use (default 40).
-#' @param priors Prior means and standard deviations of the sensor terms (default [sensor_priors()]).
+#' @param priors Prior means and standard deviations of the sensor terms (default [sensor_priors()] of the
+#'   cube: the global pair-based prior at the site's greenness and latitude).
 #' @param rw_scale Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
 #'   the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
 #'   values trust a straight trend more and give smaller offset uncertainties).
@@ -64,17 +65,25 @@
 #'   information that came from the data), `illum` (illumination terms per index), `vc` (scene noise and
 #'   year-anomaly standard deviations), `reference`, `terrain`.
 #' @export
-sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = sensor_priors(),
+sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
                            pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   cube <- open_cube(cube)
+  if (is.null(priors)) priors <- sensor_priors(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
                                                                      pair_days, min_pairs)
+  so$priors <- priors
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
+  far <- if (is.null(so$coef$prior_z)) NULL else so$coef[is.finite(so$coef$prior_z) & abs(so$coef$prior_z) > 2.5, , drop = FALSE]
+  if (length(far) && nrow(far)) {
+    message("Local pair offsets far from the global prior (|z| > 2.5): ",
+            paste(sprintf("%s %s z %.1f", far$sensor, far$var, far$prior_z), collapse = ", "),
+            "; check the pairs (haze, few pairs, phenology between the dates) before trusting the trends")
+  }
   weak <- so$coef[so$coef$data_share < 0.5, , drop = FALSE]
   if (nrow(weak)) {
     message("Sensor offsets resting mostly on the prior (data share < 0.5): ",
@@ -97,17 +106,22 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     if (is.null(cc[[nm]])) cc[[nm]] <- cc[[sub("window_", "", nm)]]
   }
   if (is.null(cc$n_pairs)) cc$n_pairs <- 0L
+  for (nm in c("pair_offset", "pair_offset_se", "prior_z", "haze")) if (is.null(cc[[nm]])) cc[[nm]] <- NA_real_
   for (i in seq_len(nrow(po))) {
     j <- which(cc$var == po$var[i] & cc$sensor == po$sensor[i])
     if (!length(j)) next
     for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd"))
       cc[j, nm] <- po[i, nm]
     cc$n_pairs[j] <- po$n_pairs[i]
+    cc$pair_offset[j] <- po$pair_offset[i]
+    cc$pair_offset_se[j] <- po$pair_offset_se[i]
+    cc$prior_z[j] <- po$prior_z[i]
+    cc$haze[j] <- po$haze[i]
     cc$offset_source[j] <- "pairs"
     cc$data_share[j] <- 1 - po$offset_sd[i]^2 / cc$prior_sd[j]^2
   }
   so$coef <- cc
-  so$version <- 5L
+  so$version <- 6L
   so
 }
 
@@ -361,26 +375,96 @@ print.ruska_sensors <- function(x, ...) {
 
 #' Prior distributions of the Landsat sensor terms
 #'
-#' Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5 and the site's
-#' typical sun), level slopes (b, per NDVI unit) and sun terms (c, per unit of air mass 1 / sin(sun
-#' elevation)) of each sensor relative to OLI, used by [sensor_offsets()]. The offset means follow the
-#' published cross-calibrations (OLI NDVI about 0.01-0.02 above ETM+, TM about 0.02 below ETM+: Roy et
-#' al. 2016, Ju & Masek 2016); the standard deviations are wide (0.03), so a site with good overlap
-#' decides by its own data and a site without keeps an honest uncertainty. Rows with var and sensor
-#' "default" apply to all others.
+#' Prior means and standard deviations of the sensor offsets (a, index units at NDVI 0.5), level slopes
+#' (b, per NDVI unit) and curvatures (c, per squared NDVI unit around 0.5) of each sensor class relative to
+#' OLI, used by [sensor_offsets()].
 #'
-#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd (curvature in level,
-#'   per squared NDVI unit around 0.5), shape1, shape1_sd, shape2,
-#'   shape2_sd.
+#' `source = "global"` (default) reads the global prior fitted to near-simultaneous scene pairs of 808 areas
+#' worldwide (inst/extdata/sensor_prior_global.csv, made by inst/scripts/pairs/fit_global_prior.R): per
+#' index and sensor class the offset in clean air (pair differences regressed on the blue difference of the
+#' two scenes, evaluated at the blue difference the two sensors show when both scenes have low aerosol), a
+#' meta-regression of the offset on landscape greenness and |latitude|, and the between-area standard
+#' deviation tau. With a cube, the prior mean is the meta-regression's prediction for the site's greenness
+#' (median over pixels of the stage-1 NDVI baseline in the season window) and latitude, and the prior
+#' standard deviation sqrt(prediction variance + tau^2 + source_sd^2): local data may move the offset
+#' as far as areas actually differ from each other, not further unless they are precise. NDVI at 0.5:
+#' ETM+ about -0.047, late ETM+ -0.037, TM -0.074 below OLI, tau 0.016-0.020. Also the haze slope of the
+#' pair differences per unit blue difference (`haze`, `haze_sd`) and the clean-air blue excess over OLI
+#' (`blue0`), used by the local pair fit.
+#'
+#' `source = "literature"`: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
+#' 0.05), for sensitivity runs.
+#'
+#' Rows with var and sensor "default" apply to all others (offset 0, sd 0.05; placebo sensors of
+#' [sensor_robustness()] fall there).
+#'
+#' @param cube A cube (see [open_cube()]) or its directory, after [screen_cube()]; NULL gives the prior at
+#'   greenness 0.5 and latitude 60 degrees.
+#' @param source "global" (default) or "literature".
+#' @param file The global prior table (default the package's).
+#' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd, shape1,
+#'   shape1_sd, shape2, shape2_sd, and for the global prior haze, haze_sd, blue0, tau, version; attribute
+#'   `site` (greenness, latitude).
 #' @export
-sensor_priors <- function() {
-  data.frame(
-    var = c("ndvi", "ndvi", "ndvi", "default"),
-    sensor = c("ETM", "ETMd", "TM", "default"),
-    offset = c(-0.015, -0.015, -0.03, 0), offset_sd = 0.05,
-    slope = 0, slope_sd = 0.1, curv = 0, curv_sd = 0.3, shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03,
-    stringsAsFactors = FALSE)
+sensor_priors <- function(cube = NULL, source = c("global", "literature"), file = NULL) {
+  source <- match.arg(source)
+  shp <- data.frame(shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03)
+  dflt <- data.frame(var = "default", sensor = "default", offset = 0, offset_sd = 0.05, slope = 0, slope_sd = 0.1,
+                     curv = 0, curv_sd = 0.3, shp, stringsAsFactors = FALSE)
+  if (source == "literature") {
+    lit <- data.frame(var = "ndvi", sensor = c("ETM", "ETMd", "TM"), offset = c(-0.015, -0.015, -0.03),
+                      offset_sd = 0.05, slope = 0, slope_sd = 0.1, curv = 0, curv_sd = 0.3, shp,
+                      stringsAsFactors = FALSE)
+    return(rbind(lit, dflt))
+  }
+  if (is.null(file)) file <- system.file("extdata", "sensor_prior_global.csv", package = "ruska")
+  if (!nzchar(file) || !file.exists(file)) stop("Global sensor prior table not found: ", file, call. = FALSE)
+  g <- utils::read.csv(file, stringsAsFactors = FALSE)
+  site <- if (is.null(cube)) c(greenness = 0.5, abs_lat = 60) else site_covariates(cube)
+  x <- c(1, site[["greenness"]] - 0.5, (site[["abs_lat"]] - 60) / 10)
+  mu <- g$offset + g$offset_lv * x[2] + g$offset_lat * x[3]
+  pv <- g$v_int + x[2]^2 * g$v_lv + x[3]^2 * g$v_lat + 2 * x[2] * g$c_int_lv + 2 * x[3] * g$c_int_lat +
+    2 * x[2] * x[3] * g$c_lv_lat
+  out <- data.frame(var = g$var, sensor = g$sensor, offset = mu, offset_sd = sqrt(pv + g$tau^2 + g$source_sd^2),
+                    slope = g$slope, slope_sd = g$slope_sd, curv = g$curv, curv_sd = g$curv_sd, shp,
+                    haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
+                    stringsAsFactors = FALSE)
+  dflt[c("haze", "haze_sd", "blue0", "tau", "version")] <- list(NA, NA, NA, NA, g$version[1])
+  out <- rbind(out, dflt)
+  attr(out, "site") <- site
+  out
 }
+
+# Internal: the site covariates of the global sensor prior: greenness (median over land pixels of the mean
+# stage-1 NDVI baseline over the in-window scene dates; the pair areas' greenness is the mean level of
+# their clear in-season pair pixels) and |latitude| of the site centre
+site_covariates <- function(cube) {
+  cube <- open_cube(cube)
+  r <- terra::rast(file.path(cube$dir, "baseline.tif"))
+  e <- terra::ext(r)
+  ctr <- terra::vect(cbind(mean(c(e[1], e[2])), mean(c(e[3], e[4]))), crs = terra::crs(r))
+  ll <- terra::geom(terra::project(ctr, "EPSG:4326"))
+  ss <- read_screening(cube)
+  ax <- season_axis(cube)
+  sc <- cube$scenes
+  inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  doy <- unique(sc$doy[inwin])
+  doy <- doy[unique(round(seq(1, length(doy), length.out = min(60, length(doy)))))]
+  nm <- paste0("ndvi", sprintf("_c%02d", seq_len(ss$k)))
+  nr <- terra::nrow(r)
+  rows <- unique(round(seq(1, nr, length.out = min(nr, 40))))
+  lv <- unlist(lapply(rows, function(i) {
+    cf <- terra::values(r[[nm]], row = i, nrows = 1, mat = TRUE)
+    wm <- read_water_mask(cube, i, 1)
+    m <- rowMeans(predict_baseline(cf, doy))
+    if (!is.null(wm)) m[as.vector(wm)] <- NA
+    m
+  }))
+  c(greenness = stats::median(lv, na.rm = TRUE), abs_lat = abs(unname(ll[1, "y"])))
+}
+
+# Internal: clean-air blue excess over OLI (reflectance) per sensor class, when no prior table gives it
+landsat_blue0 <- c(TM = 0.010, ETM = 0.006, ETMd = 0.006, OLI = 0)
 
 # Internal: step 2 of sensor_offsets(): sensor offsets from scene x cluster means alpha (key: scene,
 # cluster, sensor, year) against per-cluster linear trends with random-walk (RW2) deviations, independent
