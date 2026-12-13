@@ -1344,6 +1344,14 @@ not global linear coefficients. Long-term change is the priority; browning episo
   - Step-1 terrain illumination term (`sensor_estimate()`, dcosi) combined with the global dci prior.
   - Deep-shade down-weighting in the models (`pm_block_data()`; screen_args shade_ci 0.2, shade_weight 0.5; 1 off):
     multi-sensor cubes with terrain.
+  - Checks (2026-12-13): Pizol same-years test (ETMd - OLI north-south contrast): raw +0.011 (z 1.5), previous
+    correction +0.012 (1.7), with cillum + cdark +0.022 (3.4; east-west -0.018, z -3.8), cillum only +0.018 (2.6),
+    neither +0.012 (1.6). Terrain simulator (no sensor-specific terrain effect, real calendars): Pizol (no pairs,
+    prior only) pole artefact peak -0.0019 -> -0.0006, rel. amplitude -0.017 -> -0.012, autumn +0.22 -> +0.45 d;
+    Kilpisjarvi pairs estimated ETMd / TM cdark +0.03 / +0.04 where the truth is 0. So the sensor-specific terms
+    absorb non-linear illumination physics x overpass-time differences (the bins were residuals without the dci
+    term). `sensor_offsets(terrain_terms = FALSE)` (default): estimated (cillum_est, cdark_est), not applied. To
+    revisit: pair_terrain.R M_shape (dark with dci, pair FE) on Roihu; the deep-shade down-weighting stays.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

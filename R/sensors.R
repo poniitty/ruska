@@ -69,7 +69,7 @@
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
-                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, ...) {
+                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = FALSE, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   cube <- open_cube(cube)
@@ -81,6 +81,17 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
                                                                      pair_days, min_pairs)
   so$priors <- priors
+  # sensor-specific terrain terms (cillum, cdark) are kept as estimates but not applied unless asked: at Pizol
+  # they made ETMd and OLI disagree on the north-south contrast in the same years (z 1.7 -> 3.4), and in the
+  # terrain simulator (no sensor-specific terrain effect) the pairs gave ETMd / TM cdark +0.03 / +0.04: the terms
+  # absorb non-linear illumination physics x differing overpass times (2026-12-13)
+  if (!terrain_terms) {
+    for (nm in c("cillum", "cdark")) if (!is.null(so$coef[[nm]])) {
+      so$coef[[paste0(nm, "_est")]] <- so$coef[[nm]]
+      so$coef[[nm]] <- 0
+    }
+  }
+  so$terrain_terms <- terrain_terms
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
   far <- if (is.null(so$coef$prior_z)) NULL else so$coef[is.finite(so$coef$prior_z) & abs(so$coef$prior_z) > 2.5, , drop = FALSE]
   if (length(far) && nrow(far)) {
