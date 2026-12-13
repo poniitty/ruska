@@ -378,7 +378,7 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
     sens <- sensor_class(cube$scenes)[cols]
     il <- illum_covariates(cube, row, nrows, cols)
-    if (!isTRUE(so$terrain)) il$dcosi <- NULL
+    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- NULL
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]

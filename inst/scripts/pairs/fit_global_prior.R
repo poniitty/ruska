@@ -19,12 +19,13 @@
 # extracts differ by ~0.004 after covariates). a1, a2 and h: random-effects means and tau.
 #
 # Usage (Rscript, from the ruska source directory):
-#   Rscript inst/scripts/pairs/fit_global_prior.R <pair_cells.rds> <pair_area_results.csv> [out.csv]
+#   Rscript inst/scripts/pairs/fit_global_prior.R <pair_cells.rds> <pair_area_results.csv> [out.csv] [pair_terrain_coef.csv]
 
 args <- commandArgs(trailingOnly = TRUE)
 cells_file <- if (length(args) >= 1) args[1] else "pair_cells.rds"
 areas_file <- if (length(args) >= 2) args[2] else "pair_area_results.csv"
 out_file <- if (length(args) >= 3) args[3] else "inst/extdata/sensor_prior_global.csv"
+terrain_file <- if (length(args) >= 4) args[4] else NA      # pair_terrain_coef.csv of pair_terrain.R
 
 db0 <- c("ETM-OLI8" = 0.006, "ETM-OLI9" = 0.006, "ETMd-OLI8" = 0.006, "ETMd-OLI9" = 0.006,
          "ETM-TM" = -0.004, "ETMd-TM" = -0.004, "OLI8-OLI9" = 0)
@@ -171,7 +172,49 @@ for (v in unique(res$var)) {
   out$haze[out$var == v & out$sensor == "TM"] <- mh$coef[1]
   out$haze_sd[out$var == v & out$sensor == "TM"] <- sqrt(mh$V[1, 1] + mh$tau^2)
 }
-out$version <- "pairs808-2026-12-13b"
+# terrain terms (pair_terrain.R, illumination model): cillum = change of the sensor's offset per unit cos(i)
+# (sun incidence on the slope, minus 0.6), from within-scene variation with pair fixed effects; TM via
+# (ETM - OLI) - (ETM - TM) per area. Random-effects means, sd = sqrt(SE^2 + tau^2). dci: the index change per
+# unit difference of the two scenes' cos(i) (illumination itself, sensor-independent: a nuisance of the pair fit)
+out$cillum <- 0; out$cillum_sd <- 0; out$dci <- NA; out$dci_sd <- NA; out$terrain_areas <- 0L
+tver <- ""
+if (!is.na(terrain_file) && file.exists(terrain_file)) {
+  tc <- utils::read.csv(terrain_file, stringsAsFactors = FALSE)
+  tc$combo[tc$combo %in% c("ETM-OLI8", "ETM-OLI9")] <- "ETM-OLI"
+  tc$combo[tc$combo %in% c("ETMd-OLI8", "ETMd-OLI9")] <- "ETMd-OLI"
+  tc <- tc[tc$n_pairs >= 8, ]
+  agg <- function(r, nm) {        # one value per area (inverse-variance mean over OLI8 / OLI9)
+    w <- 1 / r[[paste0(nm, "_se")]]^2
+    k <- split(seq_len(nrow(r)), r$area)
+    data.frame(area = names(k), y = vapply(k, function(i) sum(w[i] * r[[nm]][i]) / sum(w[i]), 1),
+               se = vapply(k, function(i) sqrt(1 / sum(w[i])), 1))
+  }
+  for (v in unique(out$var)) {
+    e <- tc[tc$combo == "ETM-OLI" & tc$var == v & is.finite(tc$ci_se) & tc$ci_se > 0, ]
+    t <- tc[tc$combo == "ETM-TM" & tc$var == v & is.finite(tc$ci_se) & tc$ci_se > 0, ]
+    d <- tc[tc$combo == "ETMd-OLI" & tc$var == v & is.finite(tc$ci_se) & tc$ci_se > 0, ]
+    ea <- if (nrow(e)) agg(e, "ci") else NULL
+    ta <- if (nrow(t)) agg(t, "ci") else NULL
+    sets <- list(ETM = ea, ETMd = if (nrow(d)) agg(d, "ci") else NULL,
+                 TM = if (!is.null(ea) && !is.null(ta)) {
+                   m <- merge(ea, ta, by = "area"); data.frame(area = m$area, y = m$y.x - m$y.y, se = sqrt(m$se.x^2 + m$se.y^2))
+                 })
+    for (sn in names(sets)) {
+      a <- sets[[sn]]
+      if (is.null(a) || nrow(a) < 5) next
+      m <- meta_reg(a$y, a$se, cbind(int = rep(1, nrow(a))))
+      i <- out$var == v & out$sensor == sn
+      out$cillum[i] <- m$coef[1]; out$cillum_sd[i] <- sqrt(m$V[1, 1] + m$tau^2); out$terrain_areas[i] <- m$k
+    }
+    all <- tc[tc$var == v & tc$combo %in% c("ETM-OLI", "ETMd-OLI", "ETM-TM", "OLI8-OLI9") & is.finite(tc$dci_se) & tc$dci_se > 0, ]
+    if (nrow(all) >= 5) {
+      m <- meta_reg(all$dci, all$dci_se, cbind(int = rep(1, nrow(all))))
+      out$dci[out$var == v] <- m$coef[1]; out$dci_sd[out$var == v] <- sqrt(m$V[1, 1] + m$tau^2)
+    }
+  }
+  tver <- paste0("+terrain", length(unique(tc$area)))
+}
+out$version <- paste0("pairs808-2026-12-13b", tver)
 dir.create(dirname(out_file), showWarnings = FALSE, recursive = TRUE)
 utils::write.csv(out, out_file, row.names = FALSE)
 utils::write.csv(res, file.path(dirname(cells_file), "prior_area_fits.csv"), row.names = FALSE)

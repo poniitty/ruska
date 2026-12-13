@@ -100,6 +100,8 @@ illum_covariates <- function(cube, row, nrows, cols) {
     # cos(i) - sin(el): the part of the illumination that a flat surface does not have
     ci <- function(e, a) outer(cos(sl) - 1, sin(e)) + outer(sin(sl), cos(e)) * cos(outer(-as, a, "+"))
     out$dcosi <- ci(el, az) - ci(el0, az0)
+    # cos(i) itself (sun incidence on the slope; pixel x scene): the sensors' offsets differ with it
+    out$ci <- outer(cos(sl), sin(el)) + outer(sin(sl), cos(el)) * cos(outer(-as, az, "+"))
   }
   out
 }

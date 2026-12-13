@@ -106,7 +106,7 @@ scene_time <- function(date) {
 
 # Internal: the drift of a sensor's offset (late ETM+, per year from 2021.5) for sensors estimated from the
 # windows: the prior's drift, with the window offset (the mean over the sensor's kept in-season observations)
-# recentred to 2021.5
+# recentred to 2021.5; and the terrain term (cillum) from the prior
 window_drift <- function(cube, so, priors) {
   if (is.null(priors$drift)) return(so)
   cc <- so$coef
@@ -116,8 +116,14 @@ window_drift <- function(cube, so, priors) {
   nk <- if (file.exists(f)) utils::read.csv(f)$n_kept else rep(1, nrow(cube$scenes))
   nk[!is.finite(nk)] <- 0
   sens <- sensor_class(cube$scenes)
+  cc$cillum <- 0
+  cc$cillum_sd <- 0
   for (i in seq_len(nrow(cc))) {
     p <- priors[priors$var == cc$var[i] & priors$sensor == cc$sensor[i], , drop = FALSE]
+    if (nrow(p) && !is.null(p$cillum) && is.finite(p$cillum[1])) {
+      cc$cillum[i] <- p$cillum[1]
+      cc$cillum_sd[i] <- p$cillum_sd[1]
+    }
     if (!nrow(p) || !is.finite(p$drift[1]) || p$drift[1] == 0) next
     j <- which(sens == cc$sensor[i] & nk > 0)
     if (!length(j)) next
@@ -148,7 +154,7 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     j <- which(cc$var == po$var[i] & cc$sensor == po$sensor[i])
     if (!length(j)) next
     for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd",
-                 "drift", "drift_sd"))
+                 "drift", "drift_sd", "cillum", "cillum_sd"))
       if (!is.null(po[[nm]])) cc[j, nm] <- po[i, nm]
     cc$n_pairs[j] <- po$n_pairs[i]
     cc$pair_offset[j] <- po$pair_offset[i]
@@ -214,7 +220,8 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            sensor = sens_cl[i[, 2]], satid = sc$satid[i[, 2]], year = ax$season_year[i[, 2]],
                            s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
-                           dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i])
+                           dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i],
+                           ci = if (is.null(il$ci)) NA_real_ else il$ci[i])
     n_obs <- n_obs + nrow(i)
   }
   d <- do.call(rbind, out)
@@ -449,7 +456,11 @@ print.ruska_sensors <- function(x, ...) {
 #' (`blue0`), used by the local pair fit. The season shape (`shape1`, `shape2`: linear and centred quadratic
 #' in the season position) is that of the pairs: offsets are smallest in mid-summer (NDVI, areas >= 40 N, ETM+
 #' - OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
-#' sun alone). `drift` (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas).
+#' sun alone). `drift` (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas). `cillum`:
+#' change of the offset per unit cos(i) (sun incidence on the slope, minus 0.6) from within-scene variation of
+#' the pairs (inst/scripts/pairs/pair_terrain.R; pilot of 40 areas: NDVI ETM+ +0.014, TM +0.035, i.e. the older
+#' sensors read shaded slopes lower relative to OLI than sunlit ones); `dci`: the index change per unit
+#' difference of the two scenes' cos(i) (sensor-independent, a nuisance of the pair fit).
 #'
 #' `source = "literature"`: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
 #' 0.05), for sensitivity runs.
@@ -489,9 +500,12 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
   out <- data.frame(var = g$var, sensor = g$sensor, offset = mu, offset_sd = sqrt(pv + g$tau^2 + g$source_sd^2),
                     slope = g$slope, slope_sd = g$slope_sd, curv = g$curv, curv_sd = g$curv_sd, shp,
                     drift = if (is.null(g$drift)) 0 else g$drift, drift_sd = if (is.null(g$drift_sd)) 0 else g$drift_sd,
+                    cillum = if (is.null(g$cillum)) 0 else g$cillum, cillum_sd = if (is.null(g$cillum_sd)) 0 else g$cillum_sd,
+                    dci = if (is.null(g$dci)) NA else g$dci, dci_sd = if (is.null(g$dci_sd)) NA else g$dci_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
                     stringsAsFactors = FALSE)
-  dflt[c("drift", "drift_sd", "haze", "haze_sd", "blue0", "tau", "version")] <- list(0, 0, NA, NA, NA, NA, g$version[1])
+  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "dci", "dci_sd", "haze", "haze_sd", "blue0", "tau", "version")] <-
+    list(0, 0, 0, 0, NA, NA, NA, NA, NA, NA, g$version[1])
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out
@@ -522,7 +536,7 @@ site_covariates <- function(cube) {
     if (!is.null(wm)) m[as.vector(wm)] <- NA
     m
   }))
-  c(greenness = stats::median(lv, na.rm = TRUE), abs_lat = abs(unname(ll[1, "y"])))
+  c(greenness = stats::median(lv, na.rm = TRUE), abs_lat = abs(unname(ll[1, "y"])), lat = unname(ll[1, "y"]))
 }
 
 # Internal: clean-air blue excess over OLI (reflectance) per sensor class, when no prior table gives it
@@ -774,6 +788,12 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
       r$drift * (so$scene_time[cols][j] - 2021.5)
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
       matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j] + dr, nrow(lev), length(j), byrow = TRUE)
+    # terrain: the offset changes with the sun's incidence on the slope (shaded slopes read differently)
+    if (!is.null(il$ci) && !is.null(r$cillum) && is.finite(r$cillum) && r$cillum != 0) {
+      ci <- il$ci[, j, drop = FALSE]
+      ci[!is.finite(ci)] <- 0.6
+      off[, j] <- off[, j] + r$cillum * (ci - 0.6)
+    }
   }
   if (nrow(ia)) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)

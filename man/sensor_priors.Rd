@@ -40,7 +40,11 @@ pair differences per unit blue difference (\code{haze}, \code{haze_sd}) and the 
 in the season position) is that of the pairs: offsets are smallest in mid-summer (NDVI, areas >= 40 N, ETM+
 \itemize{
 \item OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
-sun alone). \code{drift} (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas).
+sun alone). \code{drift} (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas). \code{cillum}:
+change of the offset per unit cos(i) (sun incidence on the slope, minus 0.6) from within-scene variation of
+the pairs (inst/scripts/pairs/pair_terrain.R; pilot of 40 areas: NDVI ETM+ +0.014, TM +0.035, i.e. the older
+sensors read shaded slopes lower relative to OLI than sunlit ones); \code{dci}: the index change per unit
+difference of the two scenes' cos(i) (sensor-independent, a nuisance of the pair fit).
 }
 
 \code{source = "literature"}: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd

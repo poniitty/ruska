@@ -5,8 +5,9 @@
 # of such a pair, after the change of each pixel's stage-1 baseline between the two dates, are a direct
 # measure of the difference of the two sensors' offset functions at the pixel's level and season position:
 #
-#   d = f_A(level, u) - f_B(level, u) + h (db - db0_AB),
-#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+],  f_reference = 0,
+#   d = f_A(level, u, ci) - f_B(level, u, ci) + h (db - db0_AB) + k (ci_A - ci_B),
+#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+] [+ cillum (ci - 0.6)],
+#   f_reference = 0, ci = cos of the sun's incidence on the slope (mean of the two scenes; terrain.tif),
 #
 # with db the blue reflectance difference of the two scenes at the pixel and db0_AB the two sensors' blue
 # difference in clean air (blue0 of sensor_priors(): ETM+ 0.006 and TM 0.010 above OLI). Pair pixels are
@@ -68,6 +69,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   cf <- file.path(cube$dir, "codes.tif")
   wm <- read_water_mask(cube, 1, cube$meta$nrow)
   u_sc <- season_position(ax$s, ax$window)
+  has_terrain <- file.exists(file.path(cube$dir, "terrain.tif"))
   set.seed(seed)
   out <- list()
   for (k in seq_len(nrow(pr))) {
@@ -85,10 +87,15 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     })
     ix <- calc_indices(refl, vars)
     lev <- predict_baseline(coef_of("ndvi")[cells, , drop = FALSE], sc$doy[cols])
+    il <- if (has_terrain) illum_covariates(cube, 1, cube$meta$nrow, cols) else NULL
     df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
                      t = mean(scene_time(sc$date[cols])) - 2021.5,
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
                      u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2])
+    if (!is.null(il$ci)) {
+      df$ci <- (il$ci[cells, 1] + il$ci[cells, 2]) / 2
+      df$dci <- il$ci[cells, 1] - il$ci[cells, 2]
+    }
     good <- is.finite(df$level) & is.finite(df$db)
     for (v in vars) {
       base <- predict_baseline(coef_of(v)[cells, , drop = FALSE], sc$doy[cols])
@@ -132,7 +139,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
     m <- p[[term]]
     s_ <- p[[paste0(term, "_sd")]]
-    if (term == "drift" && is.null(m)) return(c(0, 0))
+    if (term %in% c("drift", "cillum") && is.null(m)) return(c(0, 0))
     c(if (is.null(m)) 0 else m[1], if (is.null(s_)) (if (term == "curv") 0.3 else 0.05) else s_[1])
   }
   # pairs used: both sensors tied, or one tied and the other's offset function known from the window fit
@@ -194,8 +201,14 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         m <- matrix(sgn * pd$t, ncol = 1, dimnames = list(NULL, paste(s, "drift", sep = "_")))
         cols[[paste0(s, "_d")]] <- m
       }
+      # terrain: each sensor's offset changes with the sun's incidence on the slope (cos i)
+      if (!is.null(pd$ci)) for (s in est) {
+        sgn <- (pd$sensor_a == s) - (pd$sensor_b == s)
+        cols[[paste0(s, "_ci")]] <- matrix(sgn * (pd$ci - 0.6), ncol = 1, dimnames = list(NULL, paste(s, "cillum", sep = "_")))
+      }
       X <- do.call(cbind, cols)
       if (has_haze) X <- cbind(X, haze = pd$dbx)
+      if (!is.null(pd$dci)) X <- cbind(X, dci = pd$dci)
       npair <- table(pd$pair)
       w0 <- 1 / as.vector(npair[as.character(pd$pair)])
       w <- w0
@@ -238,7 +251,19 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       f$V[j, j] <- f$V[j, j] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
     }
     # combine with the priors (full covariance of the data estimate, independent priors)
-    prn <- function(nm) if (nm == "haze") haze_prior(v) else { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2]) }
+    dci_prior <- function(v) {
+      p <- priors[priors$var == v & !is.null(priors$dci), , drop = FALSE]
+      if (is.null(priors$dci) || !nrow(p) || !is.finite(p$dci[1])) return(c(0, 0.2))
+      c(p$dci[1], p$dci_sd[1])
+    }
+    prn <- function(nm) {
+      if (nm == "haze") return(haze_prior(v))
+      if (nm == "dci") return(dci_prior(v))
+      p <- strsplit(nm, "_")[[1]]
+      out <- pr(v, p[1], p[2])
+      if (p[2] == "cillum" && (!is.finite(out[2]) || out[2] <= 0)) out <- c(0, 0.05)
+      out
+    }
     pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))
     ps <- vapply(f$names, function(nm) prn(nm)[2], numeric(1))
     Vi <- tryCatch(solve(f$V + diag(1e-12, length(f$beta))), error = function(e) NULL)
@@ -260,6 +285,8 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         offset = g("offset", mu), slope = g("slope", mu), curv = g("curv", mu), shape1 = g("shape1", mu), shape2 = g("shape2", mu),
         offset_sd = g("offset", sdv), slope_sd = g("slope", sdv), curv_sd = g("curv", sdv), shape1_sd = g("shape1", sdv),
         shape2_sd = g("shape2", sdv),
+        cillum = if (paste(s, "cillum", sep = "_") %in% names(mu)) g("cillum", mu) else pr(v, s, "cillum")[1],
+        cillum_sd = if (paste(s, "cillum", sep = "_") %in% names(sdv)) g("cillum", sdv) else pr(v, s, "cillum")[2],
         drift = if (paste(s, "drift", sep = "_") %in% names(mu)) g("drift", mu) else pr(v, s, "drift")[1],
         drift_sd = if (paste(s, "drift", sep = "_") %in% names(sdv)) g("drift", sdv) else pr(v, s, "drift")[2],
         pair_offset = po,

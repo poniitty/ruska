@@ -217,11 +217,27 @@ landsat_qa_from_scl <- function(scl) {
 #'   `c(B04 = 1.05, B08 = 0.97)`): reflectance multipliers applied to that satellite's scenes.
 #' @param keep Optional function(year) giving the probability that a scene of that year is kept, to mimic
 #'   the sparse early Landsat record (default NULL: all scenes).
+#' @param terrain Optional terrain and illumination (a list; NULL: flat, sun as the Sentinel-2 site): `dem`
+#'   ("ridges": east-west ridges with pole- and equator-facing slopes of `slope_deg` (default 30) every
+#'   `period` pixels (default 20), or a numeric matrix of elevations (m) on the site grid, or a SpatRaster);
+#'   `lonlat` (default c(10, 47): the sun is computed there, the grid stays); `overpass` (function(satid,
+#'   date) giving the local solar time in hours; default: OLI 10.1, ETM+ 10.0 drifting to 9.0 from 2017 to
+#'   2023, TM 9.75 drifting to 9.2 from 1995 to 2011); `diffuse` (diffuse share of the irradiance per cube
+#'   band at 45 deg sun, growing at lower sun; default B02 0.30, B03 0.20, B04 0.15, B08 0.08, B11 0.05, B12
+#'   0.04); `add` (per satellite, additive surface-reflectance errors per band, e.g. list(LT05 = c(B04 =
+#'   0.004)): an error of the atmospheric correction, larger relative to dark, shaded pixels); `quant` (per
+#'   satellite, reflectance step, e.g. list(LT05 = 0.003): the coarse radiometry of TM); `cast` (cast shadows,
+#'   default TRUE). The surface reflectance of the Sentinel-2 site (its trends) is the same on every slope;
+#'   the terrain multiplies each band by (1 - f_d) cos(i) / sin(sun) x lit + f_d x sky view (f_d the
+#'   band's diffuse share; flat ground: 1), so that any north-south difference of the fitted trends is an
+#'   artefact of illumination, acquisition times and sensor errors. predictors/ALOSDEM.tif and the scenes'
+#'   sun azimuths are written for the cube.
 #' @param ... Passed to [simulate_s2_site()] (nrow, ncol, years, revisit, drought_year, trends, seed, ...).
-#' @return The truth (as [simulate_s2_site()], with the Landsat scene table), invisibly.
+#' @return The truth (as [simulate_s2_site()], with the Landsat scene table and, with `terrain`, the slopes,
+#'   aspects, cos(i), cast shadows and sun angles), invisibly.
 #' @export
 simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c("LE07", "LC08"),
-                                  sensor_gain = NULL, keep = NULL, ...) {
+                                  sensor_gain = NULL, keep = NULL, terrain = NULL, ...) {
   tmp <- tempfile("s2sim")
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   truth <- suppressMessages(simulate_s2_site(tmp, site_name = "s2", ...))
@@ -245,6 +261,14 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
   path <- ifelse(seq_len(ns) %% 2 == 0, 196L, 197L)
   time <- "095500"
   date <- as.Date(st$date)
+  tr <- NULL
+  if (!is.null(terrain)) {
+    tmpl0 <- terra::rast(file.path(s2_dir, "imagery", st$file[1]))[[1]]
+    tr <- sim_terrain_setup(terrain, tmpl0, satid, date)
+    time <- tr$time
+    path <- tr$path
+    st$SUN_ELEVATION <- round(tr$el, 2)
+  }
   files <- sprintf("%s_L2SP_%03d%03d_%s_%s_02_T1_%sGMT.tif", satid, path, 11L, format(date, "%Y%m%d"),
                    format(date + 10, "%Y%m%d"), time)
   for (j in seq_len(ns)) {
@@ -257,10 +281,18 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
     lyr <- if (fam == "OLI") c(paste0("SR_B", 1:7), "ST_B10", "QA_PIXEL", "QA_RADSAT") else
       c(paste0("SR_B", c(1:5, 7)), "ST_B6", "QA_PIXEL", "QA_RADSAT")
     out <- matrix(NA_real_, nrow(v), length(lyr), dimnames = list(NULL, lyr))
+    tf <- if (!is.null(tr)) sim_terrain_factor(tr, j) else NULL
     for (b in names(map)) {
       refl <- (v[, b] - off) / 10000
+      if (!is.null(tf)) refl <- refl * tf[[b]]
       g <- sensor_gain[[satid[j]]]
       if (!is.null(g) && b %in% names(g)) refl <- refl * g[[b]]
+      if (!is.null(tr)) {
+        a <- tr$add[[satid[j]]]
+        if (!is.null(a) && b %in% names(a)) refl <- refl + a[[b]]
+        q <- tr$quant[[satid[j]]]
+        if (!is.null(q)) refl <- round(refl / q) * q
+      }
       out[, map[[b]]] <- round((refl - landsat_sr_offset) / landsat_sr_scale)
     }
     if (fam == "OLI") out[, "SR_B1"] <- out[, "SR_B2"]          # coastal: a copy of blue
@@ -282,6 +314,14 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
     SUN_ELEVATION = st$SUN_ELEVATION, area = 1, collection = "landsat-c2-l2", tier = "T1", satid = satid,
     path = path, row = 11L, date = format(date), time = time, stringsAsFactors = FALSE
   )
+  if (!is.null(tr)) {
+    lss$SUN_AZIMUTH <- round(tr$az, 2)
+    pdir <- file.path(site_dir, "predictors")
+    dir.create(pdir, showWarnings = FALSE)
+    terra::writeRaster(tr$dem_rast, file.path(pdir, "ALOSDEM.tif"), overwrite = TRUE)
+    truth$terrain <- list(slope = tr$slope, aspect = tr$aspect, ci = tr$ci, shadow = tr$shadow, el = tr$el,
+                          az = tr$az, lonlat = tr$lonlat, settings = tr$settings)
+  }
   utils::write.csv(lss, file.path(img_dir, "lss_final.csv"), row.names = FALSE)
   truth$scenes <- cbind(lss, PROCESSING_BASELINE_S2 = st$PROCESSING_BASELINE)
   saveRDS(truth, file.path(site_dir, "truth.rds"))
@@ -295,4 +335,87 @@ landsat_era_sats <- function(dates) {
   alt <- seq_along(dates) %% 2 == 0
   ifelse(y < 1999, "LT05", ifelse(y <= 2011, ifelse(alt, "LT05", "LE07"),
          ifelse(y <= 2021, ifelse(alt | y == 2012, "LE07", "LC08"), ifelse(alt, "LC08", "LC09"))))
+}
+
+# Internal: terrain set-up of simulate_landsat_site(): DEM on the site grid (with a buffer for the DEM file),
+# slope / aspect, per scene overpass time (from each satellite's local solar time), sun elevation / azimuth,
+# cos(i) and cast shadows
+sim_terrain_setup <- function(terrain, tmpl, satid, date) {
+  tt <- utils::modifyList(list(dem = "ridges", slope_deg = 30, period = 20, lonlat = c(10, 47), overpass = NULL,
+                               diffuse = c(B02 = 0.30, B03 = 0.20, B04 = 0.15, B08 = 0.08, B11 = 0.05, B12 = 0.04),
+                               add = NULL, quant = NULL, cast = TRUE, buffer = 10), terrain)
+  nr <- terra::nrow(tmpl); nc <- terra::ncol(tmpl); res <- terra::res(tmpl)[1]
+  b <- tt$buffer
+  big <- terra::extend(tmpl, b)
+  if (identical(tt$dem, "ridges")) {
+    yy <- matrix(rep(seq_len(nr + 2 * b), each = nc + 2 * b), nr + 2 * b, byrow = TRUE)
+    A <- tan(tt$slope_deg * pi / 180) * tt$period * res / (2 * pi)
+    z <- 500 + A * sin(2 * pi * yy / tt$period)
+    dem <- terra::rast(big); terra::values(dem) <- as.vector(t(z))
+  } else if (inherits(tt$dem, "SpatRaster")) {
+    dem <- terra::resample(terra::project(tt$dem, terra::crs(tmpl)), big, method = "bilinear")
+  } else {
+    m <- as.matrix(tt$dem)
+    dem0 <- terra::rast(tmpl); terra::values(dem0) <- as.vector(t(m))
+    dem <- terra::extend(dem0, b)
+    v <- terra::values(dem)[, 1]; v[is.na(v)] <- mean(m)             # flat buffer
+    terra::values(dem) <- v
+  }
+  sl <- terra::terrain(dem, "slope", unit = "radians"); as <- terra::terrain(dem, "aspect", unit = "radians")
+  inner <- terra::crop(c(dem, sl, as), tmpl)
+  iv <- terra::values(inner)
+  iv[!is.finite(iv[, 2]), 2] <- 0; iv[!is.finite(iv[, 3]), 3] <- 0
+  if (is.null(tt$overpass)) tt$overpass <- function(satid, date) {
+    y <- as.numeric(format(date, "%Y")) + as.numeric(format(date, "%j")) / 365.25
+    ifelse(satid %in% c("LC08", "LC09"), 10.1,
+      ifelse(satid == "LE07", 10.0 - pmin(pmax((y - 2017) / 6, 0), 1) * 1.0,
+        ifelse(satid %in% c("LT05", "LT04"), 9.75 - pmin(pmax((y - 1995) / 16, 0), 1) * 0.55, 10)))
+  }
+  lst <- tt$overpass(satid, date)                                     # local solar hours
+  utc <- lst - tt$lonlat[1] / 15
+  tm <- as.POSIXct(format(date), tz = "UTC") + utc * 3600
+  sp <- solar_position(tm, tt$lonlat[1], tt$lonlat[2])
+  el <- sp$elevation; az <- sp$azimuth
+  slope <- iv[, 2]; aspect <- iv[, 3]
+  ci <- outer(cos(slope), sin(el * pi / 180)) + outer(sin(slope), cos(el * pi / 180)) * cos(outer(-aspect, az * pi / 180, "+"))
+  shadow <- matrix(FALSE, nr * nc, length(el))
+  if (isTRUE(tt$cast)) {
+    zb <- matrix(terra::values(dem)[, 1], nr + 2 * b, nc + 2 * b, byrow = TRUE)
+    for (j in seq_along(el)) shadow[, j] <- sim_cast_shadow(zb, res, el[j], az[j], b)
+  }
+  list(time = format(tm, "%H%M%S"), path = ifelse(satid %in% c("LC08", "LC09"), 196L, 197L), el = el, az = az,
+       slope = slope, aspect = aspect, ci = ci, shadow = shadow, diffuse = tt$diffuse, add = tt$add,
+       quant = tt$quant, svf = (1 + cos(slope)) / 2, dem_rast = dem, lonlat = tt$lonlat,
+       settings = tt[setdiff(names(tt), c("dem", "overpass"))])
+}
+
+# Internal: cast shadow of the inner cells (buffered DEM matrix zb, buffer b cells) for one sun position, by
+# marching towards the sun over the buffered grid
+sim_cast_shadow <- function(zb, res, el, az, b) {
+  nr <- nrow(zb) - 2 * b; nc <- ncol(zb) - 2 * b
+  ii <- rep(seq_len(nr) + b, each = nc); jj <- rep(seq_len(nc) + b, times = nr)   # cell order
+  z0 <- zb[cbind(ii, jj)]
+  dx <- sin(az * pi / 180); dy <- -cos(az * pi / 180)                          # rows grow southwards
+  te <- tan(max(el, 0.5) * pi / 180)
+  sh <- rep(FALSE, length(z0))
+  for (k in seq_len(round(b * 1.5))) {
+    i2 <- round(ii + dy * k); j2 <- round(jj + dx * k)
+    ok <- i2 >= 1 & i2 <= nrow(zb) & j2 >= 1 & j2 <= ncol(zb)
+    h <- rep(-Inf, length(z0)); h[ok] <- zb[cbind(i2[ok], j2[ok])]
+    sh <- sh | (h - z0 > te * k * res)
+  }
+  sh
+}
+
+# Internal: per band, the terrain factor of scene j (pixel vector)
+sim_terrain_factor <- function(tr, j) {
+  s <- sin(max(tr$el[j], 1) * pi / 180)
+  lit <- !tr$shadow[, j]
+  ci <- pmax(tr$ci[, j], 0)
+  out <- list()
+  for (bn in names(tr$diffuse)) {
+    fd <- min(0.9, tr$diffuse[[bn]] * (sin(pi / 4) / s)^0.7)
+    out[[bn]] <- (1 - fd) * ci / s * lit + fd * tr$svf
+  }
+  out
 }

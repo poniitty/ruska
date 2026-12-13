@@ -10,6 +10,7 @@ simulate_landsat_site(
   sats = c("LE07", "LC08"),
   sensor_gain = NULL,
   keep = NULL,
+  terrain = NULL,
   ...
 )
 }
@@ -28,10 +29,27 @@ data frame with columns \code{date} and \code{satid} (e.g. a real site's scenes,
 \item{keep}{Optional function(year) giving the probability that a scene of that year is kept, to mimic
 the sparse early Landsat record (default NULL: all scenes).}
 
+\item{terrain}{Optional terrain and illumination (a list; NULL: flat, sun as the Sentinel-2 site): \code{dem}
+("ridges": east-west ridges with pole- and equator-facing slopes of \code{slope_deg} (default 30) every
+\code{period} pixels (default 20), or a numeric matrix of elevations (m) on the site grid, or a SpatRaster);
+\code{lonlat} (default c(10, 47): the sun is computed there, the grid stays); \code{overpass} (function(satid,
+date) giving the local solar time in hours; default: OLI 10.1, ETM+ 10.0 drifting to 9.0 from 2017 to
+2023, TM 9.75 drifting to 9.2 from 1995 to 2011); \code{diffuse} (diffuse share of the irradiance per cube
+band at 45 deg sun, growing at lower sun; default B02 0.30, B03 0.20, B04 0.15, B08 0.08, B11 0.05, B12
+0.04); \code{add} (per satellite, additive surface-reflectance errors per band, e.g. list(LT05 = c(B04 =
+0.004)): an error of the atmospheric correction, larger relative to dark, shaded pixels); \code{quant} (per
+satellite, reflectance step, e.g. list(LT05 = 0.003): the coarse radiometry of TM); \code{cast} (cast shadows,
+default TRUE). The surface reflectance of the Sentinel-2 site (its trends) is the same on every slope;
+the terrain multiplies each band by (1 - f_d) cos(i) / sin(sun) x lit + f_d x sky view (f_d the
+band's diffuse share; flat ground: 1), so that any north-south difference of the fitted trends is an
+artefact of illumination, acquisition times and sensor errors. predictors/ALOSDEM.tif and the scenes'
+sun azimuths are written for the cube.}
+
 \item{...}{Passed to \code{\link[=simulate_s2_site]{simulate_s2_site()}} (nrow, ncol, years, revisit, drought_year, trends, seed, ...).}
 }
 \value{
-The truth (as \code{\link[=simulate_s2_site]{simulate_s2_site()}}, with the Landsat scene table), invisibly.
+The truth (as \code{\link[=simulate_s2_site]{simulate_s2_site()}}, with the Landsat scene table and, with \code{terrain}, the slopes,
+aspects, cos(i), cast shadows and sun angles), invisibly.
 }
 \description{
 Runs \code{\link[=simulate_s2_site]{simulate_s2_site()}} and rewrites its images in the format of snowman's Landsat downloads
