@@ -58,7 +58,8 @@ sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite"
   est <- function(dsub, ref = reference, shp = shape, full = FALSE) {
     x <- dd
     x$d <- dsub
-    r <- tryCatch(sensor_estimate(x, reference = ref, priors = priors, rw_scale = rw_scale, shape = shp, step2 = step2),
+    r <- tryCatch(sensor_estimate(x, reference = ref, priors = priors, rw_scale = rw_scale, shape = shp, step2 = step2,
+                                      continuity = "update"),
                   error = function(e) NULL)
     if (full) r else r$coef
   }

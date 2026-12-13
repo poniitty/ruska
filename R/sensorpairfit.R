@@ -104,7 +104,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
 # offsets of the sensors that pairs do not tie to the reference are taken from it). Returns the coef rows
 # to replace (offset, slope, curv, shape1, shape2 and their sds, n_pairs) per index and sensor.
 pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8,
-                         haze_abs = 0.05) {
+                         haze_abs = 0.05, pair_sd_factor = 1.9) {
   basis <- function(lev, u) {
     lv <- pmin(pmax(lev, 0), 0.9) - 0.5
     cbind(offset = 1, slope = lv, curv = lv^2, shape1 = u, shape2 = u^2 - 1 / 3)
@@ -214,6 +214,19 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE)
     }
     f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
+    # penalty for few pairs: every pair carries its own condition-dependent offset (the day's atmosphere in
+    # both scenes, their sun and view), which the pair-clustered sandwich misses (biweight, pairs of one
+    # year alike). On the 808-area split halves, halves of the same area disagreed 2-3x more than their SEs
+    # allowed; adding pair_sd^2 / n_pairs to the offset variance, pair_sd = 0.029 (ETM+) / 0.038 (late
+    # ETM+) NDVI = 1.9 x the between-area SD tau, calibrated them (robust z SD 0.9-1.0) and made the shrunk
+    # estimate as good or better, most for areas with few pairs.
+    for (s in est) {
+      j <- match(paste(s, "offset", sep = "_"), f$names)
+      tau_s <- if (!is.null(priors$tau)) priors$tau[priors$var == v & priors$sensor == s] else numeric(0)
+      tau_s <- if (length(tau_s) && is.finite(tau_s[1])) tau_s[1] else 0.0156
+      np_s <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
+      f$V[j, j] <- f$V[j, j] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
+    }
     # combine with the priors (full covariance of the data estimate, independent priors)
     prn <- function(nm) if (nm == "haze") haze_prior(v) else { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2]) }
     pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))

@@ -50,7 +50,9 @@
 #'   season-year and 20-day window; "cluster": within the same cluster), `offset_source` ("auto", default: from
 #'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (3) season-years with
 #'   the others, else from step 2; "trend": always step 2; "overlap": always step 1), `bin_days`,
-#'   `shape_z`. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
+#'   `shape_z`, `continuity` ("diagnostic", default: an offset that only trend continuity could identify,
+#'   i.e. without enough shared years or pairs, stays at the prior, and the continuity estimate is reported
+#'   as continuity_offset / continuity_z; "update": it moves the offset, as before). In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
 #'   under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.
 #' @param pairs "auto" (default): where near-simultaneous scene pairs of two sensors (within `pair_days`,
 #'   at least `min_pairs` pairs per sensor combination) tie a sensor to the reference, its offset function
@@ -202,7 +204,9 @@ bit_reverse_rank <- function(n) {
 sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_scale = 1,
                             shape = c("season", "sun", "none"), step2 = c("shared", "independent"),
                             bin_days = 20, shape_z = 3, group = c("pixel", "cluster"),
-                            offset_source = c("auto", "trend", "overlap"), min_overlap_years = 3) {
+                            offset_source = c("auto", "trend", "overlap"), min_overlap_years = 3,
+                            continuity = c("diagnostic", "update")) {
+  continuity <- match.arg(continuity)
   group <- match.arg(group)
   offset_source <- match.arg(offset_source)
   step2 <- match.arg(step2)
@@ -328,6 +332,12 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       # shares at least min_overlap_years season-years with the others ("auto"); standard deviation the
       # larger of the two estimates', combined with the prior
       src <- "trend"
+      # the trend-continuity estimate (step 2) as such, with the prior taken out again (diagnostic)
+      cont_prec <- 1 / sb$sd[[s]]^2 - 1 / pa[[s]][["sd"]]^2
+      cont <- if (is.finite(cont_prec) && cont_prec > 1e-6) {
+        c((sb$coef[[s]] / sb$sd[[s]]^2 - pa[[s]][["mean"]] / pa[[s]][["sd"]]^2) / cont_prec, sqrt(1 / cont_prec))
+      } else c(NA_real_, NA_real_)
+      cont_z <- (cont[1] - pa[[s]][["mean"]]) / sqrt(cont[2]^2 + pa[[s]][["sd"]]^2)
       if (offset_source != "trend" && is.finite(shp[[s]]$overlap) &&
           (offset_source == "overlap" || n_sy >= min_overlap_years)) {
         se_o <- max(shp[[s]]$overlap_se, sb$sd[[s]])
@@ -335,6 +345,14 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
         sb$coef[[s]] <- po[1]
         sb$sd[[s]] <- po[2]
         src <- "overlap"
+      }
+      # continuity alone does not move the offset (placebo eras at Svalbard and Mt Elgon: z up to 14; the
+      # trend itself is confounded with the step between eras): the prior stands, the continuity estimate is
+      # kept as a diagnostic (continuity_offset, continuity_z)
+      if (src == "trend" && continuity == "diagnostic" && s != reference) {
+        sb$coef[[s]] <- pa[[s]][["mean"]]
+        sb$sd[[s]] <- pa[[s]][["sd"]]
+        src <- "prior"
       }
       coef[[length(coef) + 1]] <- data.frame(
         var = v, sensor = s, reference = reference,
@@ -347,6 +365,7 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
         data_share = 1 - sb$sd[[s]]^2 / pa[[s]][["sd"]]^2,
         n = sum(x$sensor == s), scenes = length(unique(x$scene[x$sensor == s])),
         shared_scenes = length(shared_sc), shared_years = n_sy, offset_source = src,
+        continuity_offset = cont[1], continuity_sd = cont[2], continuity_z = cont_z,
         row.names = NULL)
     }
   }

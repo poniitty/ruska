@@ -1252,6 +1252,25 @@ not global linear coefficients. Long-term change is the priority; browning episo
   So area deviations are reproducible in independent pairs, and partial pooling is never worse than either extreme; the
   overshoot risk sits in imprecise local estimates whose SEs are too small (next: small-sample SE correction and a
   heavy-tailed prior for those).
+- Penalty for few pairs and continuity as a diagnostic (2026-12-13, maintainer agreed): the split halves of the 808 areas
+  disagreed 2-3x more than their pair-clustered SEs allowed, even for precise areas (raw z SD 2-3.9): every pair carries
+  its own condition-dependent offset. Solving for that scatter (robust z SD of the halves = 1): pair_sd 0.029 (ETM+) /
+  0.038 (late ETM+) NDVI, i.e. ~1.9 x tau; then coverage of +-1.96 SE 0.84-0.95, and the shrunk offset is as good or
+  better (areas with <= 8 pairs per half: median |error| ETM 0.0218 -> 0.0197). `pair_offsets(pair_sd_factor = 1.9)`
+  adds (1.9 tau)^2 / n_pairs to the offset variance before the prior is combined (8 pairs: +0.010 SD). Robust SD of
+  per-pair mean residuals within areas: median 0.011 (ETM-OLI, ETM-TM), 0.015 (ETMd). `sensor_estimate(continuity =
+  "diagnostic")` (default): an offset that only trend continuity (step 2) could identify stays at the prior (source
+  "prior"); the step-2 estimate with the prior taken out is kept as continuity_offset / continuity_sd / continuity_z for
+  every sensor; sensor_robustness() uses "update" (placebo eras need it).
+- Geometry, season, sun and drift in the 808-area pairs (NDVI, per-area terms added to the pair model, random-effects
+  means; testdata/pairs808/geometry_terms.csv): view side (sign of the path difference: which scene sees from the
+  neighbouring path) ETM-OLI -0.0021, ETMd-OLI -0.0062, ETM-TM -0.0036 and the L8-L9 placebo -0.0023 (tau 0.003): a
+  directional reflectance (BRDF) effect of a few thousandths, not a sensor difference (Ju & Masek 2016: 0.002-0.004);
+  its change with area mean slope -0.0002 per 10 deg (pixel-level terrain x view direction not tested: cells are
+  aggregated). Season (per month, sun held) <= 0.001; sun (per 10 deg higher, pair mean) ETM-OLI +0.0036 (tau 0.003),
+  ETM-TM -0.0028, ETMd +0.0017, placebo -0.0002: the offset depends on sun, not season, so the seasonal shapes of the
+  time-series windows were sun + within-window phenology. Drift per decade within areas: ETMd-OLI +0.043 (2020 -0.041
+  .. 2023 -0.011), ETM-TM +0.007 (L5 drift small).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

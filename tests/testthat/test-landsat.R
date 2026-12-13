@@ -129,6 +129,26 @@ test_that("the pair fit removes haze and evaluates the offset in clean air", {
   expect_gt(po0$pair_offset_se, po$pair_offset_se)
 })
 
+test_that("few pairs move the offset less from the prior", {
+  set.seed(2)
+  mk <- function(np) do.call(rbind, lapply(seq_len(np), function(k) {
+    n <- 300
+    lev <- runif(n, 0.1, 0.8)
+    data.frame(pair = k, sensor_a = "ETM", sensor_b = "OLI", level = lev, u = runif(1, -1, 1), db = 0.006,
+               ndvi = -0.010 + rnorm(1, 0, 0.03) + rnorm(n, 0, 0.02))      # true offset far from the prior
+  }))
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETM", offset = 0, slope = 0, curv = 0, shape1 = 0, shape2 = 0))
+  pri <- sensor_priors()                                                     # global: ETM about -0.047
+  few <- ruska:::pair_offsets(mk(8), so, "ndvi", priors = pri)
+  many <- ruska:::pair_offsets(mk(80), so, "ndvi", priors = pri)
+  expect_gt(few$offset_sd, many$offset_sd)
+  pm <- pri$offset[pri$var == "ndvi" & pri$sensor == "ETM"]
+  # the share of the way from the prior to the pairs' own estimate
+  share <- function(po) (po$offset - pm) / (po$pair_offset - pm)
+  expect_lt(share(few), share(many))
+  expect_gt(share(many), 0.6)
+})
+
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {
   sc <- data.frame(sensor = c("ETM", "ETM", "OLI", "TM"), satid = c("LE07", "LE07", "LC08", "LT05"),
                    date = as.Date(c("2019-07-01", "2020-07-01", "2020-07-01", "2005-07-01")))
