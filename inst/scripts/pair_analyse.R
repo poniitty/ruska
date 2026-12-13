@@ -15,7 +15,8 @@
 # mean NDVI of the two scenes) x blue-difference bin, every pair weighted equally, SEs clustered by pair:
 #   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h db   (dt = date X - date Y in days,
 #                                                           db = blue X - blue Y, reflectance)
-# a0 is the offset at NDVI 0.5 without haze difference. QA_PIXEL "clear" pixels are often hazy in one
+# a0 is the offset at NDVI 0.5 at the clean-air blue difference db0 (db enters as db - db0, see
+# db0_default). QA_PIXEL "clear" pixels are often hazy in one
 # scene; haze raises blue and lowers NDVI by about 2.2 x the blue excess (pilot of 42 areas, same slope in
 # the L8-L9 placebo), so db enters as a covariate; pixels with |db| > haze_abs (0.05) are dropped. Alternatives compared by leave-one-pair-out prediction of the pair-bin
 # medians: constant offset (a0 + c dt) and band gains (one multiplicative gain per band, red / NIR / SWIR1,
@@ -23,6 +24,15 @@
 # halves of the pairs) compares the empirical spread of a0 with its SE.
 
 idx_vars <- c("ndvi", "nirv", "ndmi")
+
+# Systematic clean-air blue difference per combination (first minus second sensor, reflectance), from the
+# 2026-12 global set: pairs whose scenes both had low aerosol (ETM+ atmos_opacity <= 0.05, OLI aerosol level
+# 1) still differ in blue: ETM+ - OLI +0.006, ETM+ - TM -0.004, L8 - L9 0. The haze covariate is the blue
+# difference minus this value, so the offset a0 is the one at the clean-air state, not at zero blue
+# difference (which corresponds to the OLI scene being the hazier one). Offsets at db0 agree with the
+# time-series overlap estimates (Toolik -0.061 vs -0.060, Bylot -0.056 vs -0.052); at db = 0 they did not.
+db0_default <- c("ETM-OLI8" = 0.006, "ETM-OLI9" = 0.006, "ETMd-OLI8" = 0.006, "ETMd-OLI9" = 0.006,
+                 "ETM-TM" = -0.004, "ETMd-TM" = -0.004, "OLI8-OLI9" = 0)
 
 # Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
 # plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
@@ -205,7 +215,7 @@ split_half <- function(cl, n_split = 20) {
 }
 
 analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pairs = 3, n_split = 20,
-                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05) {
+                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05, db0 = db0_default) {
   x <- readRDS(f)
   if (is.null(x$pix) || !nrow(x$pix)) return(NULL)
   p <- x$pairs[x$pairs$n_sampled > 0, ]
@@ -226,6 +236,8 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
   if (is.null(cl_all)) return(NULL)
   cl_all$combo <- p$combo[match(cl_all$pair, p$pair)]
   cl_all$area <- x$area
+  cl_all$db_raw <- cl_all$db
+  cl_all$db <- cl_all$db - ifelse(cl_all$combo %in% names(db0), db0[cl_all$combo], 0)   # haze = excess over clean air
   mp <- match(cl_all$pair, p$pair)
   for (nm in c("year", "doy", "sun", "dsun", "dpath")) cl_all[[nm]] <- p[[nm]][mp]
   cl_all$source <- src

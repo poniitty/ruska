@@ -1212,6 +1212,22 @@ not global linear coefficients. Long-term change is the priority; browning episo
   held-out pairs worse than the quadratic (ETM-OLI RMSE 0.040 vs 0.027). Svalbard areas (adventdalen, pyramiden) have
   only OLI pairs: there the pooled prior is the only information. ruska's own pair fit (sensor_pair_data /
   pair_offsets) has no haze term yet.
+- Global pair set, 808 areas (2026-12-13; 587 Allas areas of the maintainer + 221 Planetary Computer points from
+  inst/scripts/pairs/pair_sample.R with atmospheric QA; release `pair_cells`, testdata/pairs808): (1) the "haze-free"
+  reference was wrong: ETM+ is bluer than OLI also in clean air (pairs with ETM+ atmos_opacity <= 0.05 and OLI
+  aerosol level 1: blue +0.006; ETM+ - TM -0.004; L8 - L9 0), so zero blue difference means the OLI scene is the
+  hazier one. pair_analyse.R now centres the haze covariate on these values (db0_default). NDVI offsets at 0.5
+  (mean over areas): ETM - OLI -0.032 -> -0.045, ETM - TM +0.018 -> +0.025 (TM - OLI about -0.070), L8 - L9 +0.001;
+  NIRv unchanged (-0.016, +0.004). The recentred values match the time-series overlap estimates (Toolik -0.061 vs
+  -0.060, Bylot -0.056 vs -0.052; Kilpisjarvi -0.044 vs -0.037..-0.046). (2) Between-area spread is real and only
+  partly explained: ETM - OLI tau 0.016 after covariates (R2 0.11-0.26); landscape greenness strongest (sparse more
+  negative), latitude weak (-0.003 per 10 deg; the earlier "-0.013 near the equator" came from 12 green Allas
+  areas; the new low-latitude points give -0.031..-0.036 at db = 0); elevation none once the dem10 cm units were
+  fixed (313 Allas areas had dem10 in cm: elevations x100, slopes ~88 deg). (3) Allas vs Planetary Computer: offsets
+  0.004 (z 2.6) more negative from the PC points after covariates; in cells without haze difference 0.0035; the
+  haze response is steeper in the Allas data (-0.114 vs -0.092 NDVI at blue excess 0.03-0.05), so part of the gap
+  is the linear haze term. (4) Offsets shrink with aerosol: clean-cell ETM - OLI -0.035 at low ETM+ opacity, -0.017
+  at > 0.4; by OLI aerosol level -0.035 / -0.031 / -0.020. (5) Late ETM+ still drifts by year (see the pilot).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
