@@ -69,7 +69,7 @@
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
-                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = TRUE, ...) {
+                           pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = "linear", ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   cube <- open_cube(cube)
@@ -85,8 +85,16 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   # they made ETMd and OLI disagree on the north-south contrast in the same years (z 1.7 -> 3.4), and in the
   # terrain simulator (no sensor-specific terrain effect) the pairs gave ETMd / TM cdark +0.03 / +0.04: the terms
   # absorb non-linear illumination physics x differing overpass times (2026-12-13)
-  if (!terrain_terms) {
-    for (nm in c("cillum", "cdark")) if (!is.null(so$coef[[nm]])) {
+  # terrain_terms: "linear" (default) applies cillum only; the deep-shade term cdark is estimated and stored
+  # (cdark_est) but not applied: its per-area estimates depend on their precision (781-area pairs: precise
+  # areas ~0, imprecise -0.14..-0.24; inverse-variance mean -0.006 vs random-effects -0.10), so its form is
+  # open (2026-12-13; pair_bins.R). TRUE / "all" applies both, FALSE / "none" neither.
+  if (isTRUE(terrain_terms)) terrain_terms <- "all"
+  if (isFALSE(terrain_terms)) terrain_terms <- "none"
+  terrain_terms <- match.arg(terrain_terms, c("linear", "all", "none"))
+  off_terms <- switch(terrain_terms, linear = "cdark", all = character(0), none = c("cillum", "cdark"))
+  if (length(off_terms)) {
+    for (nm in off_terms) if (!is.null(so$coef[[nm]])) {
       so$coef[[paste0(nm, "_est")]] <- so$coef[[nm]]
       so$coef[[nm]] <- 0
     }

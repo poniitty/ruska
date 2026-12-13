@@ -331,7 +331,7 @@ pt_prep <- function(f, haze_abs = 0.05, min_pix = 2000, vza = 6) {
   sector[sector %in% c("east", "west") & lat < 0] <- ifelse(sector[sector %in% c("east", "west") & lat < 0] == "east", "west", "east")
   ciclass <- cut(ci, c(-1, 0.3, 0.5, 0.7, 1.01), labels = c("<0.3", "0.3-0.5", "0.5-0.7", ">0.7"))
   list(x = x, px = px, combo = combo, ok = ok, A = A, B = B, lv = lv, db = db, dt = dt, pole = pole, east = east,
-       ci = ci, ci_a = ci_a, ci_b = ci_b)
+       ci = ci, ci_a = ci_a, ci_b = ci_b, sun = 90 - (za + zb) / 2, lat = lat)
 }
 
 transfer_area <- function(f, n_split = 5, min_pairs = 10, haze_abs = 0.05, seed = 1) {

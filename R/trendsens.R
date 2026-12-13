@@ -50,7 +50,7 @@ trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pix
       if (is.null(est)) est <- cc[[nm]]
       cc[[nm]] <- ifelse(is.finite(est), est, 0)
     }
-    so$terrain_terms <- TRUE
+    so$terrain_terms <- "all"
   }
   so$coef <- cc
   so$variant <- variant

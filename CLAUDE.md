@@ -1392,6 +1392,18 @@ not global linear coefficients. Long-term change is the priority; browning episo
   - Simulator (Kilpisjarvi calendar, truth 0) with the shared term: ETMd cdark +0.031 -> +0.012, TM still +0.039
     (the simulator's cast shadows and sun-dependent diffuse share are not a cos i hinge); pole trend artefacts
     unchanged across v1 / v2 / v3 (peak 0.000, mean -0.002 per decade, spring +0.47 d).
+  - Full transfer test (maintainer's Roihu run, ~620 areas; area-equal means of the held-out deep-shade minus
+    sunlit NDVI contrast, without / with the local deep-shade terms): ETM - OLI same lighting -0.014 / -0.004,
+    ETMd - OLI8 lit differently -0.009 / +0.000, ETMd - OLI9 -0.002 / +0.001, ETM - TM +0.004 / +0.003, placebo ~0
+    both (RMS 0.056 -> 0.092: extra terms add noise where pairs are few). But the per-area deep-shade terms depend on
+    their precision (ETM - OLI NDVI by SE quartile: medians -0.002 / -0.017 / -0.14 / -0.24; inverse-variance mean
+    -0.006, random-effects mean -0.10, median -0.02; larger with higher sun and where deep shade is rare). So the
+    -0.10 global value is not safe: `sensor_offsets(terrain_terms = "linear")` default (cillum applied, cdark
+    stored as cdark_est). inst/scripts/pairs/pair_bins.R (`bin_pairs()`, pair_bins.rds): pixel-level within-pair
+    differences (NDVI after the base model, raw red / NIR / NIRv) relative to the pair's sunlit pixels, per pair
+    then over pairs, in cos i (fine) x pair sun class, cos i x NIR brightness, cos i x lighting difference, with
+    area covariates; to separate heterogeneity, leverage and darkness. Cast shadow not included (no horizon in the
+    pair files).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
