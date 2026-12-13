@@ -68,6 +68,12 @@
 #'   priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
 #'   are not identified (placebo checks of [sensor_robustness()]) can be left out.
 #' @param memmax,max_cells,workers Memory per worker (GB), block size override and parallel workers.
+#' @param pixels Optional: fit only evenly spaced rows holding about this many pixels (sensitivity runs; the
+#'   other pixels are NA).
+#' @param priors_file,suffix The priors to use (default priors.rds) and a suffix for the output files
+#'   (trend_<var><suffix>.tif, trends<suffix>.rds), so that alternative runs do not overwrite the main one.
+#'   With a cube whose `sensor_file` is set, the observations are harmonised with that sensor table (see
+#'   [trend_sensitivity()]).
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
@@ -75,9 +81,10 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
-                       memmax = 2, max_cells = NULL, workers = 1) {
+                       memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
+                       suffix = "") {
   cube <- open_cube(cube)
-  pf <- file.path(cube$dir, "priors.rds")
+  pf <- file.path(cube$dir, priors_file)
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
   priors <- readRDS(pf)
   if (is.null(priors$timing)) stop("fit_trends() needs priors with timing", call. = FALSE)
@@ -157,17 +164,25 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     }
   }
   prior_sd <- lapply(trend$prec, function(x) 1 / sqrt(x))
-  blocks <- pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
-  files <- file.path(cube$dir, paste0("trend_", vars, ".tif"))
+  subset <- !is.null(pixels)
+  blocks <- if (subset) data.frame(row = pilot_rows(cube, pixels), nrows = 1L) else
+    pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
+  files <- file.path(cube$dir, paste0("trend_", vars, suffix, ".tif"))
   tmpl <- terra::rast(file.path(cube$dir, "baseline.tif"))[[1]]
-  outs <- lapply(files, function(f) {
-    r <- terra::rast(tmpl, nlyrs = length(lnames))
-    names(r) <- lnames
-    terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL"))
-    r
-  })
-  names(outs) <- vars
-  on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
+  nc <- cube$meta$ncol
+  if (subset) {
+    # a sample of evenly spaced rows (sensitivity runs): results collected and written at the end, NA elsewhere
+    acc <- lapply(stats::setNames(vars, vars), function(v) matrix(NA_real_, terra::ncell(tmpl), length(lnames)))
+  } else {
+    outs <- lapply(files, function(f) {
+      r <- terra::rast(tmpl, nlyrs = length(lnames))
+      names(r) <- lnames
+      terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL"))
+      r
+    })
+    names(outs) <- vars
+    on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
+  }
   old_cache <- limit_gdal_cache()
   on.exit(terra::gdalCache(old_cache), add = TRUE)
   message("Trend models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
@@ -185,7 +200,9 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       for (v in vars) {
         m <- res[[i]][[v]]
         if (!is.null(wm) && any(wm)) m[wm, ] <- NA
-        terra::writeValues(outs[[v]], m, blocks$row[b], blocks$nrows[b])
+        if (subset) {
+          acc[[v]][(blocks$row[b] - 1) * nc + seq_len(blocks$nrows[b] * nc), ] <- m
+        } else terra::writeValues(outs[[v]], m, blocks$row[b], blocks$nrows[b])
       }
     }
     el <- as.numeric(difftime(Sys.time(), t_start, units = "secs"))
@@ -193,10 +210,18 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     message(sprintf("  %d of %d blocks done (%s%s)", done, nrow(blocks), format_minutes(el / 60),
                     if (done < nrow(blocks)) paste0(", about ", format_minutes(el / 60 / done * (nrow(blocks) - done)), " left") else ""))
   }
-  for (v in vars) terra::writeStop(outs[[v]])
+  if (subset) {
+    for (v in vars) {
+      r <- terra::rast(tmpl, nlyrs = length(lnames))
+      terra::values(r) <- acc[[v]]
+      names(r) <- lnames
+      terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
+    }
+  } else for (v in vars) terra::writeStop(outs[[v]])
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
-               sensors = sensor_table(cube), created = Sys.time()), file.path(cube$dir, "trends.rds"))
+               sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
+               created = Sys.time()), file.path(cube$dir, paste0("trends", suffix, ".rds")))
   message("Trends written: ", paste(basename(files), collapse = ", "))
   invisible(files)
 }

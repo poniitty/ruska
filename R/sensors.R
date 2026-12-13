@@ -76,6 +76,8 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   if (is.null(priors)) priors <- sensor_priors(cube)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem)
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
+  so$scene_time <- scene_time(cube$scenes$date)
+  so <- window_drift(cube, so, priors)
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
                                                                      pair_days, min_pairs)
   so$priors <- priors
@@ -92,6 +94,39 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
             paste(unique(paste(weak$sensor, weak$var)), collapse = ", "),
             "; their uncertainty enters the trend standard errors")
   }
+  so
+}
+
+# Internal: decimal years of dates
+scene_time <- function(date) {
+  d <- as.Date(date)
+  y <- as.numeric(format(d, "%Y"))
+  y + (as.numeric(format(d, "%j")) - 0.5) / ifelse(y %% 4 == 0, 366, 365)
+}
+
+# Internal: the drift of a sensor's offset (late ETM+, per year from 2021.5) for sensors estimated from the
+# windows: the prior's drift, with the window offset (the mean over the sensor's kept in-season observations)
+# recentred to 2021.5
+window_drift <- function(cube, so, priors) {
+  if (is.null(priors$drift)) return(so)
+  cc <- so$coef
+  cc$drift <- 0
+  cc$drift_sd <- 0
+  f <- file.path(cube$dir, "screen_scenes.csv")
+  nk <- if (file.exists(f)) utils::read.csv(f)$n_kept else rep(1, nrow(cube$scenes))
+  nk[!is.finite(nk)] <- 0
+  sens <- sensor_class(cube$scenes)
+  for (i in seq_len(nrow(cc))) {
+    p <- priors[priors$var == cc$var[i] & priors$sensor == cc$sensor[i], , drop = FALSE]
+    if (!nrow(p) || !is.finite(p$drift[1]) || p$drift[1] == 0) next
+    j <- which(sens == cc$sensor[i] & nk > 0)
+    if (!length(j)) next
+    tm <- stats::weighted.mean(so$scene_time[j], nk[j]) - 2021.5
+    cc$drift[i] <- p$drift[1]
+    cc$drift_sd[i] <- p$drift_sd[1]
+    cc$offset[i] <- cc$offset[i] - p$drift[1] * tm
+  }
+  so$coef <- cc
   so
 }
 
@@ -112,8 +147,9 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
   for (i in seq_len(nrow(po))) {
     j <- which(cc$var == po$var[i] & cc$sensor == po$sensor[i])
     if (!length(j)) next
-    for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd"))
-      cc[j, nm] <- po[i, nm]
+    for (nm in c("offset", "slope", "curv", "shape1", "shape2", "offset_sd", "slope_sd", "curv_sd", "shape1_sd", "shape2_sd",
+                 "drift", "drift_sd"))
+      if (!is.null(po[[nm]])) cc[j, nm] <- po[i, nm]
     cc$n_pairs[j] <- po$n_pairs[i]
     cc$pair_offset[j] <- po$pair_offset[i]
     cc$pair_offset_se[j] <- po$pair_offset_se[i]
@@ -288,7 +324,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       if (s %in% use) {
         # the seasonal shape is kept only where the data show it clearly (|z| > shape_z for either term);
         # a weak shape would mostly trade off against the timing of the season-years
-        keep_shape <- sec_term && any(abs(co[nm[3:4]] / se[nm[3:4]]) > shape_z, na.rm = TRUE)
+        keep_shape <- sec_term && (any(abs(co[nm[3:4]] / se[nm[3:4]]) > shape_z, na.rm = TRUE) ||
+                                     (shape == "season" && pr(s, "shape2")[["sd"]] < 0.025))
         list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
              curv = post(co[paste0(s, "_curv")], se[paste0(s, "_curv")], pr(s, "curv")),
              sec = if (keep_shape) post(co[nm[3]], se[nm[3]], pr(s, "shape1")) else c(0, 0),
@@ -409,7 +446,10 @@ print.ruska_sensors <- function(x, ...) {
 #' as far as areas actually differ from each other, not further unless they are precise. NDVI at 0.5:
 #' ETM+ about -0.047, late ETM+ -0.037, TM -0.074 below OLI, tau 0.016-0.020. Also the haze slope of the
 #' pair differences per unit blue difference (`haze`, `haze_sd`) and the clean-air blue excess over OLI
-#' (`blue0`), used by the local pair fit.
+#' (`blue0`), used by the local pair fit. The season shape (`shape1`, `shape2`: linear and centred quadratic
+#' in the season position) is that of the pairs: offsets are smallest in mid-summer (NDVI, areas >= 40 N, ETM+
+#' - OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
+#' sun alone). `drift` (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas).
 #'
 #' `source = "literature"`: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
 #' 0.05), for sensitivity runs.
@@ -444,11 +484,14 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
   mu <- g$offset + g$offset_lv * x[2] + g$offset_lat * x[3]
   pv <- g$v_int + x[2]^2 * g$v_lv + x[3]^2 * g$v_lat + 2 * x[2] * g$c_int_lv + 2 * x[3] * g$c_int_lat +
     2 * x[2] * x[3] * g$c_lv_lat
+  if (!is.null(g$shape2)) shp <- data.frame(shape1 = g$shape1, shape1_sd = g$shape1_sd, shape2 = g$shape2,
+                                            shape2_sd = g$shape2_sd)
   out <- data.frame(var = g$var, sensor = g$sensor, offset = mu, offset_sd = sqrt(pv + g$tau^2 + g$source_sd^2),
                     slope = g$slope, slope_sd = g$slope_sd, curv = g$curv, curv_sd = g$curv_sd, shp,
+                    drift = if (is.null(g$drift)) 0 else g$drift, drift_sd = if (is.null(g$drift_sd)) 0 else g$drift_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
                     stringsAsFactors = FALSE)
-  dflt[c("haze", "haze_sd", "blue0", "tau", "version")] <- list(NA, NA, NA, NA, g$version[1])
+  dflt[c("drift", "drift_sd", "haze", "haze_sd", "blue0", "tau", "version")] <- list(0, 0, NA, NA, NA, NA, g$version[1])
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out
@@ -669,7 +712,8 @@ fe_wls <- function(y, X, g, w, cluster = NULL) {
 # (older tables of offsets and slopes are converted: no sun or illumination terms), or NULL for
 # single-sensor cubes or when none has been estimated
 sensor_table <- function(cube) {
-  f <- file.path(cube$dir, "sensors.rds")
+  # cube$sensor_file: an alternative harmonisation (trend_sensitivity())
+  f <- file.path(cube$dir, if (is.null(cube$sensor_file)) "sensors.rds" else cube$sensor_file)
   if (!file.exists(f) || length(unique(sensor_class(cube$scenes))) < 2) return(NULL)
   so <- readRDS(f)
   if (is.data.frame(so)) {
@@ -726,8 +770,10 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
     j <- which(sens == s)
     r <- cc[cc$sensor == s, ][1, ]
     cv <- if (is.null(r$curv) || !is.finite(r$curv)) 0 else r$curv
+    dr <- if (is.null(r$drift) || !is.finite(r$drift) || is.null(so$scene_time)) 0 else
+      r$drift * (so$scene_time[cols][j] - 2021.5)
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
-      matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j], nrow(lev), length(j), byrow = TRUE)
+      matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j] + dr, nrow(lev), length(j), byrow = TRUE)
   }
   if (nrow(ia)) {
     ds <- matrix(il$dsun / 10, nrow(lev), ncol(lev), byrow = TRUE)

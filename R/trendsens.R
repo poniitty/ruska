@@ -1,0 +1,79 @@
+#' Sensitivity of the trends to the sensor harmonisation
+#'
+#' Refits the cluster priors and the trends with another harmonisation on a sample of pixels and compares
+#' the trends with those of the main run at the same pixels. `variant = "global"` replaces every sensor's
+#' offset function (offset, level slope and curvature, season shape, drift) by the global pair-based prior
+#' of the site ([sensor_priors()]), i.e. no local evidence; illumination terms are kept. The difference
+#' shows how much the local evidence moved the trends; where it is large compared with the trends' standard
+#' errors, the local correction decides the result and should be checked (pairs, `prior_z`).
+#'
+#' Cost: the priors on `prior_pixels` pixels and the trend fit (with its pilot) on `pixels` pixels, about
+#' 15-25 % of a full run at the defaults on a 150 x 150 px site. Nothing of the main run is overwritten
+#' (sensors_<variant>.rds, priors_<variant>.rds, trend_<var>_<variant>.tif, trends_<variant>.rds).
+#'
+#' @param cube A cube (see [open_cube()]) or its directory, after [fit_trends()].
+#' @param variant "global" (the global prior's offset functions).
+#' @param pixels Pixels of the trend fit (evenly spaced rows; default 3000).
+#' @param prior_pixels Pixels of the cluster priors (default 2e4).
+#' @param workers,memmax Parallel workers and memory per worker (GB).
+#' @param ... Passed to [cluster_priors()] (use the main run's settings, e.g. `general`).
+#' @return A data frame per index and metric: median main and variant trend, median difference, its
+#'   p10 / p90, correlation, and the median main trend SE (also saved as trend_sensitivity_<variant>.csv).
+#' @export
+trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pixels = 2e4, workers = 1,
+                              memmax = 2, ...) {
+  cube <- open_cube(cube)
+  variant <- match.arg(variant)
+  tr <- file.path(cube$dir, "trends.rds")
+  if (!file.exists(tr)) stop("Run fit_trends() first", call. = FALSE)
+  main <- readRDS(tr)
+  so <- sensor_table(cube)
+  if (is.null(so)) stop("No sensor harmonisation (sensors.rds)", call. = FALSE)
+  pri <- if (!is.null(so$priors)) so$priors else sensor_priors(cube)
+  cc <- so$coef
+  for (i in seq_len(nrow(cc))) {
+    p <- pri[pri$var == cc$var[i] & pri$sensor == cc$sensor[i], , drop = FALSE]
+    if (!nrow(p)) next
+    for (nm in c("offset", "slope", "curv", "shape1", "shape2", "drift")) {
+      if (!is.null(p[[nm]]) && is.finite(p[[nm]][1])) cc[i, nm] <- p[[nm]][1]
+    }
+  }
+  so$coef <- cc
+  so$variant <- variant
+  sf <- paste0("sensors_", variant, ".rds")
+  saveRDS(so, file.path(cube$dir, sf))
+  cube$sensor_file <- sf
+  sfx <- paste0("_", variant)
+  t_start <- Sys.time()
+  cluster_priors(cube, vars = main$vars, max_pixels = prior_pixels, workers = workers, memmax = memmax,
+                 file = paste0("priors", sfx, ".rds"), ...)
+  fit_trends(cube, vars = main$vars, t0 = main$t0, year_range = main$year_range, pixels = pixels,
+             pilot_pixels = max(500, round(pixels / 2)), em_steps = 2, workers = workers, memmax = memmax,
+             priors_file = paste0("priors", sfx, ".rds"), suffix = sfx)
+  rows <- readRDS(file.path(cube$dir, paste0("trends", sfx, ".rds")))$rows
+  out <- list()
+  for (v in main$vars) {
+    a <- terra::rast(file.path(cube$dir, paste0("trend_", v, ".tif")))
+    b <- terra::rast(file.path(cube$dir, paste0("trend_", v, sfx, ".tif")))
+    cells <- unlist(lapply(rows, function(r) (r - 1) * cube$meta$ncol + seq_len(cube$meta$ncol)))
+    va <- a[cells]
+    vb <- b[cells]
+    for (m in c("mean_trend", "peak_trend", "amplitude_trend", "up_doy_trend", "down_doy_trend")) {
+      if (!(m %in% names(va))) next
+      x <- va[[m]]
+      y <- vb[[m]]
+      ok <- is.finite(x) & is.finite(y)
+      if (sum(ok) < 10) next
+      dlt <- y[ok] - x[ok]
+      se <- va[[paste0(m, "_se")]][ok]
+      out[[length(out) + 1]] <- data.frame(var = v, metric = m, n = sum(ok), main = stats::median(x[ok]),
+        variant = stats::median(y[ok]), diff = stats::median(dlt), diff_p10 = unname(stats::quantile(dlt, 0.1)),
+        diff_p90 = unname(stats::quantile(dlt, 0.9)), r = stats::cor(x[ok], y[ok]),
+        main_se = stats::median(se, na.rm = TRUE), diff_over_se = stats::median(abs(dlt) / se, na.rm = TRUE))
+    }
+  }
+  out <- do.call(rbind, out)
+  utils::write.csv(out, file.path(cube$dir, paste0("trend_sensitivity_", variant, ".csv")), row.names = FALSE)
+  message("Sensitivity run (", variant, ") took ", format_minutes(as.numeric(difftime(Sys.time(), t_start, units = "mins"))))
+  out
+}

@@ -8,6 +8,8 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   cube <- suppressMessages(build_cube("synthetic_ls", b))
   suppressMessages(screen_cube(cube))
   suppressMessages(cluster_pixels(cube, n_clusters = 3, min_kept = 5))
+  # simulated sensors have no real-world differences: the wide literature prior
+  suppressMessages(sensor_offsets(cube, priors = sensor_priors(source = "literature")))
   suppressMessages(cluster_priors(cube))
   expect_true(file.exists(file.path(cube$dir, "sensors.rds")))
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10))
@@ -43,6 +45,14 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   v2 <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
   expect_gt(mean(is.finite(v2[ok, "peak_trend"])), 0.9)
   expect_gt(stats::median(v2[ok, "peak_trend_se"], na.rm = TRUE), stats::median(v[ok, "peak_trend_se"]))
+  # sensitivity to the harmonisation on a pixel subset: nothing of the main run overwritten
+  m0 <- file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime
+  sens <- suppressMessages(trend_sensitivity(cube, pixels = 100, prior_pixels = 400))
+  expect_true(all(c("main", "variant", "diff", "r") %in% names(sens)))
+  expect_equal(file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime, m0)
+  vs <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_global.tif")))
+  expect_gt(mean(is.na(vs[, "peak_trend"])), 0.5)                     # only the sampled rows
+  expect_gt(sum(is.finite(vs[, "peak_trend"])), 40)
 })
 
 test_that("non-timing indices take the timing variable's information for their cluster trends", {

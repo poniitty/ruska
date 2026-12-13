@@ -6,7 +6,7 @@
 # measure of the difference of the two sensors' offset functions at the pixel's level and season position:
 #
 #   d = f_A(level, u) - f_B(level, u) + h (db - db0_AB),
-#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),  f_reference = 0,
+#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+],  f_reference = 0,
 #
 # with db the blue reflectance difference of the two scenes at the pixel and db0_AB the two sensors' blue
 # difference in clean air (blue0 of sensor_priors(): ETM+ 0.006 and TM 0.010 above OLI). Pair pixels are
@@ -86,6 +86,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     ix <- calc_indices(refl, vars)
     lev <- predict_baseline(coef_of("ndvi")[cells, , drop = FALSE], sc$doy[cols])
     df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
+                     t = mean(scene_time(sc$date[cols])) - 2021.5,
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
                      u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2])
     good <- is.finite(df$level) & is.finite(df$db)
@@ -131,6 +132,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
     m <- p[[term]]
     s_ <- p[[paste0(term, "_sd")]]
+    if (term == "drift" && is.null(m)) return(c(0, 0))
     c(if (is.null(m)) 0 else m[1], if (is.null(s_)) (if (term == "curv") 0.3 else 0.05) else s_[1])
   }
   # pairs used: both sensors tied, or one tied and the other's offset function known from the window fit
@@ -184,6 +186,14 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         colnames(m) <- paste(s, tt, sep = "_")
         cols[[s]] <- m
       }
+      # drift (late ETM+): where the prior has one and the pairs span >= 2 years
+      for (s in est) {
+        if (pr(v, s, "drift")[2] <= 0 || is.null(pd$t)) next
+        sgn <- (pd$sensor_a == s) - (pd$sensor_b == s)
+        if (diff(range(pd$t[sgn != 0])) < 2) next
+        m <- matrix(sgn * pd$t, ncol = 1, dimnames = list(NULL, paste(s, "drift", sep = "_")))
+        cols[[paste0(s, "_d")]] <- m
+      }
       X <- do.call(cbind, cols)
       if (has_haze) X <- cbind(X, haze = pd$dbx)
       npair <- table(pd$pair)
@@ -211,7 +221,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     for (s in est) {
       j <- match(paste(s, c("shape1", "shape2"), sep = "_"), f1$names)
       z <- abs(f1$beta[j] / sqrt(diag(f1$V)[j]))
-      keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE)
+      keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE) || pr(v, s, "shape2")[2] < 0.025   # global season prior
     }
     f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
     # penalty for few pairs: every pair carries its own condition-dependent offset (the day's atmosphere in
@@ -249,7 +259,10 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       out[[length(out) + 1]] <- data.frame(var = v, sensor = s,
         offset = g("offset", mu), slope = g("slope", mu), curv = g("curv", mu), shape1 = g("shape1", mu), shape2 = g("shape2", mu),
         offset_sd = g("offset", sdv), slope_sd = g("slope", sdv), curv_sd = g("curv", sdv), shape1_sd = g("shape1", sdv),
-        shape2_sd = g("shape2", sdv), pair_offset = po,
+        shape2_sd = g("shape2", sdv),
+        drift = if (paste(s, "drift", sep = "_") %in% names(mu)) g("drift", mu) else pr(v, s, "drift")[1],
+        drift_sd = if (paste(s, "drift", sep = "_") %in% names(sdv)) g("drift", sdv) else pr(v, s, "drift")[2],
+        pair_offset = po,
         pair_offset_se = po_se, prior_z = pz,
         haze = if ("haze" %in% names(mu)) mu[["haze"]] else NA_real_,
         haze_se = if ("haze" %in% names(sdv)) sdv[["haze"]] else NA_real_, n_pairs = np,

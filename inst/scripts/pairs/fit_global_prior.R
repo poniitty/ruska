@@ -8,7 +8,9 @@
 #
 # Model, per area x sensor combination x index (pairs with equal weight, robust, standard errors clustered by
 # pair):
-#   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h (db - db0)
+#   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h (db - db0) [+ e1 u + e2 (u^2 - 1/3)] [+ drift (t - 2021.5)]
+# u: season position of the pair (-1 .. 1 over the area's 2-98 % pair dates, as ruska's window); the season terms
+# where the pairs span the season (10-90 % range of u > 0.8, >= 10 pairs); drift (per year) for late ETM+ only.
 # a0 is the offset at NDVI 0.5 in clean air (db0: the blue difference of the two sensors when both scenes
 # have low aerosol; ETM+ is bluer than OLI by 0.006 even then). Between areas, per combination and index, a
 # DerSimonian-Laird meta-regression of a0 on landscape greenness (lv_med - 0.5) and |latitude| ((|lat| - 60)
@@ -45,14 +47,26 @@ ar <- ar[!duplicated(paste(ar$area, ar$source)), c("area", "source", "lon", "lat
 bad <- is.finite(ar$elev) & (ar$elev > 9000 | (is.finite(ar$slope) & ar$slope > 60))   # dem10 in cm
 ar$elev[bad] <- ar$elev[bad] / 100
 lvm <- with(cl[cl$var == "ndvi", ], tapply(lv * n, paste(area, source), sum) / tapply(n, paste(area, source), sum))
+# season position u per area, as in ruska (-1 .. 1 over the window holding 2-98 % of the observations): from the
+# pair dates of the area (southern-hemisphere areas shifted by half a year so that the season does not wrap)
+lat_of <- stats::setNames(ar$lat, paste(ar$area, ar$source))
+key_as <- paste(cl$area, cl$source)
+dd <- (cl$doy + ifelse(is.finite(lat_of[key_as]) & lat_of[key_as] < 0, 182, 0) - 1) %% 365
+q <- do.call(rbind, tapply(dd, key_as, function(z) stats::quantile(z, c(0.02, 0.98))))
+cl$u <- pmin(pmax(2 * (dd - q[key_as, 1]) / pmax(q[key_as, 2] - q[key_as, 1], 30) - 1, -1.2), 1.2)
+cl$t <- cl$year + cl$doy / 365.25 - 2021.5
 ar$lv_med <- as.vector(lvm[paste(ar$area, ar$source)])
 
 fit_area <- function(x) {
   np <- length(unique(x$pid))
   if (np < min_pairs) return(NULL)
   wide <- diff(range(x$lv)) >= 0.2 && length(unique(x$lv > 0.5)) == 2
-  X <- cbind(a0 = 1, a1 = x$lv - 0.5, a2 = (x$lv - 0.5)^2, c = x$dt, h = x$dbx)
-  if (!wide) X <- X[, c("a0", "a1", "c", "h")]
+  X <- cbind(a0 = 1, a1 = x$lv - 0.5, a2 = (x$lv - 0.5)^2, c = x$dt, h = x$dbx, s1 = x$u, s2 = x$u^2 - 1 / 3,
+             drift = x$t)
+  keep <- c("a0", if (wide) c("a1", "a2") else "a1", "c", "h")
+  if (diff(stats::quantile(x$u, c(0.1, 0.9))) > 0.8 && length(unique(x$pid)) >= 10) keep <- c(keep, "s1", "s2")
+  if (x$combo[1] == "ETMd-OLI" && length(unique(x$year)) >= 3) keep <- c(keep, "drift")
+  X <- X[, keep, drop = FALSE]
   w0 <- x$n / as.vector(tapply(x$n, x$pid, sum)[x$pid])
   w <- w0
   for (it in 1:3) {
@@ -68,12 +82,14 @@ fit_area <- function(x) {
   Ai <- solve(A + diag(1e-9, ncol(X)))
   sc <- rowsum(X * (w * e), x$pid)
   V <- Ai %*% crossprod(sc) %*% Ai * np / max(np - 1, 1)
-  co <- stats::setNames(rep(NA_real_, 5), c("a0", "a1", "a2", "c", "h"))
+  co <- stats::setNames(rep(NA_real_, 8), c("a0", "a1", "a2", "c", "h", "s1", "s2", "drift"))
   se <- co
   co[colnames(X)] <- b
   se[colnames(X)] <- sqrt(diag(V))
   data.frame(n_pairs = np, a0 = co[["a0"]], a0_se = se[["a0"]], a1 = co[["a1"]], a1_se = se[["a1"]],
              a2 = co[["a2"]], a2_se = se[["a2"]], h = co[["h"]], h_se = se[["h"]],
+             s1 = co[["s1"]], s1_se = se[["s1"]], s2 = co[["s2"]], s2_se = se[["s2"]], drift = co[["drift"]],
+             drift_se = se[["drift"]],
              year = stats::median(x$year))
 }
 
@@ -95,7 +111,7 @@ mk_tm <- function(v) {
   if (!nrow(m)) return(NULL)
   out <- m[, names(e)]
   out$combo <- "TM-OLI"
-  for (p in c("a0", "a1", "a2")) {
+  for (p in c("a0", "a1", "a2", "s1", "s2")) {
     out[[p]] <- m[[p]] - m[[paste0(p, ".t")]]
     out[[paste0(p, "_se")]] <- sqrt(m[[paste0(p, "_se")]]^2 + m[[paste0(p, "_se.t")]]^2)
   }
@@ -130,6 +146,9 @@ for (v in unique(res$var)) for (cb in names(sens_of)) {
   m1 <- meta_reg(r$a1, r$a1_se, cbind(int = rep(1, nrow(r))))
   m2 <- meta_reg(r$a2, r$a2_se, cbind(int = rep(1, nrow(r))))
   mh <- if (all(is.na(r$h))) NULL else meta_reg(r$h, r$h_se, cbind(int = rep(1, nrow(r))))
+  m_s1 <- meta_reg(r$s1, r$s1_se, cbind(int = rep(1, nrow(r))))
+  m_s2 <- meta_reg(r$s2, r$s2_se, cbind(int = rep(1, nrow(r))))
+  m_dr <- if (sum(is.finite(r$drift)) >= 10) meta_reg(r$drift, r$drift_se, cbind(int = rep(1, nrow(r)))) else NULL
   out[[length(out) + 1]] <- data.frame(
     var = v, sensor = sens_of[[cb]],
     offset = mo$coef[1], offset_lv = mo$coef[2], offset_lat = mo$coef[3],
@@ -138,6 +157,9 @@ for (v in unique(res$var)) for (cb in names(sens_of)) {
     slope = m1$coef[1], slope_sd = sqrt(m1$V[1, 1] + m1$tau^2),
     curv = m2$coef[1], curv_sd = sqrt(m2$V[1, 1] + m2$tau^2),
     haze = if (is.null(mh)) NA else mh$coef[1], haze_sd = if (is.null(mh)) NA else sqrt(mh$V[1, 1] + mh$tau^2),
+    shape1 = m_s1$coef[1], shape1_sd = sqrt(m_s1$V[1, 1] + m_s1$tau^2),
+    shape2 = m_s2$coef[1], shape2_sd = sqrt(m_s2$V[1, 1] + m_s2$tau^2), n_shape = m_s1$k,
+    drift = if (is.null(m_dr)) 0 else m_dr$coef[1], drift_sd = if (is.null(m_dr)) 0 else sqrt(m_dr$V[1, 1] + m_dr$tau^2),
     blue0 = c(ETM = 0.006, ETMd = 0.006, TM = 0.010)[[sens_of[[cb]]]], n_areas = mo$k, row.names = NULL)
 }
 out <- do.call(rbind, out)
@@ -149,12 +171,12 @@ for (v in unique(res$var)) {
   out$haze[out$var == v & out$sensor == "TM"] <- mh$coef[1]
   out$haze_sd[out$var == v & out$sensor == "TM"] <- sqrt(mh$V[1, 1] + mh$tau^2)
 }
-out$version <- "pairs808-2026-12-13"
+out$version <- "pairs808-2026-12-13b"
 dir.create(dirname(out_file), showWarnings = FALSE, recursive = TRUE)
 utils::write.csv(out, out_file, row.names = FALSE)
 utils::write.csv(res, file.path(dirname(cells_file), "prior_area_fits.csv"), row.names = FALSE)
 print(out[, c("var", "sensor", "offset", "offset_lv", "offset_lat", "tau", "slope", "slope_sd", "curv", "curv_sd",
-              "haze", "haze_sd", "n_areas")], digits = 3)
+              "haze", "haze_sd", "shape1", "shape1_sd", "shape2", "shape2_sd", "drift", "drift_sd", "n_areas")], digits = 3)
 
 # late ETM+ by year (documentation; ruska has one ETMd class)
 e <- res[res$combo == "ETMd-OLI" & res$var == "ndvi", ]

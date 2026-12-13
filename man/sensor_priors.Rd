@@ -36,7 +36,12 @@ standard deviation sqrt(prediction variance + tau^2 + source_sd^2): local data m
 as far as areas actually differ from each other, not further unless they are precise. NDVI at 0.5:
 ETM+ about -0.047, late ETM+ -0.037, TM -0.074 below OLI, tau 0.016-0.020. Also the haze slope of the
 pair differences per unit blue difference (\code{haze}, \code{haze_sd}) and the clean-air blue excess over OLI
-(\code{blue0}), used by the local pair fit.
+(\code{blue0}), used by the local pair fit. The season shape (\code{shape1}, \code{shape2}: linear and centred quadratic
+in the season position) is that of the pairs: offsets are smallest in mid-summer (NDVI, areas >= 40 N, ETM+
+\itemize{
+\item OLI -0.043 May-June, -0.038 July-mid August, -0.046 later; spring has the same sun as mid-summer, so not
+sun alone). \code{drift} (per year, from 2021.5) for late ETM+ (+0.004 NDVI per year within areas).
+}
 
 \code{source = "literature"}: the earlier wide priors (offsets from Roy et al. 2016 and Ju & Masek 2016, sd
 0.05), for sensitivity runs.

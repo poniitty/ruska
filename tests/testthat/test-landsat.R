@@ -149,6 +149,22 @@ test_that("few pairs move the offset less from the prior", {
   expect_gt(share(many), 0.6)
 })
 
+test_that("the late ETM+ drift and the season shape enter the per-observation correction", {
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETMd", offset = -0.04, slope = 0, curv = 0, shape1 = 0,
+                               shape2 = -0.012, drift = 0.004),
+             illum = data.frame(var = "ndvi", dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0),
+             shape = "season", season_u = c(-1, 0, 1, 0),
+             scene_time = c(2021.5, 2021.5, 2021.5, 2023.5))
+  il <- list(dsun = rep(0, 4), sec = rep(0, 4))
+  off <- ruska:::sensor_correction(so, "ndvi", rep("ETMd", 4), matrix(0.5, 1, 4), il)
+  expect_equal(off[1, 2], -0.04 + 0.012 / 3)                 # mid-season: smallest offset
+  expect_lt(off[1, 1], off[1, 2])                            # early and late larger
+  expect_equal(off[1, 4] - off[1, 2], 0.008)                 # two years of drift
+  g <- sensor_priors()
+  expect_lt(g$shape2[g$var == "ndvi" & g$sensor == "ETM"], 0)
+  expect_gt(g$drift[g$var == "ndvi" & g$sensor == "ETMd"], 0)
+})
+
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {
   sc <- data.frame(sensor = c("ETM", "ETM", "OLI", "TM"), satid = c("LE07", "LE07", "LC08", "LT05"),
                    date = as.Date(c("2019-07-01", "2020-07-01", "2020-07-01", "2005-07-01")))

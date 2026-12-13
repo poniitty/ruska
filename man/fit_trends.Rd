@@ -27,7 +27,10 @@ fit_trends(
   year_range = NULL,
   memmax = 2,
   max_cells = NULL,
-  workers = 1
+  workers = 1,
+  pixels = NULL,
+  priors_file = "priors.rds",
+  suffix = ""
 )
 }
 \arguments{
@@ -79,6 +82,14 @@ priors are unchanged). For sensitivity analyses: an early era whose sensor offse
 are not identified (placebo checks of \code{\link[=sensor_robustness]{sensor_robustness()}}) can be left out.}
 
 \item{memmax, max_cells, workers}{Memory per worker (GB), block size override and parallel workers.}
+
+\item{pixels}{Optional: fit only evenly spaced rows holding about this many pixels (sensitivity runs; the
+other pixels are NA).}
+
+\item{priors_file, suffix}{The priors to use (default priors.rds) and a suffix for the output files
+(trend_\if{html}{\out{<var>}}\if{html}{\out{<suffix>}}.tif, trends\if{html}{\out{<suffix>}}.rds), so that alternative runs do not overwrite the main one.
+With a cube whose \code{sensor_file} is set, the observations are harmonised with that sensor table (see
+\code{\link[=trend_sensitivity]{trend_sensitivity()}}).}
 }
 \value{
 Invisibly, the file names. Writes trend_\if{html}{\out{<var>}}.tif (layers named by metric_trend,
