@@ -1352,6 +1352,24 @@ not global linear coefficients. Long-term change is the priority; browning episo
     absorb non-linear illumination physics x overpass-time differences (the bins were residuals without the dci
     term). `sensor_offsets(terrain_terms = FALSE)` (default): estimated (cillum_est, cdark_est), not applied. To
     revisit: pair_terrain.R M_shape (dark with dci, pair FE) on Roihu; the deep-shade down-weighting stays.
+  - Within-pair deep-shade term (maintainer's rerun of pair_terrain.R with M_shape, 2026-12-13; pair fixed
+    effects, dci held; testdata/pairs808/terrain2): NDVI dark (per unit of the scenes' mean max(0, 0.3 - cos i))
+    ETM - OLI -0.099 (z -48, tau 0.043), ETMd - OLI8 / 9 -0.082 / -0.070, ETM - TM +0.020 (TM - OLI ~ -0.12),
+    placebo OLI8 - OLI9 +0.0002 (z 0.3). By |lat| band ETM - OLI -0.07 (< 45) / -0.16 / -0.25 (55-62) / -0.11 /
+    -0.05 (> 68). Not correlated with the east term or the sun across areas (|r| <= 0.07). Pilot (42 areas) with
+    a shared deep-shade difference term ddark = max(0, 0.3 - ci_a) - max(0, 0.3 - ci_b) (M_shape2): NDVI ddark
+    ~0 (ETMd 0.01 +- 0.03) and the sensor dark terms unchanged (ETMd -0.21 -> -0.25 / -0.23 -> -0.17), so they
+    are not time-of-day physics. The global prior now takes cdark from these per-area estimates (NDVI ETM -0.100,
+    ETMd -0.089, TM -0.114, sd 0.04-0.05; NDMI +0.05..+0.16; NIRv ~0). The conflict with the Pizol same-years
+    test and the simulator stays open, so terrain_terms stays FALSE; `trend_sensitivity(cube, "terrain")`
+    applies the estimated terms (cillum_est, cdark_est) and reports `pole_diff`, the trend difference per unit
+    pole-facing slope component (within clusters).
+  - Deep shade in kept observations (sensor_data, 40 rows, slopes > 20 deg; testdata/ls/hinge_share.R): share of
+    kept obs with cos i < 0.3 on pole-facing slopes Pizol TM 0.41 / ETM 0.35 / OLI 0.25, Cairngorms 0.33 / 0.37 /
+    0.26, Kilpisjarvi 0.38 / 0.51 / 0.55, Toolik 0.68 / 0.54 / 0.45; equator-facing ~0. Mean hinge on pole slopes
+    0.03-0.10, so at cdark ~-0.10 to -0.12 the uncorrected pole-minus-equator sensor difference is ~0.003-0.012
+    NDVI (TM largest at Toolik / Pizol): a TM -> OLI switch then reads as ~+0.001-0.004 / decade extra greening
+    of pole slopes (same sign as the observed +0.007..+0.033), less for 1999-2026.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

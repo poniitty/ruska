@@ -220,7 +220,30 @@ if (!is.na(terrain_file) && file.exists(terrain_file)) {
     # 0.3-0.5 / 0.5-0.7 / > 0.7). Per area: bin means ~ a + cillum (ci - 0.6) + cdark max(0, 0.3 - ci), class
     # mid-points 0.2 / 0.4 / 0.6 / 0.85 (bins of the sectors as replicates, weights 1 / se^2); TM via
     # (ETM - OLI) - (ETM - TM); random-effects means. Replaces the linear-only cillum where the bins exist.
-    if (!is.null(bins)) {
+    # preferred: the within-pair dark term of pair_terrain.R (pair fixed effects, the scenes' illumination
+    # difference held: M_shape), per area; the bins (residuals without the dci term) only as a fallback
+    has_dark <- !is.null(tc$dark) && any(is.finite(tc$dark[tc$var == v]))
+    if (has_dark) {
+      gd <- function(cb) {
+        z <- tc[tc$var == v & tc$combo == cb & is.finite(tc$dark) & is.finite(tc$dark_se) & tc$dark_se > 0, ]
+        if (!nrow(z)) return(NULL)
+        stats::aggregate(cbind(dark = z$dark / z$dark_se^2, w = 1 / z$dark_se^2) ~ area, data = data.frame(area = z$area, dark = z$dark, dark_se = z$dark_se), FUN = sum) -> a
+        data.frame(area = a$area, dark = a$dark / a$w, se = sqrt(1 / a$w))
+      }
+      e <- gd("ETM-OLI"); t <- gd("ETM-TM"); dd <- gd("ETMd-OLI")
+      tm <- if (!is.null(e) && !is.null(t)) {
+        m <- merge(e, t, by = "area")
+        data.frame(area = m$area, dark = m$dark.x - m$dark.y, se = sqrt(m$se.x^2 + m$se.y^2))
+      }
+      for (sn in c("ETM", "ETMd", "TM")) {
+        a <- switch(sn, ETM = e, ETMd = dd, TM = tm)
+        if (is.null(a) || nrow(a) < 5) next
+        i <- out$var == v & out$sensor == sn
+        m2 <- meta_reg(a$dark, a$se, cbind(int = rep(1, nrow(a))))
+        out$cdark[i] <- m2$coef[1]; out$cdark_sd[i] <- sqrt(m2$V[1, 1] + m2$tau^2)
+      }
+    }
+    if (!has_dark && !is.null(bins)) {
       bv <- bins[bins$var == v, ]
       fit_shape <- function(cb) {
         r <- bv[bv$combo == cb, ]

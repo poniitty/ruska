@@ -17,7 +17,7 @@ trend_sensitivity(
 \arguments{
 \item{cube}{A cube (see \code{\link[=open_cube]{open_cube()}}) or its directory, after \code{\link[=fit_trends]{fit_trends()}}.}
 
-\item{variant}{"global" (the global prior's offset functions).}
+\item{variant}{"global" (the global prior's offset functions) or "terrain" (sensor-specific terrain terms on).}
 
 \item{pixels}{Pixels of the trend fit (evenly spaced rows; default 3000).}
 
@@ -38,6 +38,10 @@ offset function (offset, level slope and curvature, season shape, drift) by the 
 of the site (\code{\link[=sensor_priors]{sensor_priors()}}), i.e. no local evidence; illumination terms are kept. The difference
 shows how much the local evidence moved the trends; where it is large compared with the trends' standard
 errors, the local correction decides the result and should be checked (pairs, \code{prior_z}).
+\code{variant = "terrain"} applies the sensor-specific terrain terms that \code{\link[=sensor_offsets]{sensor_offsets()}} estimated but does
+not apply by default (\code{cillum_est}, \code{cdark_est}: the sensor difference per unit cos i and in deep shade,
+cos i < 0.3), so it bounds what the terrain part of the correction does to slope contrasts; with a
+terrain layer the output also gives the difference per unit pole-facing slope component (\code{pole_diff}).
 }
 \details{
 Cost: the priors on \code{prior_pixels} pixels and the trend fit (with its pilot) on \code{pixels} pixels, about
