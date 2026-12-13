@@ -90,7 +90,8 @@ pilot_areas <- function(study_areas, n = 30,
 # before; if the area has none, dem10.tif (10 m) in the same folder is averaged to a 30 m grid aligned
 # with the Landsat template (extended by `margin` cells so that slope and aspect are defined at the edges)
 # before slope and aspect are computed, so they describe 30 m terrain like ALOSDEM's.
-area_terrain <- function(areaid, tmpl, margin = 3) {
+# dem10.tif holds centimetres (Allas areas: values up to 571700 in the Himalaya), hence dem10_scale 0.01.
+area_terrain <- function(areaid, tmpl, margin = 3, dem10_scale = 0.01) {
   f_alos <- paste0(dem_dir, areaid, "/ALOSDEM.tif")
   dem <- tryCatch(rast(f_alos), error = function(e) NULL)
   if (!is.null(dem)) {
@@ -100,6 +101,7 @@ area_terrain <- function(areaid, tmpl, margin = 3) {
   f10 <- paste0(dem_dir, areaid, "/dem10.tif")
   dem10 <- tryCatch(rast(f10), error = function(e) NULL)
   if (is.null(dem10)) stop("no ALOSDEM.tif or dem10.tif for ", areaid)
+  dem10 <- dem10 * dem10_scale
   big <- extend(rast(tmpl), margin)                     # 30 m grid aligned with the Landsat pixels
   dem30 <- if (same.crs(dem10, big)) {
     resample(crop(dem10, ext(big), snap = "out"), big, method = "average")
