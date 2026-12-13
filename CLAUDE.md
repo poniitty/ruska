@@ -1271,6 +1271,34 @@ not global linear coefficients. Long-term change is the priority; browning episo
   ETM-TM -0.0028, ETMd +0.0017, placebo -0.0002: the offset depends on sun, not season, so the seasonal shapes of the
   time-series windows were sun + within-window phenology. Drift per decade within areas: ETMd-OLI +0.043 (2020 -0.041
   .. 2023 -0.011), ETM-TM +0.007 (L5 drift small).
+- Correction by part of the summer (2026-12-13; pair cells, areas >= 40 N, per-area period dummies, no sun term; the
+  linear "season" term above could not see this): ETM+ - OLI -0.043 (May-June) / -0.038 (1 Jul-15 Aug) / -0.046 (later),
+  late - mid -0.0076 +- 0.0005 (tau 0.008); late ETM+ -0.037 / -0.033 / -0.040; TM - OLI -0.077 / -0.066 / -0.076;
+  L8 - L9 flat +0.001. Spring has mid-summer's sun (46 vs 44 deg), so the U-shape is canopy state x band differences
+  plus low sun late. Global prior table version pairs808-2026-12-13b: per-area season terms in ruska's season
+  position (from the area's 2-98 % pair dates), NDVI shape2 ETM -0.011 (sd 0.011), ETMd -0.007, TM -0.016; late ETM+
+  drift +0.004 NDVI / yr (sd 0.004) within areas. sensor_priors() carries shape and drift; the season shape is kept
+  whenever its prior is informative (shape2_sd < 0.025), in the pair fit and the windows; sensor_correction() adds
+  drift x (scene time - 2021.5) (so$scene_time; window-estimated offsets recentred to 2021.5 by `window_drift()`);
+  pair_offsets() estimates the drift where pairs span >= 2 years.
+- `fit_trends(pixels = , priors_file = , suffix = )` and `trend_sensitivity(cube, "global")`: priors (`prior_pixels`
+  2e4) and trends (`pixels` 3000, pilot half of that, 2 EM steps) with the global prior's offset functions
+  (sensors_global.rds via cube$sensor_file, honoured by sensor_table()), compared with the main run at the same pixels
+  (trend_sensitivity_global.csv: medians, difference p10/p90, r, |diff| / SE).
+- Aspect pattern in the trends (2026-12-13; existing step-3 runs, within clusters): NDVI peak trend per unit
+  north-facing slope component Pizol +0.014 / decade, Cairngorms +0.015, Bylot +0.033, Svalbard +0.015, Kilpisjarvi
+  +0.007, Mt Elgon -0.015 (equatorial), Kosciuszko -0.007 (southern hemisphere: south slopes are the shaded ones);
+  i.e. shaded slopes greening more. Diagnosis on kept observations (sensor_data, 75 rows; testdata/ls/slope_diag.rds;
+  north / south = slope > 20 deg, aspect within 60 deg of N / S; contrast = median departure north - south within
+  cluster x season-year x third of the season): Pizol mid-season TM -0.014, ETM -0.004, ETMd +0.006, OLI +0.003
+  (an era step of ~0.017 between TM and OLI), within-era trends TM +0.007 +- 0.002, OLI +0.008 +- 0.008, ETM 0.000 /
+  decade; Cairngorms TM -0.003, ETM -0.002, OLI +0.004, within OLI +0.019 +- 0.005 / decade (a single-sensor change);
+  Togiak small (-0.004..+0.004). Self-shadow (cos i < 0.15) share of kept obs on steep north slopes: late season
+  21-62 % (TM 36-56 %, OLI 24-62 %), mid 2-16 %; NDVI departure by cos i class within cluster-year-third differs by
+  <= 0.005 (Cairngorms -0.0026 at cos i < 0.15 vs +0.0025 above 0.7; Pizol, Togiak none), so self-shadowed kept obs
+  are not strongly biased in NDVI and a cos i mask would cost much late-season data for little. Transient blue of
+  kept obs slightly higher for ETM+ / TM than OLI (bandpass) and its NDVI slope equal for all sensors. Open: cast
+  shadow (horizon) and pixel-level terrain x view direction in the pairs.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
