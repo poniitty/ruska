@@ -10,7 +10,9 @@
 # tabulated over cos i x NIR cells and interpolated bilinearly (clamped at the outer cell centres); it is
 # added to the sensor's level/season offset function. NDVI from the base-model residuals, NIRv from the raw
 # differences (ETM+ - OLI NIRv +0.014..+0.019 at NIR < 0.05 relative to bright pixels, -0.003 above 0.3: a gain,
-# ETM+ NIR a few % lower); NDMI once pair_bins.R (with d_ndmi) is rerun.
+# ETM+ NIR a few % lower); NDMI from the raw differences (1081 areas, 2026-12-14: ETM+ - OLI +0.04..+0.08 at
+# NIR < 0.1 relative to bright pixels, +0.02 at 0.1-0.15, -0.008 above 0.3, little dependence on cos i; TM
+# alike; placebo flat apart from two noisy darkest cells).
 
 #' The global shade-darkness surface of the Landsat sensor harmonisation
 #'

@@ -124,7 +124,11 @@ meta_reg <- function(y, se, X) {
 
 area_X <- function(keys) {
   a <- ar[match(keys, ar$key), ]
-  cbind(int = 1, green = a$lv_med - 0.5, lat = (abs(a$lat) - 60) / 10)
+  # hlat: a hinge above 68 degrees. The offsets grow steeply in the high Arctic (ETM+ - OLI NDVI per area
+  # -0.044 below 55, -0.055 at 68-74, -0.089 above 74 degrees; 994 areas); with a linear latitude term the
+  # held-out areas above 70 degrees were biased by -0.009 (NDVI) / -0.005 (NIRv) / -0.006..-0.008 (NDMI), with the
+  # hinge +-0.002..+0.005 at no cost elsewhere (leave-area-out of per-area fits)
+  cbind(int = 1, green = a$lv_med - 0.5, lat = (abs(a$lat) - 60) / 10, hlat = pmax(0, abs(a$lat) - 68) / 10)
 }
 
 terms_for <- function(cb, dark = FALSE) {
@@ -191,7 +195,8 @@ pred_old <- function(z, v, sensor) {
   if (!nrow(p) || is.na(p$offset)) return(rep(NA_real_, nrow(z)))
   a <- ar[match(z$key, ar$key), ]
   off <- p$offset + (if (!is.null(p$offset_lv)) p$offset_lv * (a$lv_med - 0.5) else 0) +
-    (if (!is.null(p$offset_lat)) p$offset_lat * (abs(a$lat) - 60) / 10 else 0)
+    (if (!is.null(p$offset_lat)) p$offset_lat * (abs(a$lat) - 60) / 10 else 0) +
+    (if (!is.null(p$offset_hlat)) p$offset_hlat * pmax(0, abs(a$lat) - 68) / 10 else 0)
   off[!is.finite(off)] <- p$offset
   g <- function(k) if (is.null(p[[k]]) || !is.finite(p[[k]])) 0 else p[[k]]
   off + g("slope") * (z$lv - 0.5) + g("curv") * (z$lv - 0.5)^2 + g("haze") * z$dbx + g("shape1") * z$u +
@@ -264,9 +269,9 @@ for (v in c("ndvi", "nirv", "ndmi")) {
     }
     pv <- diag(m$V)
     rows[[length(rows) + 1]] <- data.frame(var = v, sensor = sn,
-      offset = m$coef[1], offset_lv = m$coef[2], offset_lat = m$coef[3],
+      offset = m$coef[1], offset_lv = m$coef[2], offset_lat = m$coef[3], offset_hlat = m$coef[4],
       v_int = m$V[1, 1], v_lv = m$V[2, 2], v_lat = m$V[3, 3], c_int_lv = m$V[1, 2], c_int_lat = m$V[1, 3],
-      c_lv_lat = m$V[2, 3], tau = max(m$tau, 0.005), source_sd = source_sd,
+      c_lv_lat = m$V[2, 3], v_hlat = m$V[4, 4], c_int_hlat = m$V[1, 4], c_lv_hlat = m$V[2, 4], c_lat_hlat = m$V[3, 4], tau = max(m$tau, 0.005), source_sd = source_sd,
       offset_sd_total = sqrt(pv[1] + max(m$tau, 0.005)^2 + source_sd^2),
       slope = coef("a1")[1], slope_sd = coef("a1")[2], curv = coef("a2")[1], curv_sd = coef("a2")[2],
       haze = coef("h")[1], haze_sd = coef("h")[2], shape1 = coef("e1")[1], shape1_sd = coef("e1")[2],
@@ -277,7 +282,7 @@ for (v in c("ndvi", "nirv", "ndmi")) {
       dsun_lev = timing[[v]]$g[2], dsun_lev_sd = max(timing[[v]]$se[2], 0.005),
       blue0 = c(ETM = 0.006, ETMd = 0.006, TM = 0.010)[sn], n_areas = m$k, egger_z = m$egger,
       offset_fe = { a <- f_area(sn, v); if (is.null(a)) NA else sum(a$a / a$se^2, na.rm = TRUE) / sum(1 / a$se^2, na.rm = TRUE) },
-      method = "joint", version = "pairs808-joint-timing-2026-12-14")
+      method = "joint", version = Sys.getenv("RUSKA_PRIOR_VERSION", "pairs808-joint-timing-2026-12-14"))
   }
 }
 tab <- do.call(rbind, rows); rownames(tab) <- NULL
@@ -364,7 +369,7 @@ if (!is.na(bins_file) && file.exists(bins_file)) {
   sf$se[!is.finite(sf$se)] <- NA
   # cells without enough data: 0 (no correction) rather than extrapolated
   sf$value[!is.finite(sf$value)] <- 0
-  sf$version <- "pairs781-bins-2026-12-14"
+  sf$version <- Sys.getenv("RUSKA_SHADE_VERSION", "pairs781-bins-2026-12-14")
   utils::write.csv(sf, sub("sensor_prior_global[^/]*\\.csv$", "sensor_shade_surface.csv", out_file), row.names = FALSE)
   for (vv in unique(sf$var)) print(reshape(sf[sf$var == vv & sf$sensor %in% c("ETM", "TM", "placebo"),
     c("sensor", "ci_bin", "nir_bin", "value")], idvar = c("sensor", "ci_bin"), timevar = "nir_bin", direction = "wide"), digits = 2)

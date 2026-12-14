@@ -594,10 +594,17 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
   if (!nzchar(file) || !file.exists(file)) stop("Global sensor prior table not found: ", file, call. = FALSE)
   g <- utils::read.csv(file, stringsAsFactors = FALSE)
   site <- if (is.null(cube)) c(greenness = 0.5, abs_lat = 60) else site_covariates(cube)
-  x <- c(1, site[["greenness"]] - 0.5, (site[["abs_lat"]] - 60) / 10)
+  x <- c(1, site[["greenness"]] - 0.5, (site[["abs_lat"]] - 60) / 10, max(0, site[["abs_lat"]] - 68) / 10)
   mu <- g$offset + g$offset_lv * x[2] + g$offset_lat * x[3]
   pv <- g$v_int + x[2]^2 * g$v_lv + x[3]^2 * g$v_lat + 2 * x[2] * g$c_int_lv + 2 * x[3] * g$c_int_lat +
     2 * x[2] * x[3] * g$c_lv_lat
+  # high-Arctic hinge (tables from 2026-12-14 on): offsets grow steeply above 68 degrees
+  if (!is.null(g$offset_hlat)) {
+    h0 <- function(k) { z <- g[[k]]; z[!is.finite(z)] <- 0; z }
+    mu <- mu + h0("offset_hlat") * x[4]
+    pv <- pv + x[4]^2 * h0("v_hlat") + 2 * x[4] * h0("c_int_hlat") + 2 * x[2] * x[4] * h0("c_lv_hlat") +
+      2 * x[3] * x[4] * h0("c_lat_hlat")
+  }
   if (!is.null(g$shape2)) shp <- data.frame(shape1 = g$shape1, shape1_sd = g$shape1_sd, shape2 = g$shape2,
                                             shape2_sd = g$shape2_sd)
   out <- data.frame(var = g$var, sensor = g$sensor, offset = mu, offset_sd = sqrt(pv + g$tau^2 + g$source_sd^2),

@@ -1526,6 +1526,26 @@ not global linear coefficients. Long-term change is the priority; browning episo
   overpass time, suspect). Kilpisjarvi Sentinel-2 (2015-2026, 9 indices, 5.1 min): NDVI / NDMI episodes 2021-2022
   (3-4 %), steps 2020-2021 NDMI 5 %; colour indices (PSRI, mARI, ARI) almost no significant relative change (their
   year-to-year variation is landscape-wide, which this method removes by design; mARI / ARI eta large).
+- Global model refit on 994 areas (2026-12-14 evening; release `pair_cells_extra`: extra_run_1 / extra_run_2, 132 + 135
+  areas of which 87 are the same areas in both runs (g2_<id> / g3_<id>, same coordinates, nearly identical pairs;
+  run 2's kept), so 180 new areas: testdata/pairs994, merge.R; the 808 set's `db` is raw, the new runs' recentred
+  (`db_raw` kept): merged on the raw values). fit_global_prior.R (terrain terms) then fit_global_model.R; versions
+  via env RUSKA_PRIOR_VERSION / RUSKA_SHADE_VERSION. (1) The old 808-area table predicts the 180 new areas as well
+  as a model fitted on them (leave-area-out within them): pair RMSE NDVI ETM - OLI 0.0269 vs 0.0268, ETMd 0.0290 vs
+  0.0279, NIRv 0.0182 / 0.0177, NDMI 0.0301 / 0.0295 (pairs994/ext): the global model transfers to new areas.
+  (2) Offsets at NDVI 0.5 and the timing term barely moved (ETM -0.049 -> -0.050, ETMd -0.045, TM -0.078; dsun NDVI
+  -0.0074 -> -0.0077 per 10 deg). (3) High Arctic: per-area ETM+ - OLI NDVI -0.044 below 55, -0.045 55-68, -0.055 68-74,
+  -0.089 above 74 degrees (34 areas; sparse ones -0.10), which the linear latitude term missed (held-out bias above 70
+  degrees -0.009 NDVI, -0.005 NIRv, -0.006..-0.008 NDMI; with a hinge max(0, |lat| - 68) / 10: +-0.002..+0.005).
+  Now `offset_hlat` (+ v_hlat, c_*_hlat) in the meta-regression and sensor_priors(): NDVI ETM -0.012, ETMd -0.049, TM
+  -0.012 per 10 degrees beyond 68; joint CV slightly better everywhere (ETMd NDVI 0.0357 -> 0.0356). Svalbard (78 N)
+  prior at NDVI 0.5: ETM -0.052 -> -0.063, ETMd -0.049 -> -0.094, TM -0.085 -> -0.095 (still above the continuity
+  estimates -0.08..-0.12); Bylot ETMd -0.046 -> -0.068; Kilpisjarvi, Toolik, Pizol within 0.003. Table version
+  pairs994-joint-timing-hlat-2026-12-14. (4) NDMI shade surface from the new bins (d_ndmi; 180 areas): ETM+ - OLI
+  +0.04..+0.08 at NIR < 0.1 relative to bright pixels, little cos i dependence. (5) Timing form rechecked: linear
+  kept (ETMd NDVI pair RMSE 0.0371 linear, 0.0373 sun interaction, 0.0374 air mass); low-sun pairs (< 25 deg) only
+  1251 -> 1397, still under-predicted by ~0.012. band_consistency.R: RUSKA_TIMING_ONLY=1 and slimmed data (the
+  merged cells ran out of memory in 6 GB).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

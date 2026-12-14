@@ -55,6 +55,7 @@ re_pool <- function(y, se) {
 }
 
 # ---- (1) bands -------------------------------------------------------------------------------------------
+if (!identical(Sys.getenv("RUSKA_TIMING_ONLY"), "1")) {   # bands (skip: RUSKA_TIMING_ONLY=1)
 b <- cl0[cl0$var == "ndvi", ]
 b$lr_bright <- log((exp(b$lr_red) * b$b_red + exp(b$lr_nir) * b$b_nir + exp(b$lr_swir1) * b$b_swir1) /
                    (b$b_red + b$b_nir + b$b_swir1))
@@ -75,7 +76,13 @@ for (cb in names(db0)) for (nm in names(ys)) {
 bands <- do.call(rbind, res)
 utils::write.csv(bands, file.path(out_dir, "band_consistency.csv"), row.names = FALSE)
 print(bands, digits = 3, row.names = FALSE)
+rm(b)
+}
 
+# keep only what the timing form needs (the merged 1081-area cells ran out of memory in 6 GB otherwise)
+cl0 <- cl0[cl0$var %in% c("ndvi", "ndmi"), c("var", "combo", "d", "n", "lv", "dbx", "dt", "u", "s1", "sunc", "sun",
+                                              "dam", "key", "gk", "pid")]
+invisible(gc())
 # ---- (2) timing form --------------------------------------------------------------------------------------
 cv <- list(); co <- list()
 for (v in c("ndvi", "ndmi")) {
