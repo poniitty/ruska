@@ -67,10 +67,14 @@ cl$t <- cl$year + cl$doy / 365.25 - 2021.5
 cl$sec <- 1 / sin(pmax(cl$sun, 5) * pi / 180) - sec0
 cl$k1 <- pmax(0, 0.2 - cl$b_nir)
 cl$k2 <- pmax(0, 0.1 - cl$b_nir)
+# low sun: a sensor difference that grows below 30 degrees of (the pair's mean) sun elevation (timing_form2.R,
+# 994 areas: ETM+ - OLI NDVI pairs below 25 degrees were -0.020 off with every timing form, also where both
+# scenes had the same sun; the placebo L8 - L9 has none, -0.0002 per 10 deg)
+cl$ls <- pmax(0, 30 - cl$sun) / 10
 
 design <- function(z, terms) {
   X <- cbind(a1 = z$lv - 0.5, a2 = (z$lv - 0.5)^2, h = z$dbx, c = z$dt, e1 = z$u, e2 = z$u^2 - 1 / 3,
-             s = z$sec, k1 = z$k1, k2 = z$k2, drift = z$t)
+             s = z$sec, k1 = z$k1, k2 = z$k2, drift = z$t, ls = z$ls)
   X[, intersect(terms, colnames(X)), drop = FALSE]
 }
 
@@ -131,10 +135,32 @@ area_X <- function(keys) {
   cbind(int = 1, green = a$lv_med - 0.5, lat = (abs(a$lat) - 60) / 10, hlat = pmax(0, abs(a$lat) - 68) / 10)
 }
 
-terms_for <- function(cb, dark = FALSE) {
+# The high-Arctic hinge, where the data support it (2026-12-14 night, leave-region-out on per-area fits: areas
+# above 72 / 74 degrees held out and predicted from the rest): NDVI ETM+ - OLI bias -0.023 linear -> -0.006 /
+# +0.001 with the hinge; for NIRv and NDMI the hinge overshot (+0.009..+0.017 vs linear -0.005..-0.007), and for
+# ETM+ - TM it was worse than linear. Late ETM+ has no pairs above 72 degrees, so its own hinge (-0.049 per 10 deg,
+# from 68-72 degrees only) would be an extrapolation. Hence: free hinge only for NDVI ETM+ - OLI; late ETM+ and
+# TM (= ETM - OLI minus ETM - TM, the latter without a hinge) take ETM+'s; NIRv / NDMI and the rest none.
+hinge_ndvi <- NULL
+meta_hinge <- function(a, se, keys, v, cb, store = TRUE) {
+  X <- area_X(keys)
+  if (v == "ndvi" && cb == "ETM-OLI") {
+    m <- meta_reg(a, se, X)
+    if (store) hinge_ndvi <<- list(b = m$coef[4], v = m$V[4, 4])
+    return(m)
+  }
+  hb <- if (v == "ndvi" && cb %in% c("ETMd-OLI", "TM") && !is.null(hinge_ndvi)) hinge_ndvi else list(b = 0, v = 0)
+  m <- meta_reg(a - hb$b * X[, 4], se, X[, 1:3, drop = FALSE])
+  V <- matrix(0, 4, 4); V[1:3, 1:3] <- m$V; V[4, 4] <- hb$v
+  m$coef <- c(m$coef, hb$b); m$V <- V
+  m
+}
+
+terms_for <- function(cb, dark = FALSE, v = "ndvi") {
   # no air-mass term: in the time series the season shape carries the sun's seasonal course (sensor_offsets);
   # no late-ETM+ drift: the acquisition-time term below explains its change (timing_test.R)
-  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"))
+  # low-sun term for NDVI only (NDMI: -0.003 per 10 deg, no held-out gain)
+  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"), if (v == "ndvi") "ls")
   tt
 }
 
@@ -181,8 +207,8 @@ for (v in c("ndvi", "nirv", "ndmi")) for (cb in names(db0)) {
   if (length(unique(z$pid)) < 50) next
   np <- tapply(z$pid, z$key, function(p) length(unique(p)))
   z <- z[z$key %in% names(np)[np >= min_pairs], ]
-  f <- fit_joint(z, terms_for(cb))
-  m <- meta_reg(f$area$a, f$area$se, area_X(f$area$key))
+  f <- fit_joint(z, terms_for(cb, v = v))
+  m <- meta_hinge(f$area$a, f$area$se, f$area$key, v, cb)
   fits[[paste(v, cb)]] <- list(var = v, combo = cb, fit = f, meta = m)
   message(sprintf("%s %s: %d areas, %d pairs, offset %.4f (tau %.4f, Egger z %.1f)", v, cb, m$k,
                   length(unique(z$pid)), m$coef[1], m$tau, m$egger))
@@ -212,8 +238,8 @@ if (!identical(Sys.getenv("RUSKA_SKIP_CV"), "1")) for (nm in names(fits)) {
   for (k in 1:10) {
     tr <- fold[z$key] != k; te <- !tr
     for (j in 1:2) {
-      f <- fit_joint(z[tr, ], terms_for(cb, dark = j == 1))   # j = 1: with darkness terms
-      m <- meta_reg(f$area$a, f$area$se, area_X(f$area$key))
+      f <- fit_joint(z[tr, ], terms_for(cb, dark = j == 1, v = v))   # j = 1: with darkness terms
+      m <- meta_hinge(f$area$a, f$area$se, f$area$key, v, cb, store = FALSE)
       X <- design(z[te, ], names(f$b))
       pr[te, j] <- drop(area_X(z$key[te]) %*% m$coef) + drop(X %*% f$b)
     }
@@ -259,7 +285,7 @@ for (v in c("ndvi", "nirv", "ndmi")) {
       ae <- fe$fit$area; at <- ft$fit$area
       mm <- merge(ae, at, by = "key")
       a_tm <- mm$a.x - mm$a.y; se_tm <- sqrt(mm$se.x^2 + mm$se.y^2)
-      m <- meta_reg(a_tm, se_tm, area_X(mm$key))
+      m <- meta_hinge(a_tm, se_tm, mm$key, v, "TM")
       coef <- function(k) { x <- get(fe, k); y <- get(ft, k); c(x[1] - y[1], sqrt(x[2]^2 + y[2]^2)) }
     } else {
       f <- fits[[paste(v, paste0(sn, "-OLI"))]]
@@ -277,7 +303,7 @@ for (v in c("ndvi", "nirv", "ndmi")) {
       haze = coef("h")[1], haze_sd = coef("h")[2], shape1 = coef("e1")[1], shape1_sd = coef("e1")[2],
       shape2 = coef("e2")[1], shape2_sd = coef("e2")[2], n_shape = m$k,
       k1 = coef("k1")[1], k1_sd = coef("k1")[2], k2 = coef("k2")[1], k2_sd = coef("k2")[2],
-      drift = 0, drift_sd = 0,
+      drift = 0, drift_sd = 0, lowsun = coef("ls")[1], lowsun_sd = coef("ls")[2],
       dsun = timing[[v]]$g[1], dsun_sd = max(timing[[v]]$se[1], 0.002),
       dsun_lev = timing[[v]]$g[2], dsun_lev_sd = max(timing[[v]]$se[2], 0.005),
       blue0 = c(ETM = 0.006, ETMd = 0.006, TM = 0.010)[sn], n_areas = m$k, egger_z = m$egger,

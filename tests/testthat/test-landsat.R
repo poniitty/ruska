@@ -72,7 +72,9 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
   # the synthetic sensors have no real-world differences: the wide literature prior, so the test is of the
   # estimator (the global pair prior would pull TM towards -0.07)
-  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi", priors = sensor_priors(source = "literature")))
+  # (and no shade-darkness surface, which describes real sensors too)
+  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi", priors = sensor_priors(source = "literature"),
+                                        shade = "none"))
   expect_s3_class(so, "ruska_sensors")
   etm <- so$coef[so$coef$sensor == "ETM", ]
   tm <- so$coef[so$coef$sensor == "TM", ]
@@ -162,7 +164,14 @@ test_that("the late ETM+ drift and the season shape enter the per-observation co
   expect_equal(off[1, 4] - off[1, 2], 0.008)                 # two years of drift
   g <- sensor_priors()
   expect_lt(g$shape2[g$var == "ndvi" & g$sensor == "ETM"], 0)
-  expect_gt(g$drift[g$var == "ndvi" & g$sensor == "ETMd"], 0)
+  # the late-ETM+ drift is carried by the acquisition-timing term (lower sun, higher NDVI) since 2026-12-14
+  expect_lt(g$dsun[g$var == "ndvi" & g$sensor == "ETMd"], 0)
+  # and ETM+ reads lower than OLI at low sun (global table, 994 areas)
+  expect_lt(g$lowsun[g$var == "ndvi" & g$sensor == "ETM"], 0)
+  so$scene_sun <- c(40, 40, 15, 40)
+  so$coef$lowsun <- -0.01
+  off2 <- ruska:::sensor_correction(so, "ndvi", rep("ETMd", 4), matrix(0.5, 1, 4), il)
+  expect_equal(off2[1, 3] - off[1, 3], -0.015)
 })
 
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {

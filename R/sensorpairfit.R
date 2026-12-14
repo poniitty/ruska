@@ -94,7 +94,8 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
                      u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2],
                      nir_a = refl$B08[, 1], nir_b = refl$B08[, 2],
-                     dsun = sc$sun_elevation[cols[1]] - sc$sun_elevation[cols[2]])
+                     dsun = sc$sun_elevation[cols[1]] - sc$sun_elevation[cols[2]],
+                     sun_a = sc$sun_elevation[cols[1]], sun_b = sc$sun_elevation[cols[2]])
     if (!is.null(il$ci)) {
       df$ci <- (il$ci[cells, 1] + il$ci[cells, 2]) / 2
       df$dci <- il$ci[cells, 1] - il$ci[cells, 2]

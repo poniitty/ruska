@@ -87,10 +87,26 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   sf <- if (shade == "surface") shade_surface() else NULL
   if (!is.null(sf)) for (v in intersect(unique(sf$var), names(dd$d)))
     dd$d[[v]] <- dd$d[[v]] - shade_obs(sf[sf$var == v, ], dd$d$sensor, dd$d$ci, dd$d$nir)
+  # low sun (global table, held fixed like the timing term): a sensor difference growing below 30 degrees of
+  # sun elevation, lowsun x max(0, 30 - sun) / 10 (NDVI ETM+ - OLI -0.0095; fit_global_model.R); removed from
+  # the departures before estimation and added back in sensor_correction()
+  if (!is.null(priors$lowsun) && !is.null(dd$d$sun)) {
+    ls_obs <- pmax(0, 30 - dd$d$sun) / 10
+    for (v in intersect(dd$vars, unique(priors$var))) {
+      pr <- priors[priors$var == v & priors$lowsun != 0, , drop = FALSE]
+      for (k in seq_len(nrow(pr))) {
+        j <- dd$d$sensor == pr$sensor[k]
+        dd$d[[v]][j] <- dd$d[[v]][j] - pr$lowsun[k] * ls_obs[j]
+      }
+    }
+  }
   # with the surface the cos i terms would count the shade twice: none by default
   if (is.null(terrain_terms)) terrain_terms <- if (is.null(sf)) "linear" else "none"
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
   so$scene_time <- scene_time(cube$scenes$date)
+  so$scene_sun <- cube$scenes$sun_elevation
+  if (!is.null(priors$lowsun)) so$coef$lowsun <- priors$lowsun[match(paste(so$coef$var, so$coef$sensor),
+                                                                        paste(priors$var, priors$sensor))]
   so <- window_drift(cube, so, priors)
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
                                                                      pair_days, min_pairs, shade = sf)
@@ -198,6 +214,14 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     for (v in intersect(unique(shade$var), names(pd))) {
       sv <- shade[shade$var == v, ]
       pd[[v]] <- pd[[v]] - shade_obs(sv, pd$sensor_a, ca, pd$nir_a) + shade_obs(sv, pd$sensor_b, cb, pd$nir_b)
+    }
+  }
+  if (!is.null(priors$lowsun) && !is.null(pd$sun_a)) {
+    for (v in intersect(vars, names(pd))) {
+      la <- priors$lowsun[match(paste(v, pd$sensor_a), paste(priors$var, priors$sensor))]
+      lb <- priors$lowsun[match(paste(v, pd$sensor_b), paste(priors$var, priors$sensor))]
+      la[!is.finite(la)] <- 0; lb[!is.finite(lb)] <- 0
+      pd[[v]] <- pd[[v]] - la * pmax(0, 30 - pd$sun_a) / 10 + lb * pmax(0, 30 - pd$sun_b) / 10
     }
   }
   po <- pair_offsets(pd, so, vars, reference, priors, min_pairs = min_pairs)
@@ -618,7 +642,9 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
                     dsun_lev = if (is.null(g$dsun_lev)) NA else g$dsun_lev,
                     dsun_lev_sd = if (is.null(g$dsun_lev_sd)) NA else g$dsun_lev_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
+                    lowsun = if (is.null(g$lowsun)) 0 else ifelse(is.finite(g$lowsun), g$lowsun, 0),
                     stringsAsFactors = FALSE)
+  dflt$lowsun <- 0
   dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "ddark", "ddark_sd",
          "dsun", "dsun_sd", "dsun_lev", "dsun_lev_sd", "haze", "haze_sd", "blue0", "tau", "version")] <-
     list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, g$version[1])
@@ -904,6 +930,9 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
       r$drift * (so$scene_time[cols][j] - 2021.5)
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
       matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j] + dr, nrow(lev), length(j), byrow = TRUE)
+    ls <- if (is.null(r$lowsun) || !is.finite(r$lowsun) || is.null(so$scene_sun)) 0 else r$lowsun
+    if (ls != 0) off[, j] <- off[, j] + matrix(ls * pmax(0, 30 - so$scene_sun[cols][j]) / 10, nrow(lev),
+                                               length(j), byrow = TRUE)
     # terrain: the offset changes with the sun's incidence on the slope (shaded slopes read differently)
     # the differences sit mostly in deep shade / low sun: linear part + max(0, 0.3 - cos i)
     cl <- if (is.null(r$cillum) || !is.finite(r$cillum)) 0 else r$cillum
