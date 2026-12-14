@@ -1460,6 +1460,28 @@ not global linear coefficients. Long-term change is the priority; browning episo
   peak / mean NDVI trend per decade, full vs 1999-2026 at the same pixels): Kilpisjarvi 0.0083 / 0.0086 and 0.0107 /
   0.0109 (period-robust now), Toolik 0.0167 / 0.0149, 0.0160 / 0.0114; Svalbard 0.038 / 0.027, 0.040 / 0.035; Bylot
   0.0147 / -0.0096, 0.0213 / 0.0121 (as before: the ETM -> OLI switch in 2013-14 is confounded with the recent trend).
+- Acquisition timing (2026-12-14, maintainer: "the last truly needed addition"): TM imaged 30-38 min before OLI's
+  local time in 1984-1999 (Alaskan paths up to 56-58 min in 1995-99), 7-12 min after 2003; ETM+ 7-11 min before, 46-57
+  min in 2020-24 (scene file times vs OLI on the same WRS path, 7 test sites; Zhang & Roy 2016 RSE: ~0.9 h drift of
+  Landsat 5, > 10 deg sun zenith). Pair test (inst/scripts/pairs/timing_test.R, 808 areas): within each pair the sun
+  elevation difference dsun = A - B (ETMd - OLI median -2.7 deg in 2020 .. -19.5 deg in 2023; other combinations
+  within +-2 deg) with one sensor-independent term g1 dsun/10 + g2 dsun/10 (lv - 0.5) for all combinations replaced the
+  late-ETM+ drift: leave-area-out pair RMSE ETMd NDVI 0.0391 -> 0.0384, NDMI 0.0395 -> 0.0377, NIRv 0.0204 -> 0.0203,
+  other combinations and the placebo unchanged; with both terms the drift shrinks (NDVI 0.0039 -> 0.0031 / yr) and
+  predictions get worse than timing alone. g1 / g2 per 10 deg: NDVI -0.0074 / -0.0095, NIRv -0.0006 / +0.0002, NDMI
+  -0.0152 / -0.0324 (lower sun, higher NDVI / NDMI, as BRDF; Zhang & Roy). fit_global_model.R estimates g jointly
+  over all combinations and removes it from d before the per-combination fits (offsets are then those at OLI's
+  timing: ETMd NDVI -0.045, ETM -0.049, TM -0.078); table version pairs808-joint-timing-2026-12-14 with dsun /
+  dsun_lev columns, drift 0. In ruska: `sun_typical()` is fitted on the OLI scenes of multi-sensor cubes, so the
+  step-1 dsun is the scene's sun elevation minus OLI's typical one for the day; the dsun terms are held at the global
+  values (the site's own step-1 estimate, kept as dsun_est / dsun_lev_est, is confounded with season and weather:
+  Kilpisjarvi NDVI -0.028 vs -0.0074); the same term is removed from the local pair differences (sensor_pair_data
+  dsun) before pair_offsets(); drift no longer estimated (prior sd 0). Kilpisjarvi pair check ETMd - OLI observed
+  -0.0333 vs predicted -0.0358 (z 0.45; with the drift -0.0339 / 0.11), ETM - OLI z 2.1 as before.
+- NIRv shade-darkness surface (pair_bins d_nirv, raw within-pair differences relative to sunlit pixels): ETM - OLI
+  +0.014..+0.019 at NIR < 0.05, +0.011 at 0.05-0.1, +0.007, +0.003, 0, -0.003 above 0.3, nearly independent of cos i
+  (a gain: ETM+ NIR a few % lower), ETM - TM -0.003..0, placebo within +-0.001. NDMI needs pair_bins.R rerun (d_ndmi,
+  d_swir1 added). Surfaces per index (`so$shade$var`), subtracted from step-1 departures and pair differences.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
