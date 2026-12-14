@@ -67,8 +67,13 @@ sun_typical <- function(scenes) {
   a <- 2 * pi * scenes$doy / 365.25
   H <- cbind(1, sapply(1:3, function(k) cbind(sin(k * a), cos(k * a))))
   H <- matrix(H, nrow(scenes))
+  # multi-sensor (Landsat) cubes: the typical sun is the reference sensor's (OLI), so that dsun is the sun
+  # elevation difference that an earlier or later overpass than OLI's makes (as dsun of the global pair model)
+  ref <- rep(TRUE, nrow(scenes))
+  if (!is.null(scenes$sensor) && sum(scenes$sensor == "OLI", na.rm = TRUE) >= 30 &&
+      length(unique(stats::na.omit(scenes$sensor))) > 1) ref <- !is.na(scenes$sensor) & scenes$sensor == "OLI"
   fit <- function(y) {
-    ok <- is.finite(y)
+    ok <- is.finite(y) & ref
     co <- qr.coef(qr(H[ok, , drop = FALSE]), y[ok])
     co[is.na(co)] <- 0
     drop(H %*% co)

@@ -8,7 +8,8 @@
 #
 # What it computes, per area x sensor combination (incl. the OLI8 - OLI9 placebo):
 #   y = the within-pair NDVI difference A - B after the base model (pair fixed effects, level, level^2, haze,
-#   date difference x aspect), and the raw red / NIR / NIRv differences; every value is taken relative to the
+#   date difference x aspect), and the raw red / NIR / NIRv / NDMI / SWIR1 differences (NDMI, SWIR1 added
+#   2026-12-14 for the NDMI shade-darkness surface); every value is taken relative to the
 #   same pair's sunlit pixels (cos i > 0.5), so a bin's value is "this kind of pixel minus sunlit pixels, same
 #   two scenes". Pairs are the replicates: per pair the mean in each cell, then over pairs mean, sd, n.
 #   Cells: (a) fine cos i bins (mean of the two scenes; < 0 = sun behind the slope) x pair sun-elevation class;
@@ -46,7 +47,8 @@ bin_area <- function(f, haze_abs = 0.05, min_pairs = 5) {
       gk <- g[m0$keep]
       cik <- ci[k]
       vals <- data.frame(e_ndvi = m0$resid, d_red = (A$red - B$red)[k], d_nir = (A$nir - B$nir)[k],
-                         d_nirv = (A$nirv - B$nirv)[k])
+                         d_nirv = (A$nirv - B$nirv)[k], d_ndmi = (A$ndmi - B$ndmi)[k],
+                         d_swir1 = (A$swir1 - B$swir1)[k])
       # relative to the pair's sunlit pixels
       sl <- cik > 0.5
       for (v in names(vals)) {

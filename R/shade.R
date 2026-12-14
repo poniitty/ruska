@@ -8,7 +8,9 @@
 # adds to it. Additive band differences of a few thousandths of reflectance (ETM+ red higher than OLI's) act
 # on NDVI roughly as 1 / brightness, which this pattern resembles. The surface below is the pooled pattern,
 # tabulated over cos i x NIR cells and interpolated bilinearly (clamped at the outer cell centres); it is
-# added to the sensor's level/season offset function for NDVI only (the other indices carry no surface yet).
+# added to the sensor's level/season offset function. NDVI from the base-model residuals, NIRv from the raw
+# differences (ETM+ - OLI NIRv +0.014..+0.019 at NIR < 0.05 relative to bright pixels, -0.003 above 0.3: a gain,
+# ETM+ NIR a few % lower); NDMI once pair_bins.R (with d_ndmi) is rerun.
 
 #' The global shade-darkness surface of the Landsat sensor harmonisation
 #'
@@ -28,6 +30,7 @@ shade_surface <- function(file = NULL) {
 # Internal: the surface value for one sensor at cos i and NIR reflectance (vectors or matrices of equal
 # size; ci NA or NULL = sunlit flat ground, 0.85). Bilinear between cell centres, clamped outside.
 shade_lookup <- function(sf, sensor, ci, nir) {
+  if (length(unique(sf$var)) > 1) sf <- sf[sf$var == "ndvi", , drop = FALSE]   # one index's surface at a time
   z <- sf[sf$sensor == sensor, , drop = FALSE]
   if (!nrow(z)) return(array(0, dim(as.matrix(nir))))
   cg <- sort(unique(z$ci))

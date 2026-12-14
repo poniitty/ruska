@@ -85,7 +85,8 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   # shade-darkness surface (R/shade.R): removed from the NDVI departures before estimation, so that the
   # offsets describe sunlit, bright-enough pixels and the surface carries the rest
   sf <- if (shade == "surface") shade_surface() else NULL
-  if (!is.null(sf) && !is.null(dd$d$ndvi)) dd$d$ndvi <- dd$d$ndvi - shade_obs(sf, dd$d$sensor, dd$d$ci, dd$d$nir)
+  if (!is.null(sf)) for (v in intersect(unique(sf$var), names(dd$d)))
+    dd$d[[v]] <- dd$d[[v]] - shade_obs(sf[sf$var == v, ], dd$d$sensor, dd$d$ci, dd$d$nir)
   # with the surface the cos i terms would count the shade twice: none by default
   if (is.null(terrain_terms)) terrain_terms <- if (is.null(sf)) "linear" else "none"
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
@@ -180,10 +181,24 @@ window_drift <- function(cube, so, priors) {
 apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8, shade = NULL) {
   pd <- sensor_pair_data(cube, vars, max_days = pair_days)
   if (is.null(pd)) return(so)
+  # acquisition timing: the global timing term (sensor-independent) removed from every index's differences
+  # (the step-1 values, i.e. the global prior updated by the site's own observations, as in the correction)
+  if (!is.null(pd$dsun) && !is.null(so$illum$dsun)) {
+    for (v in intersect(vars, names(pd))) {
+      j <- which(so$illum$var == v)
+      if (!length(j)) next
+      s1 <- pd$dsun / 10
+      lvv <- if (!is.null(pd$level)) pmin(pmax(pd$level, 0), 0.9) - 0.5 else 0
+      pd[[v]] <- pd[[v]] - so$illum$dsun[j[1]] * s1 - so$illum$dsun_lev[j[1]] * s1 * lvv
+    }
+  }
   if (!is.null(shade) && !is.null(pd$ndvi) && !is.null(pd$nir_a)) {
     ca <- if (is.null(pd$ci)) NULL else pd$ci + pd$dci / 2
     cb <- if (is.null(pd$ci)) NULL else pd$ci - pd$dci / 2
-    pd$ndvi <- pd$ndvi - shade_obs(shade, pd$sensor_a, ca, pd$nir_a) + shade_obs(shade, pd$sensor_b, cb, pd$nir_b)
+    for (v in intersect(unique(shade$var), names(pd))) {
+      sv <- shade[shade$var == v, ]
+      pd[[v]] <- pd[[v]] - shade_obs(sv, pd$sensor_a, ca, pd$nir_a) + shade_obs(sv, pd$sensor_b, cb, pd$nir_b)
+    }
   }
   po <- pair_offsets(pd, so, vars, reference, priors, min_pairs = min_pairs)
   so$pairs <- list(n_pairs = length(unique(pd$pair)), max_days = pair_days, estimate = po)
@@ -406,6 +421,22 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       sdci <- priors$dci_sd[priors$var == v & is.finite(priors$dci)]
       if (length(pdci)) il[["dcosi"]] <- post(co[["dcosi"]], se[["dcosi"]], c(mean = pdci[1], sd = sdci[1]))[1]
     }
+    # acquisition timing (sun elevation relative to the reference sensor's typical one, / 10 deg) with the
+    # global prior from the pairs (g1, g2 of fit_global_model.R; NDVI -0.0074, level -0.0095): replaces the
+    # late-ETM+ drift. Used also where step 1 could not estimate it (single-sensor seasons, few scenes).
+    il_est <- c(dsun = NA, dsun_lev = NA)
+    if (!is.null(priors$dsun)) {
+      j <- which(priors$var == v & is.finite(priors$dsun))
+      if (length(j)) {
+        # held at the global value: within a site the sun elevation of a scene goes with its season and
+        # weather, so the time-series estimate is confounded (Kilpisjarvi NDVI -0.019 vs -0.0074 from
+        # same-day pairs); the site's own estimate is kept as dsun_est for diagnostics
+        for (tt in c("dsun", "dsun_lev")) {
+          il_est[[tt]] <- if (tt %in% hit) co[[tt]] else NA
+          il[[tt]] <- if (illumination) priors[[tt]][j[1]] else 0
+        }
+      }
+    }
     # and its deep-shade counterpart (ddark; NDVI -0.02..-0.07; estimated best from pairs lit differently)
     if (!is.null(priors$ddark)) {
       pdd <- priors$ddark[priors$var == v & is.finite(priors$ddark)]
@@ -415,7 +446,8 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
                          else if (terrain) pdd[1] else 0
       }
     }
-    illum[[v]] <- data.frame(var = v, t(il), row.names = NULL)
+    illum[[v]] <- data.frame(var = v, t(il), dsun_est = il_est[["dsun"]], dsun_lev_est = il_est[["dsun_lev"]],
+                             row.names = NULL)
     # step 2: scene x cluster means of the departures with the shape and illumination terms removed
     adj <- co[["lev"]] * x$lev + il[["dsun"]] * x$dsun + il[["dsun_lev"]] * x$dsun * x$lev +
       il[["dcosi"]] * x$dcosi + il[["dcosi_lev"]] * x$dcosi * x$lev +
@@ -575,10 +607,14 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
                     cdark = if (is.null(g$cdark)) 0 else g$cdark, cdark_sd = if (is.null(g$cdark_sd)) 0 else g$cdark_sd,
                     dci = if (is.null(g$dci)) NA else g$dci, dci_sd = if (is.null(g$dci_sd)) NA else g$dci_sd,
                     ddark = if (is.null(g$ddark)) NA else g$ddark, ddark_sd = if (is.null(g$ddark_sd)) NA else g$ddark_sd,
+                    dsun = if (is.null(g$dsun)) NA else g$dsun, dsun_sd = if (is.null(g$dsun_sd)) NA else g$dsun_sd,
+                    dsun_lev = if (is.null(g$dsun_lev)) NA else g$dsun_lev,
+                    dsun_lev_sd = if (is.null(g$dsun_lev_sd)) NA else g$dsun_lev_sd,
                     haze = g$haze, haze_sd = g$haze_sd, blue0 = g$blue0, tau = g$tau, version = g$version,
                     stringsAsFactors = FALSE)
-  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "ddark", "ddark_sd", "haze",
-         "haze_sd", "blue0", "tau", "version")] <- list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, NA, NA, g$version[1])
+  dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "ddark", "ddark_sd",
+         "dsun", "dsun_sd", "dsun_lev", "dsun_lev_sd", "haze", "haze_sd", "blue0", "tau", "version")] <-
+    list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, g$version[1])
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out

@@ -128,9 +128,47 @@ area_X <- function(keys) {
 }
 
 terms_for <- function(cb, dark = FALSE) {
-  # no air-mass term: in the time series the season shape carries the sun's seasonal course (sensor_offsets)
-  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"), if (cb == "ETMd-OLI") "drift")
+  # no air-mass term: in the time series the season shape carries the sun's seasonal course (sensor_offsets);
+  # no late-ETM+ drift: the acquisition-time term below explains its change (timing_test.R)
+  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"))
   tt
+}
+
+# Acquisition timing (2026-12-14; inst/scripts/pairs/timing_test.R): the index difference of a pair changes
+# with the sun elevation difference of its scenes (dsun = A - B, degrees / 10): g1 dsun + g2 dsun (lv - 0.5),
+# the same for every sensor combination (physics of the surface and atmosphere, not of the sensor; identified
+# mostly by the late ETM+ pairs, whose overpass moved up to an hour earlier, and checked by the placebo). On
+# the 808 areas it replaced the late-ETM+ drift with better leave-area-out predictions (NDVI ETMd pair RMSE
+# 0.0391 -> 0.0384, NDMI 0.0395 -> 0.0377, other combinations unchanged). Estimated jointly over all
+# combinations (sensor-specific level, haze, date, season terms; area x combination intercepts absorbed),
+# then removed from d before the per-combination fits.
+timing_fit <- function(z) {
+  base <- cbind(a1 = z$lv - 0.5, a2 = (z$lv - 0.5)^2, h = z$dbx, c = z$dt, e1 = z$u, e2 = z$u^2 - 1 / 3)
+  sens <- setdiff(unique(z$combo), "OLI8-OLI9")
+  X <- do.call(cbind, lapply(sens, function(cb) { m <- base * (z$combo == cb); colnames(m) <- paste(cb, colnames(base)); m }))
+  s1 <- z$dsun / 10
+  X <- cbind(X, g1 = s1, g2 = s1 * (z$lv - 0.5))
+  gk <- paste(z$key, z$combo); w0 <- z$n / stats::ave(z$n, z$pid, FUN = sum); w <- w0
+  dm <- function(M, w) { m <- rowsum(M * w, gk) / as.vector(rowsum(w, gk)); M - m[gk, , drop = FALSE] }
+  for (it in 1:3) {
+    Xd <- dm(X, w); yd <- dm(matrix(z$d), w)[, 1]
+    A <- crossprod(Xd * w, Xd) + diag(1e-8, ncol(X)); b <- solve(A, crossprod(Xd * w, yd))[, 1]
+    e <- yd - drop(Xd %*% b); if (it == 3) break
+    sc <- 1.4826 * stats::median(abs(e)); u <- e / (4 * sc); w <- w0 * ifelse(abs(u) < 1, (1 - u^2)^2, 0)
+  }
+  Ai <- solve(A); S <- rowsum(Xd * (w * e), z$key); V <- Ai %*% crossprod(S) %*% Ai
+  k <- c(ncol(X) - 1, ncol(X))
+  list(g = b[k], se = sqrt(diag(V))[k])
+}
+timing <- list()
+cl <- cl[is.finite(cl$dsun), ]
+for (v in c("ndvi", "nirv", "ndmi")) {
+  j <- cl$var == v
+  tf <- timing_fit(cl[j, ])
+  timing[[v]] <- tf
+  s1 <- cl$dsun[j] / 10
+  cl$d[j] <- cl$d[j] - tf$g[1] * s1 - tf$g[2] * s1 * (cl$lv[j] - 0.5)
+  message(sprintf("%s timing: %.4f (%.4f) per 10 deg, level %.4f (%.4f)", v, tf$g[1], tf$se[1], tf$g[2], tf$se[2]))
 }
 
 fits <- list()
@@ -234,10 +272,12 @@ for (v in c("ndvi", "nirv", "ndmi")) {
       haze = coef("h")[1], haze_sd = coef("h")[2], shape1 = coef("e1")[1], shape1_sd = coef("e1")[2],
       shape2 = coef("e2")[1], shape2_sd = coef("e2")[2], n_shape = m$k,
       k1 = coef("k1")[1], k1_sd = coef("k1")[2], k2 = coef("k2")[1], k2_sd = coef("k2")[2],
-      drift = coef("drift")[1], drift_sd = coef("drift")[2],
+      drift = 0, drift_sd = 0,
+      dsun = timing[[v]]$g[1], dsun_sd = max(timing[[v]]$se[1], 0.002),
+      dsun_lev = timing[[v]]$g[2], dsun_lev_sd = max(timing[[v]]$se[2], 0.005),
       blue0 = c(ETM = 0.006, ETMd = 0.006, TM = 0.010)[sn], n_areas = m$k, egger_z = m$egger,
       offset_fe = { a <- f_area(sn, v); if (is.null(a)) NA else sum(a$a / a$se^2, na.rm = TRUE) / sum(1 / a$se^2, na.rm = TRUE) },
-      method = "joint", version = "pairs808-joint-2026-12-14")
+      method = "joint", version = "pairs808-joint-timing-2026-12-14")
   }
 }
 tab <- do.call(rbind, rows); rownames(tab) <- NULL
@@ -251,7 +291,7 @@ if (!is.null(old)) for (k in c("dci", "dci_sd", "ddark", "ddark_sd")) if (!is.nu
   tab[[k]] <- old[[k]][match(paste(tab$var, tab$sensor), paste(old$var, old$sensor))]
 tab$cillum <- 0; tab$cillum_sd <- 0; tab$cdark <- 0; tab$cdark_sd <- 0
 utils::write.csv(tab, out_file, row.names = FALSE)
-print(tab[, c("var", "sensor", "offset", "offset_fe", "tau", "slope", "curv", "haze", "shape2", "k1", "k2", "drift", "egger_z")], digits = 3)
+print(tab[, c("var", "sensor", "offset", "offset_fe", "tau", "slope", "curv", "haze", "shape2", "k1", "k2", "dsun", "dsun_lev", "egger_z")], digits = 3)
 
 # ---- darkness terms vs the binned pixel-level pattern (relative to sunlit pixels of the same pair) ---------
 if (!is.na(bins_file) && file.exists(bins_file)) {
@@ -287,15 +327,18 @@ if (!is.na(bins_file) && file.exists(bins_file)) {
 # over the cell centres (cos i 0.05, 0.15, 0.25, 0.4, 0.6, 0.85; NIR 0.035, 0.075, 0.125, 0.175, 0.25, 0.38).
 if (!is.na(bins_file) && file.exists(bins_file)) {
   pb <- readRDS(bins_file)
-  b <- pb$bins[pb$bins$table == "ci_x_nir" & is.finite(pb$bins$e_ndvi), ]
+  b0 <- pb$bins[pb$bins$table == "ci_x_nir", ]
   ci_mid <- c("(-1,0.1]" = 0.05, "(0.1,0.2]" = 0.15, "(0.2,0.3]" = 0.25, "(0.3,0.5]" = 0.4, "(0.5,0.7]" = 0.6, "(0.7,1.01]" = 0.85)
   nir_mid <- c("(-1,0.05]" = 0.035, "(0.05,0.1]" = 0.075, "(0.1,0.15]" = 0.125, "(0.15,0.2]" = 0.175, "(0.2,0.3]" = 0.25, "(0.3,2]" = 0.38)
+  # NDVI: residual of the pair's base model (e_ndvi); NIRv and NDMI: raw differences (d_nirv, d_ndmi; NDMI
+  # from bins made after 2026-12-14), all relative to the pair's sunlit pixels
+  col <- "e_ndvi"
   cell_mean <- function(z) {
-    w <- z$n_pairs; m <- sum(w * z$e_ndvi) / sum(w)
-    a <- tapply(w * (z$e_ndvi - m), z$area, sum); c(m, sqrt(sum(a^2)) / sum(w))
+    w <- z$n_pairs; m <- sum(w * z[[col]]) / sum(w)
+    a <- tapply(w * (z[[col]] - m), z$area, sum); c(m, sqrt(sum(a^2)) / sum(w))
   }
   surf <- function(cb) {
-    z <- b[b$combo == cb, ]
+    z <- b0[b0$combo == cb & is.finite(b0[[col]]), ]
     g <- expand.grid(ci_bin = names(ci_mid), nir_bin = names(nir_mid), stringsAsFactors = FALSE)
     v <- t(vapply(seq_len(nrow(g)), function(i) {
       q <- z[z$ci_bin == g$ci_bin[i] & z$x_bin == g$nir_bin[i], ]
@@ -305,16 +348,24 @@ if (!is.na(bins_file) && file.exists(bins_file)) {
     g$value <- g$value - ref
     g
   }
-  e <- surf("ETM-OLI8"); t <- surf("ETM-TM"); pl <- surf("OLI8-OLI9")
-  sf <- rbind(data.frame(sensor = "ETM", e), data.frame(sensor = "ETMd", e),
-              data.frame(sensor = "TM", e[, 1:2], value = e$value - t$value, se = sqrt(e$se^2 + t$se^2)),
-              data.frame(sensor = "placebo", pl))
-  sf$ci <- ci_mid[sf$ci_bin]; sf$nir <- nir_mid[sf$nir_bin]; sf$var <- "ndvi"
+  sfs <- list()
+  for (vv in c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi")) {
+    if (!vv %in% names(b0)) next
+    col <- vv
+    e <- surf("ETM-OLI8"); t <- surf("ETM-TM"); pl <- surf("OLI8-OLI9")
+    s1 <- rbind(data.frame(sensor = "ETM", e), data.frame(sensor = "ETMd", e),
+                data.frame(sensor = "TM", e[, 1:2], value = e$value - t$value, se = sqrt(e$se^2 + t$se^2)),
+                data.frame(sensor = "placebo", pl))
+    s1$var <- names(which(c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi") == vv))
+    sfs[[vv]] <- s1
+  }
+  sf <- do.call(rbind, sfs)
+  sf$ci <- ci_mid[sf$ci_bin]; sf$nir <- nir_mid[sf$nir_bin]
   sf$se[!is.finite(sf$se)] <- NA
   # cells without enough data: 0 (no correction) rather than extrapolated
   sf$value[!is.finite(sf$value)] <- 0
   sf$version <- "pairs781-bins-2026-12-14"
   utils::write.csv(sf, sub("sensor_prior_global[^/]*\\.csv$", "sensor_shade_surface.csv", out_file), row.names = FALSE)
-  print(reshape(sf[sf$sensor %in% c("ETM", "TM", "placebo"), c("sensor", "ci_bin", "nir_bin", "value")],
-                idvar = c("sensor", "ci_bin"), timevar = "nir_bin", direction = "wide"), digits = 2)
+  for (vv in unique(sf$var)) print(reshape(sf[sf$var == vv & sf$sensor %in% c("ETM", "TM", "placebo"),
+    c("sensor", "ci_bin", "nir_bin", "value")], idvar = c("sensor", "ci_bin"), timevar = "nir_bin", direction = "wide"), digits = 2)
 }
