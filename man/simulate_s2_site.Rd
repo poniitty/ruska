@@ -53,7 +53,7 @@ green-up 20 \% faster or slower). The factors are in \code{truth$years} (\code{s
 
 \item{trends}{Optional long-term linear trends (per decade, centred on the middle year), as a list with
 any of \code{gmax} (relative change of peak greenness), \code{spring} and \code{autumn} (days), each c(mean, sd):
-pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
+pixel values are mean + sd x a smooth random field (or a vector of per-pixel values, in row order). Saved in the truth's pixels as tr_gmax, tr_spring,
 tr_autumn. Default NULL (none), so other sites are unchanged.}
 
 \item{dates}{Optional acquisition dates (default NULL: random, one every \code{revisit} days on average), e.g.
