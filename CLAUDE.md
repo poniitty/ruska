@@ -1495,6 +1495,37 @@ not global linear coefficients. Long-term change is the priority; browning episo
   Per 10 deg sun elevation difference (ETMd pairs, the only ones with a wide range) brightness +4.9 %, red +6.5 %,
   NIR +3.1 %, SWIR1 +7.1 % (lower sun, darker), NDVI -0.008. So brightness carries ~2.5-4 % between-area
   uncertainty, strong precision dependence of the area estimates (Egger), and ~5 % per 10 deg sun sensitivity.
+- Relative change (2026-12-14, maintainer: within-landscape patterns across indices, beside the trends; R/relchange.R,
+  `relative_change()`, `relchange_diagnostics()`, `relchange_indices()`): per index y_ps = f_p(u_s) + m_s + delta_p(year) +
+  e: f_p the pixel's typical curve over its position in the window (P-spline k 8, pooled, robust); m_s scene terms
+  (intercept, slope term f_p' for the year's timing, and the sensors' level functions: piecewise linear in the typical
+  level, knots at level quantiles, per sensor x third of the window, relative to the most frequent sensor, identified from
+  shared years with level functions per season-year x third beside them, which are not removed); delta_p a random walk
+  over season-years with Student-t steps (nu 4) and robust years, by a vectorised Kalman / RTS smoother with IRLS; tau
+  and eta (year anomaly sd) by t-likelihood from lag 1-3 differences of well-observed years, tau floored at 0.5 x the
+  annual noise (the ML is ~0, dominated by stable pixels). No harmonisation: works for BITM (visible brightness), SWM
+  ((B02 + B03) / (B08 + B11)), RGR (log(B04 / B03), autumn colour without red-edge bands), all new in .ruska_indices
+  (group "diagnostic"). Default window 0.2-0.85 of the season window (colour 0.5-1): at the edges sparse TM years with
+  edge scenes all looked like episodes (relative position there depends on the year's timing at the pixel). Outputs
+  relchange_<var>.tif: per year _rel (smoothed, centred on the pixel's mean), _se, _n, _anom (year minus path); per
+  period (default 5 years) means and changes with z; break_z / _year / _step (largest smoothed step); episode_z /
+  _year / _size (largest one-year departure, years with >= 3 effective obs); all centred on the landscape's median pixel
+  per layer (the scene terms are robust but a greening patch of 9 % of a synthetic site shifted them by 0.008).
+  Synthetic (24 x 24, 2001-2020, TM/ETM/OLI with band gains, greening patch +40 % peak / decade, 40 % of birch defoliated
+  in 2012, drought 2009): patch change +0.08..+0.11 NDVI, all |z| > 2; other pixels |z| > 2 0-9 % (type-level drifts of
+  +-0.01 are within the type-correlated year noise); defoliated pixels' episodes |z| > 3 in 96-100 %, mostly 2012; the
+  drought year is an episode for many pixels (types differ: real relative change). Type shifts at sensor changes were
+  checked without gains: the same, so not from the sensor terms. Steps (persistent breaks) are rarely flagged: gradual
+  change goes to the period changes, one-year events to episodes. Per-scene level terms ("level") and per-sensor terms
+  without the year terms both absorbed the patch's change into the other heath pixels (-0.008); hence "sensor".
+  Kilpisjarvi Landsat (22 500 px, 7 indices, 4.9 min on one core): episodes 2004 (7-8 % of pixels, NDVI -0.13, 97 %
+  negative, in the greenest clusters 7 / 1: 37 / 15 %, again 2005; matches the timing of the mid-2000s geometrid
+  outbreaks in mountain birch, to be confirmed by the maintainer), NDMI 2013-2014 (4 %, birch clusters; first OLI
+  years, check) and 2021-2022 (2-3 %); no step spikes at sensor changes; total change correlates with the typical level
+  for NIRv / BITM (r 0.35 / 0.45) and with the pole-facing slope component for SWM (r -0.45: visible bands x terrain x
+  overpass time, suspect). Kilpisjarvi Sentinel-2 (2015-2026, 9 indices, 5.1 min): NDVI / NDMI episodes 2021-2022
+  (3-4 %), steps 2020-2021 NDMI 5 %; colour indices (PSRI, mARI, ARI) almost no significant relative change (their
+  year-to-year variation is landscape-wide, which this method removes by design; mARI / ARI eta large).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

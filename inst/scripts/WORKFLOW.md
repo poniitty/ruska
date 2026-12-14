@@ -118,3 +118,15 @@ incl. sensor-offset uncertainty). Outputs `trend_<index>.tif`, `trends.rds`.
   the report must flag "prior-only" sites whose harmonised trend exceeds every within-era trend.
 - Simulator: a true pole- vs equator-slope trend difference is recovered to 80-100 %.
 - Memory on 6-GB machines: fit_trends with 1 worker; sensor_offsets(max_obs = 4e5) for > 1000 scenes.
+
+## C. Relative change (diagnostic of the kind of change, 2026-12-14)
+
+`relative_change()` after B1 (needs screening; uses the priors' season axis if there): per index the pixel's
+position relative to its landscape, scene by scene, with no sensor harmonisation (scene terms remove what a scene
+shares, incl. the sensors' level-dependent differences estimated from shared years). Indices beyond the trend set:
+NBR, BITM (visible brightness), SWM (water / bare), RGR (autumn red-green ratio, Landsat) or PSRI / mARI / ARI
+(Sentinel-2). Outputs per season-year, per 5-year period and the change between periods, plus the largest step
+(persistent break) and the largest one-year episode per pixel. `relchange_diagnostics()`: steps / episodes per year
+(spikes at sensor changes = artefact signature), association of the total change with level and slope orientation.
+Read beside the trend maps: landscape-wide change is invisible here by design. About 5 min for 22 500 px x 7 indices on
+one core (Kilpisjarvi Landsat); the 2004 birch event stands out as an episode there.

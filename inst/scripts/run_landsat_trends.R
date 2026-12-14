@@ -97,3 +97,20 @@ fit_trends(cube, year_range = c(1999, 2026), pixels = 3000, suffix = "_y99", wor
 # Report per landscape (the main product and its flags): median trends, share |z| > 2, the correction
 # used (so$priors version, offsets, sources), the sensitivity differences and the diagnostics flags.
 site_report(cube)
+
+# ---- 6. Relative change (what kind of change, and where) ---------------------------------------------
+# Independent of the harmonisation: every scene is compared with itself (scene intercept, the year's
+# general timing, and the sensors' level-dependent differences estimated from shared years), so each
+# pixel's position relative to its landscape can be followed in indices whose absolute values cannot be
+# harmonised (brightness, water, red-green ratio). Per season-year a smoothed relative position (random
+# walk with heavy-tailed steps) and the year's departure from it; per period (default 5 years) means and
+# changes; breakpoint candidates (largest persistent step) and episodes (largest one-year departure).
+# Landscape-wide change is invisible by design: read these maps beside the trend maps.
+# relchange_diagnostics(): share of steps / episodes per year (spikes at sensor changes are artefact
+# signatures) and association of the total change with level and slope orientation.
+
+relative_change(cube, workers = workers, memmax = memmax)
+rd <- relchange_diagnostics(cube)
+rd$summary
+rc <- rast(file.path(cube$dir, "relchange_ndvi.tif"))
+plot(rc[[c("change_total", "change_total_z", "break_year", "episode_year")]])
