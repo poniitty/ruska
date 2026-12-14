@@ -111,4 +111,10 @@ incl. sensor-offset uncertainty). Outputs `trend_<index>.tif`, `trends.rds`.
 - Shade surface: NDVI only; NIRv and NDMI have no surface yet (their dark-pixel pattern is smaller in the
   cells: see `global_model_cv.csv`, dark_bias columns).
 - Cast shadows (horizon) are not in the surface; the new pair set stores horizon angles for this.
-- Results of the test landscapes with this correction: `testdata/ls/step5/` (see CLAUDE.md notes).
+- Test landscapes (9 sites, full B2-B5 with this correction; CLAUDE.md "Step 5"): runs end to end; the shade
+  surface removes most of the earlier pole-slope greening pattern at steep sites; Kilpisjarvi is now robust to
+  dropping the TM era. Svalbard (no local pairs) is under-corrected by the prior (residual ETM - OLI -0.056 in its
+  shared year; trend 0.038 / decade): high-Arctic sparse landscapes need the polar pair sample in the prior, and
+  the report must flag "prior-only" sites whose harmonised trend exceeds every within-era trend.
+- Simulator: a true pole- vs equator-slope trend difference is recovered to 80-100 %.
+- Memory on 6-GB machines: fit_trends with 1 worker; sensor_offsets(max_obs = 4e5) for > 1000 scenes.

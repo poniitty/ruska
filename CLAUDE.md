@@ -1432,6 +1432,34 @@ not global linear coefficients. Long-term change is the priority; browning episo
   4.1 GB.
 - pair_sample.R stop rule: "other" points cannot exist poleward of 60 degrees, so the band quotas never filled and
   sampling ran to max_candidates; now a band counts as filled after `band_tries` (250) candidates.
+- Step 5 (2026-12-14 night, testdata/ls/step5/: step5.R, summary.csv; joint prior + shade surface + local pairs,
+  detrended priors, year weights, curve clusters; previous outputs in <site>/ruska/v9_before). Memory: fit_trends with
+  2 workers x memmax 1.5 OOM-killed at 5 of 9 sites in this 6.4 GB container (1 worker ran); Toolik sensor_offsets
+  needed max_obs 4e5. Median pixel NDVI peak trend per decade before -> joint: Kilpisjarvi 0.0065 -> 0.0080, Toolik
+  0.0159 -> 0.0168, Pizol 0.0077 -> 0.0088, Svalbard 0.0055 -> 0.0382 (!), Bylot 0.0191 -> 0.0151, Cairngorms 0.0195
+  -> 0.0138, Togiak -0.0013 -> -0.0059, Mt Elgon 0.0060 -> 0.0061, Kosciuszko 0.0053 -> 0.0041. Peak-trend /
+  greenness correlation Kilpisjarvi 0.64 -> 0.59, Toolik 0.33 -> 0.15. Autumn trend Kilpisjarvi -3.1 -> -1.6 d / decade.
+  Peak trend per unit pole-facing slope component (within clusters) before -> joint: Kilpisjarvi +0.0064 -> -0.0027,
+  Pizol +0.0134 -> +0.0034, Bylot +0.0267 -> +0.0151, Cairngorms +0.0159 -> -0.0026, Toolik -0.0001 -> -0.0024,
+  Svalbard +0.016 both, Mt Elgon -0.016 both (equatorial), Kosciuszko +0.010 -> +0.009: the shade-darkness surface
+  removes most of the earlier "pole slopes green more" pattern at the steep sites.
+  Svalbard: no local pairs, offsets from the prior (data share 0); trend_diagnostics: ETM still -0.056 below OLI in
+  its one shared year after harmonisation, harmonised landscape trend 0.025 vs within-era 0.008-0.014: the global
+  prior under-corrects there (earlier continuity estimates -0.08..-0.12 at NDVI 0.5 vs ~-0.03 from the prior at
+  Svalbard's low greenness with curv +0.35). High-Arctic sparse sites need the new polar pair sample before their
+  trends can be trusted. Kilpisjarvi still flags ETM residual offsets rising with cluster greenness (+0.031 per unit
+  peak, z 7.8). Mean shade-surface correction of mid-season kept obs: ETM -0.003..-0.005, TM -0.004..-0.010 NDVI.
+- North-south recovery in the terrain simulator (testdata/ls/terrain_sim/run_ns_sim.R, results_ns/summary.csv; ridges
+  30 deg, real calendars, production set-up, extra relative greening k x pole x 0.5 per decade, k 0 and 0.1, 2 seeds):
+  recovered share of the true pole-vs-equator peak-trend difference Kilpisjarvi 1.01 / 1.01, Pizol 0.90 / 0.79
+  (relative amplitude 0.97-0.99 / 0.74-0.85); artefact without a true difference peak -0.004 (Kilpisjarvi) / -0.001..
+  -0.002 (Pizol) per unit pole (the simulator's sensors differ by band gains only, so the real-world shade surface is
+  itself the artefact there). So a real aspect contrast is recovered to 80-100 %; the correction's own aspect
+  footprint is ~10 % of a 0.04 / decade contrast.
+- 1999-2026 sensitivity with the joint correction (fit_trends(year_range, pixels = 3000, suffix = "_y99"); median
+  peak / mean NDVI trend per decade, full vs 1999-2026 at the same pixels): Kilpisjarvi 0.0083 / 0.0086 and 0.0107 /
+  0.0109 (period-robust now), Toolik 0.0167 / 0.0149, 0.0160 / 0.0114; Svalbard 0.038 / 0.027, 0.040 / 0.035; Bylot
+  0.0147 / -0.0096, 0.0213 / 0.0121 (as before: the ETM -> OLI switch in 2013-14 is confounded with the recent trend).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
