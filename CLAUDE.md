@@ -1482,6 +1482,19 @@ not global linear coefficients. Long-term change is the priority; browning episo
   +0.014..+0.019 at NIR < 0.05, +0.011 at 0.05-0.1, +0.007, +0.003, 0, -0.003 above 0.3, nearly independent of cos i
   (a gain: ETM+ NIR a few % lower), ETM - TM -0.003..0, placebo within +-0.001. NDMI needs pair_bins.R rerun (d_ndmi,
   d_swir1 added). Surfaces per index (`so$shade$var`), subtracted from step-1 departures and pair differences.
+- Timing form and band consistency (2026-12-14; inst/scripts/pairs/band_consistency.R, testdata/pairs808/bands):
+  the timing term is linear in degrees of sun elevation, the same at all latitudes. In-sample a sun-elevation
+  interaction is clear (NDVI g4 +0.0037 per 10 deg dsun per 10 deg higher mean sun, z 20: the effect ~2x at sun 20,
+  ~0 at 60) and an air-mass form fits too, but neither predicts held-out areas better (ETMd NDVI pair RMSE linear
+  0.0384, sun interaction 0.0386, air mass 0.0387; NDMI 0.0377 / 0.0377 / 0.0389; other combinations equal); the
+  low-sun ETMd pairs (< 25 deg) stay under-predicted in all forms (bias -0.010..-0.014). Kept linear.
+  Bands (log ratio A / B = relative gain; offsets at NDVI 0.5, clean air, OLI's timing; random-effects over areas):
+  ETM - OLI red +6.1 % (tau 4.6 %, Egger z -11), NIR -5.9 % (2.9 %, -11), SWIR1 +0.2 % (2.1 %, -4.8), brightness
+  (mean of red, NIR, SWIR1) -1.5 % (2.5 %, -9.7), NDVI -0.047 (0.011, +0.5); ETMd - OLI brightness -2.9 % (4.2 %,
+  -11), ETM - TM brightness -1.6 % (1.3 %, -2.1); placebo L8 - L9 tau 0.7-1.0 % (the method's floor; NDVI 0.002).
+  Per 10 deg sun elevation difference (ETMd pairs, the only ones with a wide range) brightness +4.9 %, red +6.5 %,
+  NIR +3.1 %, SWIR1 +7.1 % (lower sun, darker), NDVI -0.008. So brightness carries ~2.5-4 % between-area
+  uncertainty, strong precision dependence of the area estimates (Egger), and ~5 % per 10 deg sun sensitivity.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
