@@ -1212,6 +1212,369 @@ not global linear coefficients. Long-term change is the priority; browning episo
   held-out pairs worse than the quadratic (ETM-OLI RMSE 0.040 vs 0.027). Svalbard areas (adventdalen, pyramiden) have
   only OLI pairs: there the pooled prior is the only information. ruska's own pair fit (sensor_pair_data /
   pair_offsets) has no haze term yet.
+- Global pair set, 808 areas (2026-12-13; 587 Allas areas of the maintainer + 221 Planetary Computer points from
+  inst/scripts/pairs/pair_sample.R with atmospheric QA; release `pair_cells`, testdata/pairs808): (1) the "haze-free"
+  reference was wrong: ETM+ is bluer than OLI also in clean air (pairs with ETM+ atmos_opacity <= 0.05 and OLI
+  aerosol level 1: blue +0.006; ETM+ - TM -0.004; L8 - L9 0), so zero blue difference means the OLI scene is the
+  hazier one. pair_analyse.R now centres the haze covariate on these values (db0_default). NDVI offsets at 0.5
+  (mean over areas): ETM - OLI -0.032 -> -0.045, ETM - TM +0.018 -> +0.025 (TM - OLI about -0.070), L8 - L9 +0.001;
+  NIRv unchanged (-0.016, +0.004). The recentred values match the time-series overlap estimates (Toolik -0.061 vs
+  -0.060, Bylot -0.056 vs -0.052; Kilpisjarvi -0.044 vs -0.037..-0.046). (2) Between-area spread is real and only
+  partly explained: ETM - OLI tau 0.016 after covariates (R2 0.11-0.26); landscape greenness strongest (sparse more
+  negative), latitude weak (-0.003 per 10 deg; the earlier "-0.013 near the equator" came from 12 green Allas
+  areas; the new low-latitude points give -0.031..-0.036 at db = 0); elevation none once the dem10 cm units were
+  fixed (313 Allas areas had dem10 in cm: elevations x100, slopes ~88 deg). (3) Allas vs Planetary Computer: offsets
+  0.004 (z 2.6) more negative from the PC points after covariates; in cells without haze difference 0.0035; the
+  haze response is steeper in the Allas data (-0.114 vs -0.092 NDVI at blue excess 0.03-0.05), so part of the gap
+  is the linear haze term. (4) Offsets shrink with aerosol: clean-cell ETM - OLI -0.035 at low ETM+ opacity, -0.017
+  at > 0.4; by OLI aerosol level -0.035 / -0.031 / -0.020. (5) Late ETM+ still drifts by year (see the pilot).
+- Global prior and haze term in the local pair fit (2026-12-13): `inst/scripts/pairs/fit_global_prior.R` fits per area x
+  sensor combination x index d = a0 + a1 lv + a2 lv^2 + c dt + h (db - db0) on the 808-area pair cells (|db - db0| <=
+  0.05, pairs equal weight, biweight, pair-clustered SEs), TM - OLI per area as (ETM - OLI) - (ETM - TM), and between
+  areas a DerSimonian-Laird meta-regression of a0 on greenness (lv_med - 0.5) and (|lat| - 60) / 10 (tau = between-area
+  SD), random-effects means of a1, a2, h; table inst/extdata/sensor_prior_global.csv (version pairs808-2026-12-13).
+  NDVI at 0.5: ETM -0.047 (tau 0.016, +0.035 per unit greenness), ETMd -0.037 (0.020), TM -0.074 (0.019); NIRv -0.017 /
+  -0.018 / -0.022 (tau 0.008); NDMI -0.031 / -0.011 / -0.038; haze slope NDVI -1.8..-2.0 per unit blue. Late ETM+ by
+  year (NDVI, inverse-variance means over areas): 2020 -0.041, 2021 -0.035, 2022 -0.027, 2023 -0.011 (one ETMd class in
+  ruska: the spread is in tau). `sensor_priors(cube)` (default of sensor_offsets() and sensor_robustness()): prior mean
+  = the meta-regression at the site's greenness (`site_covariates()`: median over land pixels of the stage-1 NDVI
+  baseline averaged over the in-window scene dates) and latitude, sd = sqrt(prediction var + tau^2 + 0.004^2 source);
+  `source = "literature"` = the old wide priors (sd 0.05). `sensor_pair_data()` keeps the blue difference db;
+  `pair_offsets()` adds h (db - (blue0_A - blue0_B)) (blue0 over OLI: ETM / ETMd 0.006, TM 0.010) with the global haze
+  prior and leaves out |db - db0| > 0.05; offsets are those of clean air. New coef columns pair_offset(_se), prior_z
+  (pairs-only estimate vs the prior in combined SDs; message at |z| > 2.5), haze; sensors.rds version 6 with `priors`.
+  Synthetic tests use the literature prior (simulated sensors have no real-world differences).
+- Does local evidence help? Split-half check on the 808 areas (testdata/pairs808/split_half_prior.csv; NDVI, pairs of
+  an area split at random x 5, offset from one half vs the other half): areas with a precise local estimate (SE <= 0.004)
+  median |error| ETM global 0.0076 / local 0.0059 / shrunk 0.0057, late ETM+ 0.0132 / 0.0071 / 0.0071 (misses > 0.03:
+  ETM 6.3 / 3.1 / 3.1 %); SE 0.008-0.015: 0.0155 / 0.0164 / 0.0151; SE > 0.015 (9-19 % of splits) all poor, and there
+  the reported SEs are too small (z SD 3.2-3.7 vs ~1 for precise areas): few or heterogeneous pairs make heavy tails.
+  So area deviations are reproducible in independent pairs, and partial pooling is never worse than either extreme; the
+  overshoot risk sits in imprecise local estimates whose SEs are too small (next: small-sample SE correction and a
+  heavy-tailed prior for those).
+- Penalty for few pairs and continuity as a diagnostic (2026-12-13, maintainer agreed): the split halves of the 808 areas
+  disagreed 2-3x more than their pair-clustered SEs allowed, even for precise areas (raw z SD 2-3.9): every pair carries
+  its own condition-dependent offset. Solving for that scatter (robust z SD of the halves = 1): pair_sd 0.029 (ETM+) /
+  0.038 (late ETM+) NDVI, i.e. ~1.9 x tau; then coverage of +-1.96 SE 0.84-0.95, and the shrunk offset is as good or
+  better (areas with <= 8 pairs per half: median |error| ETM 0.0218 -> 0.0197). `pair_offsets(pair_sd_factor = 1.9)`
+  adds (1.9 tau)^2 / n_pairs to the offset variance before the prior is combined (8 pairs: +0.010 SD). Robust SD of
+  per-pair mean residuals within areas: median 0.011 (ETM-OLI, ETM-TM), 0.015 (ETMd). `sensor_estimate(continuity =
+  "diagnostic")` (default): an offset that only trend continuity (step 2) could identify stays at the prior (source
+  "prior"); the step-2 estimate with the prior taken out is kept as continuity_offset / continuity_sd / continuity_z for
+  every sensor; sensor_robustness() uses "update" (placebo eras need it).
+- Geometry, season, sun and drift in the 808-area pairs (NDVI, per-area terms added to the pair model, random-effects
+  means; testdata/pairs808/geometry_terms.csv): view side (sign of the path difference: which scene sees from the
+  neighbouring path) ETM-OLI -0.0021, ETMd-OLI -0.0062, ETM-TM -0.0036 and the L8-L9 placebo -0.0023 (tau 0.003): a
+  directional reflectance (BRDF) effect of a few thousandths, not a sensor difference (Ju & Masek 2016: 0.002-0.004);
+  its change with area mean slope -0.0002 per 10 deg (pixel-level terrain x view direction not tested: cells are
+  aggregated). Season (per month, sun held) <= 0.001; sun (per 10 deg higher, pair mean) ETM-OLI +0.0036 (tau 0.003),
+  ETM-TM -0.0028, ETMd +0.0017, placebo -0.0002: the offset depends on sun, not season, so the seasonal shapes of the
+  time-series windows were sun + within-window phenology. Drift per decade within areas: ETMd-OLI +0.043 (2020 -0.041
+  .. 2023 -0.011), ETM-TM +0.007 (L5 drift small).
+- Correction by part of the summer (2026-12-13; pair cells, areas >= 40 N, per-area period dummies, no sun term; the
+  linear "season" term above could not see this): ETM+ - OLI -0.043 (May-June) / -0.038 (1 Jul-15 Aug) / -0.046 (later),
+  late - mid -0.0076 +- 0.0005 (tau 0.008); late ETM+ -0.037 / -0.033 / -0.040; TM - OLI -0.077 / -0.066 / -0.076;
+  L8 - L9 flat +0.001. Spring has mid-summer's sun (46 vs 44 deg), so the U-shape is canopy state x band differences
+  plus low sun late. Global prior table version pairs808-2026-12-13b: per-area season terms in ruska's season
+  position (from the area's 2-98 % pair dates), NDVI shape2 ETM -0.011 (sd 0.011), ETMd -0.007, TM -0.016; late ETM+
+  drift +0.004 NDVI / yr (sd 0.004) within areas. sensor_priors() carries shape and drift; the season shape is kept
+  whenever its prior is informative (shape2_sd < 0.025), in the pair fit and the windows; sensor_correction() adds
+  drift x (scene time - 2021.5) (so$scene_time; window-estimated offsets recentred to 2021.5 by `window_drift()`);
+  pair_offsets() estimates the drift where pairs span >= 2 years.
+- `fit_trends(pixels = , priors_file = , suffix = )` and `trend_sensitivity(cube, "global")`: priors (`prior_pixels`
+  2e4) and trends (`pixels` 3000, pilot half of that, 2 EM steps) with the global prior's offset functions
+  (sensors_global.rds via cube$sensor_file, honoured by sensor_table()), compared with the main run at the same pixels
+  (trend_sensitivity_global.csv: medians, difference p10/p90, r, |diff| / SE).
+- Aspect pattern in the trends (2026-12-13; existing step-3 runs, within clusters): NDVI peak trend per unit
+  north-facing slope component Pizol +0.014 / decade, Cairngorms +0.015, Bylot +0.033, Svalbard +0.015, Kilpisjarvi
+  +0.007, Mt Elgon -0.015 (equatorial), Kosciuszko -0.007 (southern hemisphere: south slopes are the shaded ones);
+  i.e. shaded slopes greening more. Diagnosis on kept observations (sensor_data, 75 rows; testdata/ls/slope_diag.rds;
+  north / south = slope > 20 deg, aspect within 60 deg of N / S; contrast = median departure north - south within
+  cluster x season-year x third of the season): Pizol mid-season TM -0.014, ETM -0.004, ETMd +0.006, OLI +0.003
+  (an era step of ~0.017 between TM and OLI), within-era trends TM +0.007 +- 0.002, OLI +0.008 +- 0.008, ETM 0.000 /
+  decade; Cairngorms TM -0.003, ETM -0.002, OLI +0.004, within OLI +0.019 +- 0.005 / decade (a single-sensor change);
+  Togiak small (-0.004..+0.004). Self-shadow (cos i < 0.15) share of kept obs on steep north slopes: late season
+  21-62 % (TM 36-56 %, OLI 24-62 %), mid 2-16 %; NDVI departure by cos i class within cluster-year-third differs by
+  <= 0.005 (Cairngorms -0.0026 at cos i < 0.15 vs +0.0025 above 0.7; Pizol, Togiak none), so self-shadowed kept obs
+  are not strongly biased in NDVI and a cos i mask would cost much late-season data for little. Transient blue of
+  kept obs slightly higher for ETM+ / TM than OLI (bandpass) and its NDVI slope equal for all sensors. Open: cast
+  shadow (horizon) and pixel-level terrain x view direction in the pairs.
+- Terrain (2026-12-13, maintainer: north vs south slope greening may become a study question): (1)
+  `inst/scripts/pairs/pair_terrain.R` (Roihu, raw pair files of both sources: per pixel elevation, slope, aspect;
+  per scene sun and path): pair fixed effects, terms pole-facing (sin slope x cos aspect from the pole), east,
+  steepness, cos(i) of the sun on the slope (mean of the scenes), its difference between the scenes, the view
+  direction on the slope (adjacent paths: western track looks from the west, 6 deg nominal, heading from the
+  inclination), shade; meta over areas (terrain_between()). Pilot (42 Allas areas, NDVI, 30-deg pole minus
+  equator slope): L8-L9 placebo +0.001 (z 1), ETM+ - OLI -0.010 (z -4.5), ETM+ - TM +0.012 (z 8.3), so TM vs OLI
+  ~-0.022, about the Pizol era step (0.017); per unit cos(i) ETM+ - OLI +0.014, ETM+ - TM -0.019; late ETM+ - OLI
+  east-facing +0.027 (z 10) and scene cos(i) difference +0.061 (z 10): late ETM+ flew ~1 h earlier, so the scenes
+  light slopes differently (illumination itself, also in the placebo-free combinations). (2) Model: global prior
+  cillum (offset per unit cos i - 0.6; NDVI ETM +0.014, ETMd +0.031, TM +0.035, sd 0.011-0.016; version
+  +terrain40) and dci (0.066 per unit cos-i difference) via fit_global_prior.R's 4th argument;
+  illum_covariates() returns cos(i); sensor_correction() adds cillum x (ci - 0.6); pair_offsets() estimates
+  cillum per sensor and dci (shared); window-estimated sensors take the prior's cillum. (3) aspect_diagnostics():
+  contrasts by era, same-years test, within-era trends, acquisition illumination. (4) simulate_landsat_site(
+  terrain = ): ridges (or a DEM), overpass local times with drifts (TM 9.75 -> 9.2 h 1995-2011, ETM+ 10.0 -> 9.0
+  h 2017-2023, OLI 10.1), sun per scene at `lonlat`, per band direct x cos(i) / sin(sun) x lit + diffuse x sky
+  view (diffuse shares at 45 deg B02 0.30 .. B12 0.04, growing at low sun), cast shadows by ray marching on the
+  buffered DEM, sensor additive errors and quantisation; predictors/ALOSDEM.tif and SUN_AZIMUTH written.
+  testdata/ls/terrain_sim/run_terrain_sim.R (24 x 24 px, 30-deg ridges every 12 px, same surface trends on all
+  slopes, real calendars, production set-up incl. the global prior): artefact per unit pole (= 30-deg pole minus
+  equator slope), per decade: Pizol (47 N) illumination only peak -0.0019 +- 0.0007, mean +0.0017, relative
+  amplitude -0.017 +- 0.0015, autumn +0.22 d; with sensor errors (TM red +0.004, ETM+ +0.002, TM quantisation
+  0.003) peak +0.0001, mean +0.0038, amplitude -0.016, autumn +0.31 d; Kilpisjarvi (69 N) illumination only
+  peak 0.0000 +- 0.0003, mean -0.0026 +- 0.0010, amplitude 0.000, spring +0.46 +- 0.19 d, autumn -0.32 +- 0.10 d;
+  with errors the same. So the sensor errors (as simulated) are absorbed; what remains comes from illumination x
+  acquisition timing (linear dcosi term, no cast-shadow mask), is small for peak / mean NDVI (<= 0.004 / decade,
+  vs the observed Pizol / Cairngorms +0.014 / +0.015) but not for the relative amplitude at Pizol and the timing
+  at Kilpisjarvi. One seed each; the illumination model is the simulator's own.
+- Full terrain run (2026-12-13, maintainer's Roihu run of pair_terrain.R, 781 areas; testdata/pairs808/terrain): NDVI
+  per 30-deg pole minus equator slope ETM+ - OLI -0.0050 (tau 0.003), TM - OLI -0.013, placebo 0; per unit cos i
+  ETM+ +0.011, TM +0.027; dci (both scenes' illumination, sensor-independent, placebo too) +0.02..+0.06; east term
+  only where overpass times differ (TM, late ETM+). Binned partial residuals by cos i class (< 0.3 / 0.3-0.5 /
+  0.5-0.7 / > 0.7): ETM+ - OLI -0.014 / +0.001 / +0.004 / +0.005, TM - OLI ~-0.019 / 0 / +0.006 / +0.009, placebo
+  flat: the difference sits in deep shade / low sun, and pair scatter is ~40 % larger there. Changes:
+  - Correction term = cillum (ci - 0.6) + cdark max(0, 0.3 - ci) (`sensor_correction()`); global prior from the bins
+    (fit_global_prior.R reads pair_terrain_bins.csv next to the coef file; per area WLS on class mid-points, meta
+    over areas): NDVI cillum ETM +0.005, ETMd +0.011, TM +0.012 (sd 0.006-0.012), cdark -0.061 / -0.067 / -0.102
+    (sd 0.06-0.09); NIRv / NDMI their own (NDMI cdark positive). Version pairs808-2026-12-13b+terrain781. The deep-
+    shade step varies by region (ETM - OLI per area: |lat| < 45 -0.027, 45-62 -0.054..-0.061, 62-68 -0.044, > 68
+    -0.023; more with relief), hence wide sds. pair_terrain.R now also fits `dark` per area (M_shape).
+  - Local pair fit (`pair_offsets()`): cillum and cdark per sensor with each scene's own cos i (ci +- dci / 2).
+  - Step-1 terrain illumination term (`sensor_estimate()`, dcosi) combined with the global dci prior.
+  - Deep-shade down-weighting in the models (`pm_block_data()`; screen_args shade_ci 0.2, shade_weight 0.5; 1 off):
+    multi-sensor cubes with terrain.
+  - Checks (2026-12-13): Pizol same-years test (ETMd - OLI north-south contrast): raw +0.011 (z 1.5), previous
+    correction +0.012 (1.7), with cillum + cdark +0.022 (3.4; east-west -0.018, z -3.8), cillum only +0.018 (2.6),
+    neither +0.012 (1.6). Terrain simulator (no sensor-specific terrain effect, real calendars): Pizol (no pairs,
+    prior only) pole artefact peak -0.0019 -> -0.0006, rel. amplitude -0.017 -> -0.012, autumn +0.22 -> +0.45 d;
+    Kilpisjarvi pairs estimated ETMd / TM cdark +0.03 / +0.04 where the truth is 0. So the sensor-specific terms
+    absorb non-linear illumination physics x overpass-time differences (the bins were residuals without the dci
+    term). `sensor_offsets(terrain_terms = FALSE)` (default): estimated (cillum_est, cdark_est), not applied. To
+    revisit: pair_terrain.R M_shape (dark with dci, pair FE) on Roihu; the deep-shade down-weighting stays.
+  - Within-pair deep-shade term (maintainer's rerun of pair_terrain.R with M_shape, 2026-12-13; pair fixed
+    effects, dci held; testdata/pairs808/terrain2): NDVI dark (per unit of the scenes' mean max(0, 0.3 - cos i))
+    ETM - OLI -0.099 (z -48, tau 0.043), ETMd - OLI8 / 9 -0.082 / -0.070, ETM - TM +0.020 (TM - OLI ~ -0.12),
+    placebo OLI8 - OLI9 +0.0002 (z 0.3). By |lat| band ETM - OLI -0.07 (< 45) / -0.16 / -0.25 (55-62) / -0.11 /
+    -0.05 (> 68). Not correlated with the east term or the sun across areas (|r| <= 0.07). Pilot (42 areas) with
+    a shared deep-shade difference term ddark = max(0, 0.3 - ci_a) - max(0, 0.3 - ci_b) (M_shape2): NDVI ddark
+    ~0 (ETMd 0.01 +- 0.03) and the sensor dark terms unchanged (ETMd -0.21 -> -0.25 / -0.23 -> -0.17), so they
+    are not time-of-day physics. The global prior now takes cdark from these per-area estimates (NDVI ETM -0.100,
+    ETMd -0.089, TM -0.114, sd 0.04-0.05; NDMI +0.05..+0.16; NIRv ~0). The conflict with the Pizol same-years
+    test and the simulator stays open, so terrain_terms stays FALSE; `trend_sensitivity(cube, "terrain")`
+    applies the estimated terms (cillum_est, cdark_est) and reports `pole_diff`, the trend difference per unit
+    pole-facing slope component (within clusters).
+  - Deep shade in kept observations (sensor_data, 40 rows, slopes > 20 deg; testdata/ls/hinge_share.R): share of
+    kept obs with cos i < 0.3 on pole-facing slopes Pizol TM 0.41 / ETM 0.35 / OLI 0.25, Cairngorms 0.33 / 0.37 /
+    0.26, Kilpisjarvi 0.38 / 0.51 / 0.55, Toolik 0.68 / 0.54 / 0.45; equator-facing ~0. Mean hinge on pole slopes
+    0.03-0.10, so at cdark ~-0.10 to -0.12 the uncorrected pole-minus-equator sensor difference is ~0.003-0.012
+    NDVI (TM largest at Toolik / Pizol): a TM -> OLI switch then reads as ~+0.001-0.004 / decade extra greening
+    of pole slopes (same sign as the observed +0.007..+0.033), less for 1999-2026.
+  - With the shared deep-shade term (maintainer's run of M_shape2, 781 areas, testdata/pairs808/terrain3; NDVI
+    sensor dark terms, M_shape -> M_shape2): ETM - OLI -0.099 -> -0.102, ETMd - OLI8 -0.082 -> -0.083, ETMd - OLI9
+    -0.070 -> -0.039, ETM - TM +0.020 -> +0.018, placebo 0; the shared ddark -0.02..-0.07 (z -13 in ETMd pairs, the
+    placebo -0.034). NIRv ETMd changes sign (-0.003 / -0.007 -> +0.006 / +0.009), NDMI ETMd halves (0.136 / 0.165
+    -> 0.065 / 0.083); ETM - OLI stable in all indices. So the ETM+ / TM deep-shade terms are sensor differences;
+    for late ETM+ (earlier overpass) and NIRv / NDMI part was time-of-day physics. Per-area estimates with both
+    terms are noisy (ETMd dark vs dark2 r 0.29): leaving each area out, its term deviates from the others' prior
+    by robust z SD 1.0-1.8 but SD 3-6, and 62-72 % of areas have the mean's sign (NDVI).
+  - Implemented (2026-12-13, prior version pairs808-2026-12-13c+terrain781): fit_global_prior.R takes cdark,
+    dci and the shared `ddark` (NDVI -0.027, sd 0.054; NIRv -0.022; NDMI +0.040) from M_shape2 (cdark NDVI ETM
+    -0.103, ETMd -0.080, TM -0.111); illum_covariates() gives ddark = max(0, 0.3 - cos i) - the same under the
+    typical sun (sensor-independent, step 1 with the global prior, applied to all observations); pair_offsets()
+    has the shared ddark term (prior from the table) and the few-pairs penalty also on cdark; terrain_terms = TRUE
+    by default again.
+  - Transfer test (inst/scripts/pairs/pair_terrain.R transfer_pairs() / transfer_summary(); pilot 42 areas,
+    testdata/pilot_transfer): fitted on half the pairs, held-out within-pair contrast deep shade minus sunlit,
+    NDVI, with / without the deep-shade terms: ETM - OLI (similar lighting, 21 areas) +0.002 +- 0.004 / -0.017 +-
+    0.003; ETMd - OLI8 (lit differently, 19) +0.002 +- 0.004 / -0.013 +- 0.005; ETMd - OLI9 (11) +0.013 +- 0.005 /
+    +0.005 +- 0.006 (over-corrects); placebo 0.002 / -0.002. Full run on Roihu pending.
+  - Simulator (Kilpisjarvi calendar, truth 0) with the shared term: ETMd cdark +0.031 -> +0.012, TM still +0.039
+    (the simulator's cast shadows and sun-dependent diffuse share are not a cos i hinge); pole trend artefacts
+    unchanged across v1 / v2 / v3 (peak 0.000, mean -0.002 per decade, spring +0.47 d).
+  - Full transfer test (maintainer's Roihu run, ~620 areas; area-equal means of the held-out deep-shade minus
+    sunlit NDVI contrast, without / with the local deep-shade terms): ETM - OLI same lighting -0.014 / -0.004,
+    ETMd - OLI8 lit differently -0.009 / +0.000, ETMd - OLI9 -0.002 / +0.001, ETM - TM +0.004 / +0.003, placebo ~0
+    both (RMS 0.056 -> 0.092: extra terms add noise where pairs are few). But the per-area deep-shade terms depend on
+    their precision (ETM - OLI NDVI by SE quartile: medians -0.002 / -0.017 / -0.14 / -0.24; inverse-variance mean
+    -0.006, random-effects mean -0.10, median -0.02; larger with higher sun and where deep shade is rare). So the
+    -0.10 global value is not safe: `sensor_offsets(terrain_terms = "linear")` default (cillum applied, cdark
+    stored as cdark_est). inst/scripts/pairs/pair_bins.R (`bin_pairs()`, pair_bins.rds): pixel-level within-pair
+    differences (NDVI after the base model, raw red / NIR / NIRv) relative to the pair's sunlit pixels, per pair
+    then over pairs, in cos i (fine) x pair sun class, cos i x NIR brightness, cos i x lighting difference, with
+    area covariates; to separate heterogeneity, leverage and darkness. Cast shadow not included (no horizon in the
+    pair files).
+- Joint global sensor model (2026-12-14, maintainer: "a single correction model with all aspects, weighted by
+  evidence"; inst/scripts/pairs/fit_global_model.R, inst/scripts/WORKFLOW.md): the precision check showed that the
+  per-area fits averaged by DerSimonian-Laird gave imprecise areas as much say as precise ones, and their estimates
+  leaned one way (season shape2 ETM -0.004 precision-weighted vs -0.011 RE; haze -0.5..-0.8 vs -1.8; ETMd slope 0.008
+  vs 0.039; cdark -0.006 vs -0.10). Now every term but the offset is estimated once from all pairs (within areas:
+  area intercepts absorbed; pairs equal weight; biweight; SEs clustered by area); area intercepts (with the pooled
+  terms) pooled by a meta-regression on greenness and |latitude| (tau in the prior width). TM = (ETM - OLI) -
+  (ETM - TM). Prior sds floored (slope 0.02, curv 0.1, shapes 0.01, haze 0.3) so that many local pairs can still
+  move them. NDVI at 0.5: ETM -0.049 (tau 0.010), ETMd -0.043 (0.012, Egger z -8: imprecise areas more negative;
+  precision-weighted -0.031), TM -0.078 (0.010); curv +0.21 (U-shaped level dependence); haze -1.6; shape2 -0.014.
+  Leave-area-out (10 folds, offsets from the pooled model only), pair RMSE vs the previous table: NDVI ETM 0.0324 ->
+  0.0311, ETMd 0.0412 -> 0.0373; NIRv 0.0194 -> 0.0182; NDMI 0.0300 -> 0.0288 (global_model_cv.csv). Darkness
+  terms in the cell model (k1 max(0, 0.2 - NIR), k2 max(0, 0.1 - NIR)) improved held-out dark cells also in the
+  placebo (L8 - L9 dark bias -0.011 -> +0.004): in cells darkness is confounded with other things, so the darkness
+  part comes from the within-pair bins instead.
+- Shade-darkness surface (R/shade.R, inst/extdata/sensor_shade_surface.csv, version pairs781-bins-2026-12-14):
+  pair_bins ci_x_nir table, NDVI difference relative to the pair's sunlit pixels, pooled with pairs equal weight,
+  zero at cos i > 0.7 / NIR 0.2-0.3. ETM - OLI: NIR < 0.05 -0.19 (shade) / -0.02 (sunlit), 0.05-0.1 -0.06 / -0.007,
+  0.1-0.15 -0.017 / -0.007, > 0.2 ~0; TM ~1.5 x; placebo flat except noisy NIR < 0.05 cells. Darkness dominates,
+  shade adds (consistent with additive band differences acting on NDVI as 1 / brightness; ETM+ red higher). ETMd
+  uses ETM's surface. sensor_offsets(shade = "surface") default: the surface is subtracted from the NDVI
+  departures (step 1) and pair differences (nir_a / nir_b in sensor_pair_data) before estimation, stored as
+  so$shade and added in sensor_correction() by each observation's own B08 and cos i (il$nir; pm_block_data
+  always reads B08). terrain_terms default "none" with the surface (cos i would count twice). NDVI only.
+- sensor_offsets(max_obs = 8e5): with 2.2 M observations at Kilpisjarvi the session peaked > 6 GB (OOM); at 8e5
+  4.1 GB.
+- pair_sample.R stop rule: "other" points cannot exist poleward of 60 degrees, so the band quotas never filled and
+  sampling ran to max_candidates; now a band counts as filled after `band_tries` (250) candidates.
+- Step 5 (2026-12-14 night, testdata/ls/step5/: step5.R, summary.csv; joint prior + shade surface + local pairs,
+  detrended priors, year weights, curve clusters; previous outputs in <site>/ruska/v9_before). Memory: fit_trends with
+  2 workers x memmax 1.5 OOM-killed at 5 of 9 sites in this 6.4 GB container (1 worker ran); Toolik sensor_offsets
+  needed max_obs 4e5. Median pixel NDVI peak trend per decade before -> joint: Kilpisjarvi 0.0065 -> 0.0080, Toolik
+  0.0159 -> 0.0168, Pizol 0.0077 -> 0.0088, Svalbard 0.0055 -> 0.0382 (!), Bylot 0.0191 -> 0.0151, Cairngorms 0.0195
+  -> 0.0138, Togiak -0.0013 -> -0.0059, Mt Elgon 0.0060 -> 0.0061, Kosciuszko 0.0053 -> 0.0041. Peak-trend /
+  greenness correlation Kilpisjarvi 0.64 -> 0.59, Toolik 0.33 -> 0.15. Autumn trend Kilpisjarvi -3.1 -> -1.6 d / decade.
+  Peak trend per unit pole-facing slope component (within clusters) before -> joint: Kilpisjarvi +0.0064 -> -0.0027,
+  Pizol +0.0134 -> +0.0034, Bylot +0.0267 -> +0.0151, Cairngorms +0.0159 -> -0.0026, Toolik -0.0001 -> -0.0024,
+  Svalbard +0.016 both, Mt Elgon -0.016 both (equatorial), Kosciuszko +0.010 -> +0.009: the shade-darkness surface
+  removes most of the earlier "pole slopes green more" pattern at the steep sites.
+  Svalbard: no local pairs, offsets from the prior (data share 0); trend_diagnostics: ETM still -0.056 below OLI in
+  its one shared year after harmonisation, harmonised landscape trend 0.025 vs within-era 0.008-0.014: the global
+  prior under-corrects there (earlier continuity estimates -0.08..-0.12 at NDVI 0.5 vs ~-0.03 from the prior at
+  Svalbard's low greenness with curv +0.35). High-Arctic sparse sites need the new polar pair sample before their
+  trends can be trusted. Kilpisjarvi still flags ETM residual offsets rising with cluster greenness (+0.031 per unit
+  peak, z 7.8). Mean shade-surface correction of mid-season kept obs: ETM -0.003..-0.005, TM -0.004..-0.010 NDVI.
+- North-south recovery in the terrain simulator (testdata/ls/terrain_sim/run_ns_sim.R, results_ns/summary.csv; ridges
+  30 deg, real calendars, production set-up, extra relative greening k x pole x 0.5 per decade, k 0 and 0.1, 2 seeds):
+  recovered share of the true pole-vs-equator peak-trend difference Kilpisjarvi 1.01 / 1.01, Pizol 0.90 / 0.79
+  (relative amplitude 0.97-0.99 / 0.74-0.85); artefact without a true difference peak -0.004 (Kilpisjarvi) / -0.001..
+  -0.002 (Pizol) per unit pole (the simulator's sensors differ by band gains only, so the real-world shade surface is
+  itself the artefact there). So a real aspect contrast is recovered to 80-100 %; the correction's own aspect
+  footprint is ~10 % of a 0.04 / decade contrast.
+- 1999-2026 sensitivity with the joint correction (fit_trends(year_range, pixels = 3000, suffix = "_y99"); median
+  peak / mean NDVI trend per decade, full vs 1999-2026 at the same pixels): Kilpisjarvi 0.0083 / 0.0086 and 0.0107 /
+  0.0109 (period-robust now), Toolik 0.0167 / 0.0149, 0.0160 / 0.0114; Svalbard 0.038 / 0.027, 0.040 / 0.035; Bylot
+  0.0147 / -0.0096, 0.0213 / 0.0121 (as before: the ETM -> OLI switch in 2013-14 is confounded with the recent trend).
+- Acquisition timing (2026-12-14, maintainer: "the last truly needed addition"): TM imaged 30-38 min before OLI's
+  local time in 1984-1999 (Alaskan paths up to 56-58 min in 1995-99), 7-12 min after 2003; ETM+ 7-11 min before, 46-57
+  min in 2020-24 (scene file times vs OLI on the same WRS path, 7 test sites; Zhang & Roy 2016 RSE: ~0.9 h drift of
+  Landsat 5, > 10 deg sun zenith). Pair test (inst/scripts/pairs/timing_test.R, 808 areas): within each pair the sun
+  elevation difference dsun = A - B (ETMd - OLI median -2.7 deg in 2020 .. -19.5 deg in 2023; other combinations
+  within +-2 deg) with one sensor-independent term g1 dsun/10 + g2 dsun/10 (lv - 0.5) for all combinations replaced the
+  late-ETM+ drift: leave-area-out pair RMSE ETMd NDVI 0.0391 -> 0.0384, NDMI 0.0395 -> 0.0377, NIRv 0.0204 -> 0.0203,
+  other combinations and the placebo unchanged; with both terms the drift shrinks (NDVI 0.0039 -> 0.0031 / yr) and
+  predictions get worse than timing alone. g1 / g2 per 10 deg: NDVI -0.0074 / -0.0095, NIRv -0.0006 / +0.0002, NDMI
+  -0.0152 / -0.0324 (lower sun, higher NDVI / NDMI, as BRDF; Zhang & Roy). fit_global_model.R estimates g jointly
+  over all combinations and removes it from d before the per-combination fits (offsets are then those at OLI's
+  timing: ETMd NDVI -0.045, ETM -0.049, TM -0.078); table version pairs808-joint-timing-2026-12-14 with dsun /
+  dsun_lev columns, drift 0. In ruska: `sun_typical()` is fitted on the OLI scenes of multi-sensor cubes, so the
+  step-1 dsun is the scene's sun elevation minus OLI's typical one for the day; the dsun terms are held at the global
+  values (the site's own step-1 estimate, kept as dsun_est / dsun_lev_est, is confounded with season and weather:
+  Kilpisjarvi NDVI -0.028 vs -0.0074); the same term is removed from the local pair differences (sensor_pair_data
+  dsun) before pair_offsets(); drift no longer estimated (prior sd 0). Kilpisjarvi pair check ETMd - OLI observed
+  -0.0333 vs predicted -0.0358 (z 0.45; with the drift -0.0339 / 0.11), ETM - OLI z 2.1 as before.
+- NIRv shade-darkness surface (pair_bins d_nirv, raw within-pair differences relative to sunlit pixels): ETM - OLI
+  +0.014..+0.019 at NIR < 0.05, +0.011 at 0.05-0.1, +0.007, +0.003, 0, -0.003 above 0.3, nearly independent of cos i
+  (a gain: ETM+ NIR a few % lower), ETM - TM -0.003..0, placebo within +-0.001. NDMI needs pair_bins.R rerun (d_ndmi,
+  d_swir1 added). Surfaces per index (`so$shade$var`), subtracted from step-1 departures and pair differences.
+- Timing form and band consistency (2026-12-14; inst/scripts/pairs/band_consistency.R, testdata/pairs808/bands):
+  the timing term is linear in degrees of sun elevation, the same at all latitudes. In-sample a sun-elevation
+  interaction is clear (NDVI g4 +0.0037 per 10 deg dsun per 10 deg higher mean sun, z 20: the effect ~2x at sun 20,
+  ~0 at 60) and an air-mass form fits too, but neither predicts held-out areas better (ETMd NDVI pair RMSE linear
+  0.0384, sun interaction 0.0386, air mass 0.0387; NDMI 0.0377 / 0.0377 / 0.0389; other combinations equal); the
+  low-sun ETMd pairs (< 25 deg) stay under-predicted in all forms (bias -0.010..-0.014). Kept linear.
+  Bands (log ratio A / B = relative gain; offsets at NDVI 0.5, clean air, OLI's timing; random-effects over areas):
+  ETM - OLI red +6.1 % (tau 4.6 %, Egger z -11), NIR -5.9 % (2.9 %, -11), SWIR1 +0.2 % (2.1 %, -4.8), brightness
+  (mean of red, NIR, SWIR1) -1.5 % (2.5 %, -9.7), NDVI -0.047 (0.011, +0.5); ETMd - OLI brightness -2.9 % (4.2 %,
+  -11), ETM - TM brightness -1.6 % (1.3 %, -2.1); placebo L8 - L9 tau 0.7-1.0 % (the method's floor; NDVI 0.002).
+  Per 10 deg sun elevation difference (ETMd pairs, the only ones with a wide range) brightness +4.9 %, red +6.5 %,
+  NIR +3.1 %, SWIR1 +7.1 % (lower sun, darker), NDVI -0.008. So brightness carries ~2.5-4 % between-area
+  uncertainty, strong precision dependence of the area estimates (Egger), and ~5 % per 10 deg sun sensitivity.
+- Relative change (2026-12-14, maintainer: within-landscape patterns across indices, beside the trends; R/relchange.R,
+  `relative_change()`, `relchange_diagnostics()`, `relchange_indices()`): per index y_ps = f_p(u_s) + m_s + delta_p(year) +
+  e: f_p the pixel's typical curve over its position in the window (P-spline k 8, pooled, robust); m_s scene terms
+  (intercept, slope term f_p' for the year's timing, and the sensors' level functions: piecewise linear in the typical
+  level, knots at level quantiles, per sensor x third of the window, relative to the most frequent sensor, identified from
+  shared years with level functions per season-year x third beside them, which are not removed); delta_p a random walk
+  over season-years with Student-t steps (nu 4) and robust years, by a vectorised Kalman / RTS smoother with IRLS; tau
+  and eta (year anomaly sd) by t-likelihood from lag 1-3 differences of well-observed years, tau floored at 0.5 x the
+  annual noise (the ML is ~0, dominated by stable pixels). No harmonisation: works for BITM (visible brightness), SWM
+  ((B02 + B03) / (B08 + B11)), RGR (log(B04 / B03), autumn colour without red-edge bands), all new in .ruska_indices
+  (group "diagnostic"). Default window 0.2-0.85 of the season window (colour 0.5-1): at the edges sparse TM years with
+  edge scenes all looked like episodes (relative position there depends on the year's timing at the pixel). Outputs
+  relchange_<var>.tif: per year _rel (smoothed, centred on the pixel's mean), _se, _n, _anom (year minus path); per
+  period (default 5 years) means and changes with z; break_z / _year / _step (largest smoothed step); episode_z /
+  _year / _size (largest one-year departure, years with >= 3 effective obs); all centred on the landscape's median pixel
+  per layer (the scene terms are robust but a greening patch of 9 % of a synthetic site shifted them by 0.008).
+  Synthetic (24 x 24, 2001-2020, TM/ETM/OLI with band gains, greening patch +40 % peak / decade, 40 % of birch defoliated
+  in 2012, drought 2009): patch change +0.08..+0.11 NDVI, all |z| > 2; other pixels |z| > 2 0-9 % (type-level drifts of
+  +-0.01 are within the type-correlated year noise); defoliated pixels' episodes |z| > 3 in 96-100 %, mostly 2012; the
+  drought year is an episode for many pixels (types differ: real relative change). Type shifts at sensor changes were
+  checked without gains: the same, so not from the sensor terms. Steps (persistent breaks) are rarely flagged: gradual
+  change goes to the period changes, one-year events to episodes. Per-scene level terms ("level") and per-sensor terms
+  without the year terms both absorbed the patch's change into the other heath pixels (-0.008); hence "sensor".
+  Kilpisjarvi Landsat (22 500 px, 7 indices, 4.9 min on one core): episodes 2004 (7-8 % of pixels, NDVI -0.13, 97 %
+  negative, in the greenest clusters 7 / 1: 37 / 15 %, again 2005; matches the timing of the mid-2000s geometrid
+  outbreaks in mountain birch, to be confirmed by the maintainer), NDMI 2013-2014 (4 %, birch clusters; first OLI
+  years, check) and 2021-2022 (2-3 %); no step spikes at sensor changes; total change correlates with the typical level
+  for NIRv / BITM (r 0.35 / 0.45) and with the pole-facing slope component for SWM (r -0.45: visible bands x terrain x
+  overpass time, suspect). Kilpisjarvi Sentinel-2 (2015-2026, 9 indices, 5.1 min): NDVI / NDMI episodes 2021-2022
+  (3-4 %), steps 2020-2021 NDMI 5 %; colour indices (PSRI, mARI, ARI) almost no significant relative change (their
+  year-to-year variation is landscape-wide, which this method removes by design; mARI / ARI eta large).
+- Global model refit on 994 areas (2026-12-14 evening; release `pair_cells_extra`: extra_run_1 / extra_run_2, 132 + 135
+  areas of which 87 are the same areas in both runs (g2_<id> / g3_<id>, same coordinates, nearly identical pairs;
+  run 2's kept), so 180 new areas: testdata/pairs994, merge.R; the 808 set's `db` is raw, the new runs' recentred
+  (`db_raw` kept): merged on the raw values). fit_global_prior.R (terrain terms) then fit_global_model.R; versions
+  via env RUSKA_PRIOR_VERSION / RUSKA_SHADE_VERSION. (1) The old 808-area table predicts the 180 new areas as well
+  as a model fitted on them (leave-area-out within them): pair RMSE NDVI ETM - OLI 0.0269 vs 0.0268, ETMd 0.0290 vs
+  0.0279, NIRv 0.0182 / 0.0177, NDMI 0.0301 / 0.0295 (pairs994/ext): the global model transfers to new areas.
+  (2) Offsets at NDVI 0.5 and the timing term barely moved (ETM -0.049 -> -0.050, ETMd -0.045, TM -0.078; dsun NDVI
+  -0.0074 -> -0.0077 per 10 deg). (3) High Arctic: per-area ETM+ - OLI NDVI -0.044 below 55, -0.045 55-68, -0.055 68-74,
+  -0.089 above 74 degrees (34 areas; sparse ones -0.10), which the linear latitude term missed (held-out bias above 70
+  degrees -0.009 NDVI, -0.005 NIRv, -0.006..-0.008 NDMI; with a hinge max(0, |lat| - 68) / 10: +-0.002..+0.005).
+  Now `offset_hlat` (+ v_hlat, c_*_hlat) in the meta-regression and sensor_priors(): NDVI ETM -0.012, ETMd -0.049, TM
+  -0.012 per 10 degrees beyond 68; joint CV slightly better everywhere (ETMd NDVI 0.0357 -> 0.0356). Svalbard (78 N)
+  prior at NDVI 0.5: ETM -0.052 -> -0.063, ETMd -0.049 -> -0.094, TM -0.085 -> -0.095 (still above the continuity
+  estimates -0.08..-0.12); Bylot ETMd -0.046 -> -0.068; Kilpisjarvi, Toolik, Pizol within 0.003. Table version
+  pairs994-joint-timing-hlat-2026-12-14. (4) NDMI shade surface from the new bins (d_ndmi; 180 areas): ETM+ - OLI
+  +0.04..+0.08 at NIR < 0.1 relative to bright pixels, little cos i dependence. (5) Timing form rechecked: linear
+  kept (ETMd NDVI pair RMSE 0.0371 linear, 0.0373 sun interaction, 0.0374 air mass); low-sun pairs (< 25 deg) only
+  1251 -> 1397, still under-predicted by ~0.012. band_consistency.R: RUSKA_TIMING_ONLY=1 and slimmed data (the
+  merged cells ran out of memory in 6 GB).
+- Night 2026-12-14/15 (maintainer: high-Arctic trends as robust as possible; testdata/ls/step6: step6.R, queue.sh,
+  compare.R, summary.R, compare_<site>.csv, summary.csv; previous trend outputs in <site>/ruska/v11_before):
+  - Timing form (inst/scripts/pairs/timing_form2.R, 994 areas): low-sun hinge on the timing term, capped sun
+    interaction and sun difference x season position all no better on held-out areas. The low-sun misfit (pairs below
+    25 deg sun, NDVI ETM+ - OLI -0.020) is also there where both scenes had the same sun: a sensor difference at low
+    sun, not timing. NDVI term lowsun x max(0, 30 - sun) / 10 per combination (ETM+ - OLI -0.0095, late ETM+ -0.0065,
+    ETM - TM +0.0015, placebo -0.0002): held-out bias below 25 deg -0.020 -> -0.013 (ETMd -0.012 -> -0.008), RMSE all
+    0.0303 -> 0.0300; NDMI -0.003 without gain, so NDVI only. In the table (`lowsun`, ETM -0.0096, ETMd -0.0059, TM
+    -0.0111), held fixed like the timing term: removed from step-1 departures and pair differences (sun_a / sun_b in
+    sensor_pair_data()), added in sensor_correction() by the scene's sun (so$scene_sun).
+  - High-Arctic hinge, leave-region-out of per-area fits (areas above 72 / 74 deg held out): NDVI ETM+ - OLI bias
+    -0.023 linear -> -0.006 / +0.001 hinge; NIRv / NDMI the hinge overshot (+0.009..+0.017 vs -0.005..-0.007 linear);
+    ETM - TM worse with it; late ETM+ has no pairs above 72 deg. So (fit_global_model.R meta_hinge()): free hinge for
+    NDVI ETM+ only (-0.0109 per 10 deg beyond 68), shared by late ETM+ and TM; none for NIRv / NDMI. Joint CV NDVI ETM -
+    OLI 0.03022 -> 0.03002. Fitted pair differences above 74 deg (32 areas): bias -0.0013 NDVI (sparse areas +0.002).
+    Table version pairs994-joint-timing-hlat-lowsun-2026-12-14.
+  - Reruns (1 worker, ~50-60 min per site) and trend vs relative change (compare.R: per pixel the trend's deviation
+    from the landscape median vs the weighted slope of the yearly relative positions; within-cluster correlation;
+    association with typical NDVI and with the pole-facing slope component). NDVI, full period / 1999-2026: pixel r
+    Bylot 0.90 / 0.90, Toolik 0.74 / 0.81, Kilpisjarvi 0.54 / 0.75, Svalbard 0.60 / 0.70, Togiak 0.72 / 0.57, Cairngorms
+    0.71 / 0.68; within clusters 0.55-0.94; sign agreement of large deviations 91-100 %. Correlation with typical NDVI
+    (trend / relative): Kilpisjarvi +0.70 / 0.00 (1999-2026 trend +0.03): the greenness gradient of the full-period
+    trend is from the TM era / its correction, not real; Svalbard +0.38 / -0.12, Toolik +0.20 / 0.00 likewise weaker;
+    Togiak -0.71 / -0.48, Bylot -0.24 / -0.44, Cairngorms -0.19 / -0.48: negative in both, likely real. Pole-facing
+    slope (within clusters, NDVI per decade per unit): Svalbard +0.015 / +0.017, Bylot +0.009 / +0.014 agree; relative
+    change +0.001..+0.017 at all sites. Median peak trends (v11 -> now): Svalbard 0.038 -> 0.033 (mean 0.037; ETM
+    offsets prior-only, ETM -0.061 + lowsun; residual ETM - OLI in its one shared year still -0.058; within-era trends
+    0.008-0.014, n.s.), Bylot 0.015, Toolik 0.017 -> 0.018, Kilpisjarvi 0.0075 -> 0.0078, Togiak -0.006 -> -0.007,
+    Cairngorms 0.014 -> 0.012. Svalbard level trends stay flagged (no local pairs, one shared year).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

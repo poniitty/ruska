@@ -288,12 +288,13 @@ chol_band_solve_multi <- function(L, b) {
 # Sunlit vegetation is never that dark in the near infrared. `screen_args$dark_nir` (default 0.03): B08
 # below it drops the observation; `screen_args$dark_vis` (default 0.01): for the colour indices, also
 # B03, B05 (mARI, ARI) or B06 (PSRI) below it. 0 switches either off.
-model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis")
+model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis", "shade_ci", "shade_weight")
 
 # Internal: the settings of the model-stage observation rules (low sun, darkness) from screen_args
 model_rules <- function(screen_args) {
   g <- function(n, d) if (is.null(screen_args[[n]])) d else screen_args[[n]]
-  list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01))
+  list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01),
+       shade_ci = g("shade_ci", 0.2), shade_weight = g("shade_weight", 0.5))
 }
 
 # Internal: the bands the model-stage observation rules need for these variables
@@ -351,10 +352,11 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
   out <- list(cols = cols, npix = npix, cl = as.integer(cl), bv = bv, static = static)
   if (length(cols) == 0) return(out)
   w <- w[, cols, drop = FALSE]
-  rb <- union(index_bands(vars), rule_bands(rules, vars))
+  rb <- union(union(index_bands(vars), rule_bands(rules, vars)), "B08")
   refl <- read_cube(cube, row = row, nrows = nrows, bands = rb, qa = FALSE)$refl
   if (length(cols) < ns) for (b in names(refl)) refl[[b]] <- refl[[b]][, cols, drop = FALSE]
   w[rule_drop(refl, cube$scenes$sun_elevation[cols], rules, vars)] <- 0
+  nir_obs <- refl$B08
   refl <- refl[intersect(names(refl), index_bands(vars))]
   ind <- calc_indices(refl, vars)
   rm(refl)
@@ -378,13 +380,21 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
     sens <- sensor_class(cube$scenes)[cols]
     il <- illum_covariates(cube, row, nrows, cols)
-    if (!isTRUE(so$terrain)) il$dcosi <- NULL
+    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ddark <- NULL
+    il$nir <- nir_obs
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
+    # deep shade (sun incidence on the slope cos i < shade_ci): pair differences are ~40 % noisier there and
+    # carry the largest sensor correction (781-area pairs), so these observations count less
+    if (!is.null(il$ci) && rules$shade_weight < 1) {
+      dark <- is.finite(il$ci) & il$ci < rules$shade_ci
+      w[dark] <- w[dark] * rules$shade_weight
+    }
     rm(lev, il)
   }
+  rm(nir_obs)
   for (v in vars) z[[v]][w == 0] <- 0
   # static pixels (class 1: bare ground) take no part in the models; their observations are kept aside
   # for the level metrics of fit_pixels()
@@ -513,7 +523,8 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param general Clusters fitted in the flexible ("general") mode (any curve shape): `NULL` (none, the
 #'   default), `"fit"` (the clusters where the flexible alternative predicted held-out scenes better, from
 #'   `tune_smoothing(compare_modes = TRUE)`; recommended), `"diagnosis"` (the clusters that
-#'   [diagnose_site()] marked flexible, from diagnosis.rds) or cluster
+#'   [diagnose_site()] marked flexible, from diagnosis.rds), `"weak"` (clusters in which most pixels are
+#'   weakly seasonal: class 2 of class.tif, relative NDVI amplitude below 0.2) or cluster
 #'   numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
 #'   constraint and with smoothness `typ_lambda_general`, and additive level anomalies; the other
 #'   clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.
@@ -566,7 +577,10 @@ limit_gdal_cache <- function(mb = 256) {
 #'   colour curves dive at the end of the season. `dark_nir` (default 0.03) and `dark_vis` (default
 #'   0.01): observations darker than this in the near infrared (B08), or for the colour indices in the
 #'   bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ratio indices are
-#'   unstable); 0 switches either off.
+#'   unstable); 0 switches either off. `shade_ci` (default 0.2) and `shade_weight` (default 0.5): in
+#'   multi-sensor cubes with terrain, observations whose sun incidence on the slope (cos i) is below
+#'   shade_ci get their weight multiplied by shade_weight (deep shade: noisier, largest sensor
+#'   correction); 1 switches it off.
 #' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.
@@ -2488,6 +2502,18 @@ general_clusters <- function(cube, general, ncl) {
     if (!file.exists(f)) stop("general = \"diagnosis\" needs diagnose_site() first", call. = FALSE)
     dg <- readRDS(f)$clusters
     general <- dg$cluster[dg$mode %in% c("flexible", "general")]
+  } else if (identical(general, "weak")) {
+    # clusters in which most pixels are weakly seasonal (class 2 of class.tif: relative NDVI amplitude
+    # below 0.2): no timing for the whole cluster
+    cf <- file.path(cube$dir, "class.tif")
+    kf <- file.path(cube$dir, "cluster.tif")
+    if (!file.exists(cf) || !file.exists(kf)) stop("general = \"weak\" needs cluster_pixels() first", call. = FALSE)
+    cls <- terra::values(terra::rast(cf)[[1]])[, 1]
+    clu <- terra::values(terra::rast(kf)[[1]])[, 1]
+    ok <- !is.na(clu) & clu >= 1 & cls %in% c(2, 3)
+    shr <- tapply(cls[ok] == 2, clu[ok], mean)
+    general <- as.integer(names(shr)[shr > 0.5])
+    if (length(general)) message("Weakly seasonal clusters (flexible mode): ", paste(general, collapse = ", "))
   }
   general <- as.integer(general)
   gen[general[general >= 1 & general <= ncl]] <- TRUE

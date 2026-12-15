@@ -59,7 +59,8 @@ sensor_pairs <- function(cube, vars = c("ndvi", "nirv"), max_days = 1, min_pixel
   basef <- function(v) predict_baseline(bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE], sc$doy[cols])
   lev <- basef("ndvi")
   il <- illum_covariates(cube, 1, cube$meta$nrow, cols)
-  if (!isTRUE(so$terrain)) il$dcosi <- NULL
+  if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ddark <- NULL
+  il$nir <- refl$B08
   wm <- read_water_mask(cube, 1, cube$meta$nrow)
   if (!is.null(wm)) keep[wm, ] <- FALSE
   out <- list()

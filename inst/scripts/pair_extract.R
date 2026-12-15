@@ -34,6 +34,22 @@ band_map <- list(
 clear_codes <- c(5440L, 21824L)
 bands <- names(band_map$TM)
 
+# Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
+# plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
+# and worker_setup() where ruska is installed, else thread variables set to 1 for the workers.
+script_plan <- function(workers) {
+  if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
+  envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1",
+            OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+  future::plan(future::multisession, workers = workers, rscript_envs = envs)
+  function() future::plan(future::sequential)
+}
+worker_init <- function() {
+  if (requireNamespace("ruska", quietly = TRUE)) try(ruska:::worker_setup(), silent = TRUE)
+  invisible(NULL)
+}
+
+
 # Sensor classes as in ruska: ETM+ from 2020 (orbit drift) separately; L8 and L9 kept apart (placebo pair)
 sensor_class <- function(satid, date) {
   out <- rep(NA_character_, length(satid))
@@ -74,7 +90,8 @@ pilot_areas <- function(study_areas, n = 30,
 # before; if the area has none, dem10.tif (10 m) in the same folder is averaged to a 30 m grid aligned
 # with the Landsat template (extended by `margin` cells so that slope and aspect are defined at the edges)
 # before slope and aspect are computed, so they describe 30 m terrain like ALOSDEM's.
-area_terrain <- function(areaid, tmpl, margin = 3) {
+# dem10.tif holds centimetres (Allas areas: values up to 571700 in the Himalaya), hence dem10_scale 0.01.
+area_terrain <- function(areaid, tmpl, margin = 3, dem10_scale = 0.01) {
   f_alos <- paste0(dem_dir, areaid, "/ALOSDEM.tif")
   dem <- tryCatch(rast(f_alos), error = function(e) NULL)
   if (!is.null(dem)) {
@@ -84,6 +101,7 @@ area_terrain <- function(areaid, tmpl, margin = 3) {
   f10 <- paste0(dem_dir, areaid, "/dem10.tif")
   dem10 <- tryCatch(rast(f10), error = function(e) NULL)
   if (is.null(dem10)) stop("no ALOSDEM.tif or dem10.tif for ", areaid)
+  dem10 <- dem10 * dem10_scale
   big <- extend(rast(tmpl), margin)                     # 30 m grid aligned with the Landsat pixels
   dem30 <- if (same.crs(dem10, big)) {
     resample(crop(dem10, ext(big), snap = "out"), big, method = "average")
@@ -217,11 +235,11 @@ run_pair_extract <- function(areas, study_areas, out_dir = "pairs", workers = 1,
   one <- function(a) tryCatch(extract_area(a, xy[a, 1:2], out_dir, ...),
                               error = function(e) data.frame(area = a, status = conditionMessage(e)))
   if (workers > 1) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
-    res <- future.apply::future_lapply(areas, one, future.seed = TRUE,
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
+    res <- future.apply::future_lapply(areas, function(a, ...) { worker_init(); one(a) }, future.seed = TRUE,
                                        future.globals = structure(TRUE, add = c("extract_area", "select_pairs",
-                                         "read_scene", "scene_values", "sensor_class", "sun_position", "area_terrain",
+                                         "read_scene", "scene_values", "sensor_class", "sun_position", "area_terrain", "worker_init",
                                          "band_map", "clear_codes", "bands", "landsat_dir", "dem_dir")),
                                        future.packages = c("terra", "aws.s3"))
   } else {

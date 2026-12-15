@@ -8,6 +8,8 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   cube <- suppressMessages(build_cube("synthetic_ls", b))
   suppressMessages(screen_cube(cube))
   suppressMessages(cluster_pixels(cube, n_clusters = 3, min_kept = 5))
+  # simulated sensors have no real-world differences: the wide literature prior
+  suppressMessages(sensor_offsets(cube, priors = sensor_priors(source = "literature")))
   suppressMessages(cluster_priors(cube))
   expect_true(file.exists(file.path(cube$dir, "sensors.rds")))
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10))
@@ -43,6 +45,23 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   v2 <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
   expect_gt(mean(is.finite(v2[ok, "peak_trend"])), 0.9)
   expect_gt(stats::median(v2[ok, "peak_trend_se"], na.rm = TRUE), stats::median(v[ok, "peak_trend_se"]))
+  # within-era trends: one sensor's observations, its own years
+  suppressMessages(fit_era_trends(cube, eras = list(ETM = c("ETM", "ETMd"), OLI = "OLI"), min_years = 5,
+                                  vars = "ndvi", n_draws = 6))
+  eo <- readRDS(file.path(cube$dir, "trends_era_OLI.rds"))
+  expect_equal(eo$sensors_used, "OLI")
+  expect_gte(eo$year_range[1], 2013)
+  ve <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_era_OLI.tif")))
+  expect_gt(mean(is.finite(ve[ok, "peak_trend"])), 0.9)
+  expect_gt(mean(ve[ok, "peak_trend"]), 0)
+  # sensitivity to the harmonisation on a pixel subset: nothing of the main run overwritten
+  m0 <- file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime
+  sens <- suppressMessages(trend_sensitivity(cube, pixels = 100, prior_pixels = 400))
+  expect_true(all(c("main", "variant", "diff", "r") %in% names(sens)))
+  expect_equal(file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime, m0)
+  vs <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_global.tif")))
+  expect_gt(mean(is.na(vs[, "peak_trend"])), 0.5)                     # only the sampled rows
+  expect_gt(sum(is.finite(vs[, "peak_trend"])), 40)
 })
 
 test_that("non-timing indices take the timing variable's information for their cluster trends", {

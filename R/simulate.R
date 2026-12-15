@@ -193,7 +193,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   green-up 20 % faster or slower). The factors are in `truth$years` (`spring_rate`, `autumn_rate`).
 #' @param trends Optional long-term linear trends (per decade, centred on the middle year), as a list with
 #'   any of `gmax` (relative change of peak greenness), `spring` and `autumn` (days), each c(mean, sd):
-#'   pixel values are mean + sd x a smooth random field. Saved in the truth's pixels as tr_gmax, tr_spring,
+#'   pixel values are mean + sd x a smooth random field (or a vector of per-pixel values, in row order). Saved in the truth's pixels as tr_gmax, tr_spring,
 #'   tr_autumn. Default NULL (none), so other sites are unchanged.
 #' @param dates Optional acquisition dates (default NULL: random, one every `revisit` days on average), e.g.
 #'   the scene dates of a real site, to replay its sampling; dates outside `years` or with the sun below 3
@@ -263,6 +263,7 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
     tr <- function(nm) {
       x <- trends[[nm]]
       if (is.null(x)) return(rep(0, n))
+      if (length(x) == n) return(x)                     # given per pixel (e.g. a slope-aspect pattern)
       x[1] + (if (length(x) > 1) x[2] else 0) * as.vector(t(sim_field(nrow, ncol, scale = 4)))
     }
     pixels$tr_gmax <- tr("gmax")

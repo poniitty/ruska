@@ -9,7 +9,7 @@ sensor_offsets(
   vars = NULL,
   reference = "OLI",
   n_rows = 40,
-  priors = sensor_priors(),
+  priors = NULL,
   rw_scale = 1,
   shape = c("season", "sun", "none"),
   illumination = TRUE,
@@ -17,6 +17,9 @@ sensor_offsets(
   pairs = c("auto", "none"),
   pair_days = 3,
   min_pairs = 8,
+  terrain_terms = NULL,
+  shade = c("surface", "none"),
+  max_obs = 8e+05,
   ...
 )
 }
@@ -29,7 +32,8 @@ sensor_offsets(
 
 \item{n_rows}{Number of evenly spaced rows to use (default 40).}
 
-\item{priors}{Prior means and standard deviations of the sensor terms (default \code{\link[=sensor_priors]{sensor_priors()}}).}
+\item{priors}{Prior means and standard deviations of the sensor terms (default \code{\link[=sensor_priors]{sensor_priors()}} of the
+cube: the global pair-based prior at the site's greenness and latitude).}
 
 \item{rw_scale}{Random-walk flexibility of the cluster trends in step 2, as the standard deviation of
 the yearly second differences relative to the year-anomaly standard deviation (default 1; smaller
@@ -55,11 +59,21 @@ and mid season). "none": windows only. Only with \code{shape = "season"}.}
 \item{pair_days, min_pairs}{Largest days between the scenes of a pair (default 3) and fewest pairs per
 sensor combination (default 8).}
 
+\item{terrain_terms}{Sensor-specific cos i terms: "linear" (cillum), "all" (cillum + deep-shade hinge
+cdark), "none"; default "none" with the shade surface, "linear" without.}
+
+\item{shade}{"surface" (default): the global shade-darkness surface of NDVI (\code{\link[=shade_surface]{shade_surface()}}) is part of
+the correction; "none".}
+
+\item{max_obs}{Most observations read for the estimation (memory: ~2 kB each; default 8e5).}
+
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from
 the shared windows of step 1 where a sensor shares at least \code{min_overlap_years} (3) season-years with
 the others, else from step 2; "trend": always step 2; "overlap": always step 1), \code{bin_days},
-\code{shape_z}. In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
+\code{shape_z}, \code{continuity} ("diagnostic", default: an offset that only trend continuity could identify,
+i.e. without enough shared years or pairs, stays at the prior, and the continuity estimate is reported
+as continuity_offset / continuity_z; "update": it moves the offset, as before). In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
 under-estimated the TM offset by 0.02 NDVI, the shared windows by 0.005.}
 }
 \value{

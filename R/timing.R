@@ -318,7 +318,7 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
   # pixels of clusters in the general mode: no timing shifts (own shifts fixed at 0), no shape constraint
   # on the typical curve, additive level, and their data weighted up against the smoothness and shrinkage
   # of their season-year curves (general_weight), so that the observations lead
-  gpx <- general_pixels(priors, d$cl)
+  gpx <- general_pixels(priors, d$cl, d$weak)
   nu <- ifelse(gpx, 1e4, 1 / own_sd^2)
   gw <- vapply(vars, function(v) general_weight_of(general_weight, v), numeric(1))
   if (!any(gpx)) gw[] <- 1
@@ -431,14 +431,16 @@ pm_fit_timing <- function(d, priors, axis, ss, doy_all, Xy, jy, pen, rho, typ = 
           K <- list(Tq, P, q * hs * TT, q * (1 - hs) * TT, u_t * TT / sc, TT / sc)
           for (kk in seq_along(K)) K[[kk]][!is.finite(K[[kk]])] <- 0
           tp <- if (is.list(trend$prec)) trend$prec[[v]] else trend$prec
-          prec <- cbind(rho_tau, rho, ifelse(gpx, 1e6, tp[["sp"]]), ifelse(gpx, 1e6, tp[["au"]]),
+          # weak pixels of seasonal clusters do not follow their cluster's shifts (tau 0)
+          wk_t <- if (is.null(d$weak)) rep(FALSE, npix) else d$weak
+          prec <- cbind(ifelse(wk_t, 1e6, rho_tau), rho, ifelse(gpx, 1e6, tp[["sp"]]), ifelse(gpx, 1e6, tp[["au"]]),
                         if (amp) tp[["amp"]] else 1e6, tp[["lev"]])
           prec <- matrix(prec, npix, 6)
           # prior means of the trend coefficients: 0 (deviations from the cluster trend) or the landscape
           # trend (detrended priors: the pixel's total trend)
           tm <- if (!is.null(trend$mean0)) trend$mean0[[v]] else NULL
           if (is.null(tm)) tm <- c(sp = 0, au = 0, amp = 0, lev = 0)
-          mean0 <- cbind(1, 1, ifelse(gpx, 0, tm[["sp"]]), ifelse(gpx, 0, tm[["au"]]),
+          mean0 <- cbind(ifelse(wk_t, 0, 1), 1, ifelse(gpx, 0, tm[["sp"]]), ifelse(gpx, 0, tm[["au"]]),
                          if (amp) tm[["amp"]] else 0, tm[["lev"]])
           mean0 <- matrix(mean0, npix, 6)
           ts <- trend_gn_step(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0)
@@ -1385,10 +1387,12 @@ metric_uncertainty <- function(v, p, U, d, priors, settings, sg, Xg, Dg, hs_g, p
 }
 
 # Internal: which pixels (by cluster, 0 = unclustered) are in clusters fitted in the general mode
-general_pixels <- function(priors, cl) {
+general_pixels <- function(priors, cl, weak = NULL) {
   g <- priors$general
-  if (is.null(g) || !any(g)) return(rep(FALSE, length(cl)))
-  c(FALSE, g)[cl + 1]
+  out <- if (is.null(g) || !any(g)) rep(FALSE, length(cl)) else c(FALSE, g)[cl + 1]
+  # weakly seasonal pixels (fit_trends(weak_mode = TRUE)) are fitted like general-mode ones
+  if (!is.null(weak) && length(weak) == length(out)) out <- out | weak
+  out
 }
 
 # Internal: lambda of the typical curves per pixel (general-mode pixels: typ$lambda_general)

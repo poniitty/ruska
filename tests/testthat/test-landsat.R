@@ -70,7 +70,11 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   cb <- suppressMessages(build_cube("synthetic_ls", b2))
   suppressMessages(screen_cube(cb, workers = 1))
   suppressMessages(cluster_pixels(cb, n_clusters = 3, min_kept = 5))
-  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi"))
+  # the synthetic sensors have no real-world differences: the wide literature prior, so the test is of the
+  # estimator (the global pair prior would pull TM towards -0.07)
+  # (and no shade-darkness surface, which describes real sensors too)
+  so <- suppressMessages(sensor_offsets(cb, vars = "ndvi", priors = sensor_priors(source = "literature"),
+                                        shade = "none"))
   expect_s3_class(so, "ruska_sensors")
   etm <- so$coef[so$coef$sensor == "ETM", ]
   tm <- so$coef[so$coef$sensor == "TM", ]
@@ -88,6 +92,86 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   expect_s3_class(rb, "ruska_sensor_check")
   expect_true(all(c("empirical_sd", "ratio") %in% names(rb$split)))
   expect_true(all(c("early", "middle", "late") %in% rb$season$third))
+})
+
+test_that("the global sensor prior gives site-specific means and widths", {
+  g <- sensor_priors()
+  etm <- g[g$var == "ndvi" & g$sensor == "ETM", ]
+  tm <- g[g$var == "ndvi" & g$sensor == "TM", ]
+  expect_lt(etm$offset, -0.03)
+  expect_lt(tm$offset, etm$offset)
+  expect_gt(etm$offset_sd, etm$tau)                       # tau + prediction + source uncertainty
+  expect_lt(etm$offset_sd, 0.03)
+  expect_true(all(c("haze", "blue0") %in% names(g)))
+  expect_true("default" %in% g$sensor)
+  lit <- sensor_priors(source = "literature")
+  expect_equal(lit$offset_sd[1], 0.05)
+})
+
+test_that("the pair fit removes haze and evaluates the offset in clean air", {
+  set.seed(1)
+  np <- 30
+  pd <- do.call(rbind, lapply(seq_len(np), function(k) {
+    n <- 400
+    lev <- runif(n, 0.1, 0.8)
+    haze <- rnorm(1, 0, 0.012) + rnorm(n, 0, 0.004)        # scene-wide haze of one scene + local variation
+    db <- 0.006 + haze                                     # ETM+ bluer than OLI in clean air, plus haze
+    d <- -0.045 + 0.1 * (lev - 0.5)^2 - 2 * haze + rnorm(1, 0, 0.004) + rnorm(n, 0, 0.02)
+    data.frame(pair = k, sensor_a = "ETM", sensor_b = "OLI", level = lev, u = runif(1, -1, 1), db = db, ndvi = d)
+  }))
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETM", offset = 0, slope = 0, curv = 0, shape1 = 0, shape2 = 0))
+  po <- ruska:::pair_offsets(pd, so, "ndvi", priors = sensor_priors(source = "literature"))
+  expect_lt(abs(po$offset - (-0.045)), 0.006)
+  expect_lt(abs(po$haze - (-2)), 0.4)
+  expect_true(is.finite(po$prior_z))
+  # without the blue difference the scene haze stays in the offset's noise but the clean-air reference is lost
+  pd0 <- pd
+  pd0$db <- NULL
+  po0 <- ruska:::pair_offsets(pd0, so, "ndvi", priors = sensor_priors(source = "literature"))
+  expect_gt(po0$pair_offset_se, po$pair_offset_se)
+})
+
+test_that("few pairs move the offset less from the prior", {
+  set.seed(2)
+  mk <- function(np) do.call(rbind, lapply(seq_len(np), function(k) {
+    n <- 300
+    lev <- runif(n, 0.1, 0.8)
+    data.frame(pair = k, sensor_a = "ETM", sensor_b = "OLI", level = lev, u = runif(1, -1, 1), db = 0.006,
+               ndvi = -0.010 + rnorm(1, 0, 0.03) + rnorm(n, 0, 0.02))      # true offset far from the prior
+  }))
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETM", offset = 0, slope = 0, curv = 0, shape1 = 0, shape2 = 0))
+  pri <- sensor_priors()                                                     # global: ETM about -0.047
+  few <- ruska:::pair_offsets(mk(8), so, "ndvi", priors = pri)
+  many <- ruska:::pair_offsets(mk(80), so, "ndvi", priors = pri)
+  expect_gt(few$offset_sd, many$offset_sd)
+  pm <- pri$offset[pri$var == "ndvi" & pri$sensor == "ETM"]
+  # the share of the way from the prior to the pairs' own estimate
+  share <- function(po) (po$offset - pm) / (po$pair_offset - pm)
+  expect_lt(share(few), share(many))
+  expect_gt(share(many), 0.6)
+})
+
+test_that("the late ETM+ drift and the season shape enter the per-observation correction", {
+  so <- list(coef = data.frame(var = "ndvi", sensor = "ETMd", offset = -0.04, slope = 0, curv = 0, shape1 = 0,
+                               shape2 = -0.012, drift = 0.004),
+             illum = data.frame(var = "ndvi", dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0),
+             shape = "season", season_u = c(-1, 0, 1, 0),
+             scene_time = c(2021.5, 2021.5, 2021.5, 2023.5))
+  il <- list(dsun = rep(0, 4), sec = rep(0, 4))
+  off <- ruska:::sensor_correction(so, "ndvi", rep("ETMd", 4), matrix(0.5, 1, 4), il)
+  expect_equal(off[1, 2], -0.04 + 0.012 / 3)                 # mid-season: smallest offset
+  expect_lt(off[1, 1], off[1, 2])                            # early and late larger
+  expect_equal(off[1, 4] - off[1, 2], 0.008)                 # two years of drift
+  g <- sensor_priors()
+  expect_lt(g$shape2[g$var == "ndvi" & g$sensor == "ETM"], 0)
+  # the late-ETM+ drift is carried by the acquisition-timing term (lower sun, higher NDVI) since 2026-12-14
+  expect_lt(g$dsun[g$var == "ndvi" & g$sensor == "ETMd"], 0)
+  # and ETM+ reads lower than OLI at low sun (global table, 994 areas)
+  expect_lt(g$lowsun[g$var == "ndvi" & g$sensor == "ETM"], 0)
+  so$scene_sun <- c(40, 40, 15, 40)
+  so$coef$lowsun <- -0.01
+  off2 <- ruska:::sensor_correction(so, "ndvi", rep("ETMd", 4), matrix(0.5, 1, 4), il)
+  expect_equal(off2[1, 3] - off[1, 3], -0.015)
 })
 
 test_that("Landsat 7 scenes from 2020 form their own sensor class", {

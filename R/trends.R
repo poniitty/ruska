@@ -67,7 +67,23 @@
 #'   observations and the cluster years outside it take no part in the trends (the typical curves and
 #'   priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
 #'   are not identified (placebo checks of [sensor_robustness()]) can be left out.
+#' @param sensors Optional sensor classes whose observations alone are used (e.g. "OLI", or c("ETM",
+#'   "ETMd")): a within-era trend, see [fit_era_trends()]. The period defaults to the season-years in
+#'   which these sensors observed; the sensor correction is still applied (its offsets cancel within one
+#'   sensor, its overpass-time, low-sun and darkness terms do not), and the offset uncertainty enters the
+#'   standard errors only through the shares of the sensors kept (ETM vs ETMd).
+#' @param weak_mode Pixels whose relative NDVI amplitude is below `min_rel_amp` (weakly or irregularly
+#'   seasonal) are fitted without timing (default TRUE): no cluster or own shifts, no timing trends, no
+#'   one-peak shape constraint and an additive level, as in the flexible mode of [cluster_priors()]
+#'   (`general = "weak"` does the same for whole clusters already in the priors). Their level, mean, median,
+#'   peak and amplitude trends are kept.
 #' @param memmax,max_cells,workers Memory per worker (GB), block size override and parallel workers.
+#' @param pixels Optional: fit only evenly spaced rows holding about this many pixels (sensitivity runs; the
+#'   other pixels are NA).
+#' @param priors_file,suffix The priors to use (default priors.rds) and a suffix for the output files
+#'   (trend_<var><suffix>.tif, trends<suffix>.rds), so that alternative runs do not overwrite the main one.
+#'   With a cube whose `sensor_file` is set, the observations are harmonised with that sensor table (see
+#'   [trend_sensitivity()]).
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
@@ -75,9 +91,10 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
-                       memmax = 2, max_cells = NULL, workers = 1) {
+                       sensors = NULL, weak_mode = TRUE, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
+                       suffix = "") {
   cube <- open_cube(cube)
-  pf <- file.path(cube$dir, "priors.rds")
+  pf <- file.path(cube$dir, priors_file)
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
   priors <- readRDS(pf)
   if (is.null(priors$timing)) stop("fit_trends() needs priors with timing", call. = FALSE)
@@ -90,6 +107,16 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   k <- priors$k
   years <- axis$years
   ny <- length(years)
+  keep_sensor <- NULL
+  if (!is.null(sensors)) {
+    sc_cls <- sensor_class(cube$scenes)
+    keep_sensor <- sc_cls %in% sensors
+    if (!any(keep_sensor)) stop("No scenes of sensor(s) ", paste(sensors, collapse = ", "), call. = FALSE)
+    if (is.null(year_range)) {
+      inw <- axis$s >= axis$window[1] & axis$s <= axis$window[2]
+      year_range <- range(axis$season_year[keep_sensor & inw])
+    }
+  }
   if (is.null(t0)) t0 <- if (is.null(year_range)) mean(range(years)) else mean(year_range)
   if (is.null(lambda)) {
     sf <- file.path(cube$dir, "smoothing.rds")
@@ -114,12 +141,13 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     trend$mean0 <- lapply(stats::setNames(vars, vars), function(v) landscape_mean0(ctr[[v]], v %in% priors$amplitude))
     trend$mean0_se <- lapply(stats::setNames(vars, vars), function(v) landscape_mean0(ctr[[v]], v %in% priors$amplitude, se = TRUE))
   }
-  sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0, inyr)
+  sens_unc <- sensor_trend_sensitivity(cube, priors, vars, t0, inyr, sensors)
   lnames <- trend_layer_names()
   memmax <- check_memmax(memmax, workers)
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
                    min_rel_amp = min_rel_amp, year_range = year_range, cluster_trend = cluster_trend,
+                   keep_sensor = keep_sensor, weak_mode = weak_mode,
                    year_weight = year_weight, year_weight_cap = year_weight_cap)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
@@ -157,17 +185,25 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     }
   }
   prior_sd <- lapply(trend$prec, function(x) 1 / sqrt(x))
-  blocks <- pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
-  files <- file.path(cube$dir, paste0("trend_", vars, ".tif"))
+  subset <- !is.null(pixels)
+  blocks <- if (subset) data.frame(row = pilot_rows(cube, pixels), nrows = 1L) else
+    pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
+  files <- file.path(cube$dir, paste0("trend_", vars, suffix, ".tif"))
   tmpl <- terra::rast(file.path(cube$dir, "baseline.tif"))[[1]]
-  outs <- lapply(files, function(f) {
-    r <- terra::rast(tmpl, nlyrs = length(lnames))
-    names(r) <- lnames
-    terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL"))
-    r
-  })
-  names(outs) <- vars
-  on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
+  nc <- cube$meta$ncol
+  if (subset) {
+    # a sample of evenly spaced rows (sensitivity runs): results collected and written at the end, NA elsewhere
+    acc <- lapply(stats::setNames(vars, vars), function(v) matrix(NA_real_, terra::ncell(tmpl), length(lnames)))
+  } else {
+    outs <- lapply(files, function(f) {
+      r <- terra::rast(tmpl, nlyrs = length(lnames))
+      names(r) <- lnames
+      terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL"))
+      r
+    })
+    names(outs) <- vars
+    on.exit(for (r in outs) try(terra::writeStop(r), silent = TRUE), add = TRUE)
+  }
   old_cache <- limit_gdal_cache()
   on.exit(terra::gdalCache(old_cache), add = TRUE)
   message("Trend models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
@@ -185,7 +221,9 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       for (v in vars) {
         m <- res[[i]][[v]]
         if (!is.null(wm) && any(wm)) m[wm, ] <- NA
-        terra::writeValues(outs[[v]], m, blocks$row[b], blocks$nrows[b])
+        if (subset) {
+          acc[[v]][(blocks$row[b] - 1) * nc + seq_len(blocks$nrows[b] * nc), ] <- m
+        } else terra::writeValues(outs[[v]], m, blocks$row[b], blocks$nrows[b])
       }
     }
     el <- as.numeric(difftime(Sys.time(), t_start, units = "secs"))
@@ -193,10 +231,19 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     message(sprintf("  %d of %d blocks done (%s%s)", done, nrow(blocks), format_minutes(el / 60),
                     if (done < nrow(blocks)) paste0(", about ", format_minutes(el / 60 / done * (nrow(blocks) - done)), " left") else ""))
   }
-  for (v in vars) terra::writeStop(outs[[v]])
+  if (subset) {
+    for (v in vars) {
+      r <- terra::rast(tmpl, nlyrs = length(lnames))
+      terra::values(r) <- acc[[v]]
+      names(r) <- lnames
+      terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
+    }
+  } else for (v in vars) terra::writeStop(outs[[v]])
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
-               sensors = sensor_table(cube), created = Sys.time()), file.path(cube$dir, "trends.rds"))
+               sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
+               sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
+               created = Sys.time()), file.path(cube$dir, paste0("trends", suffix, ".rds")))
   message("Trends written: ", paste(basename(files), collapse = ", "))
   invisible(files)
 }
@@ -356,7 +403,7 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
 # cluster_trends()) of each sensor's share of the season-year's kept in-window observations. Returns, per
 # variable, list(h = cluster x sensor matrix, sd = offset standard deviations incl. the sun term at the
 # sensor's mean sun), or NULL for single-sensor cubes.
-sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL) {
+sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL, sensors = NULL) {
   so <- sensor_table(cube)
   if (is.null(so) || is.null(so$coef$offset_sd)) return(NULL)
   ax <- priors$axis
@@ -367,6 +414,7 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL) {
   nk[!is.finite(nk)] <- 0
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
   nk[!inwin] <- 0
+  if (!is.null(sensors)) nk[!sens %in% sensors] <- 0
   years <- ax$years
   tt <- (years - t0) / 10
   il <- illum_covariates(cube, 1, 1, seq_len(nrow(sc)))
@@ -422,6 +470,17 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     d$w[, out_yr] <- 0
     for (v in names(d$z)) d$z[[v]][, out_yr] <- 0
   }
+  if (!is.null(settings$keep_sensor) && length(d$cols)) {
+    # within-era trends: only the observations of the chosen sensors
+    out_s <- !settings$keep_sensor[d$cols]
+    d$w[, out_s] <- 0
+    for (v in names(d$z)) d$z[[v]][, out_s] <- 0
+  }
+  if (isTRUE(settings$weak_mode) && !is.null(settings$min_rel_amp) && settings$min_rel_amp > 0) {
+    # weakly or irregularly seasonal pixels: fitted without timing (see general_pixels())
+    rel0 <- ndvi_rel_amp(d$bv, ss, priors$axis, seq(priors$axis$window[1], priors$axis$window[2], by = 1))
+    d$weak <- !is.na(rel0) & rel0 < settings$min_rel_amp
+  }
   if (isTRUE(settings$year_weight) && length(d$cols)) {
     # equal weight per season-year: a pixel's observations in a year are weighted by (its mean number of
     # kept observations per observed year) / (that year's number), bounded by year_weight_cap, so that the
@@ -465,7 +524,7 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
   if (isTRUE(settings$pilot)) {
     # pilot fits for the prior widths: posterior means and effective variances of the trend coefficients
-    gpx <- general_pixels(priors, d$cl)
+    gpx <- general_pixels(priors, d$cl, d$weak)
     return(lapply(stats::setNames(vars, vars), function(v) {
       p <- fit$par[[v]]
       s2 <- if (is.null(p$s2)) rep(1, npix) else p$s2
@@ -595,4 +654,37 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp) {
   a <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, 0.5, amp)
   b <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, -0.5, amp)
   a - b
+}
+
+#' Within-era trends: one trend per sensor generation
+#'
+#' Runs [fit_trends()] once per sensor era with only that era's observations (default TM, ETM+ incl. the
+#' drifted late Landsat 7, and OLI), each over the season-years in which the sensor observed. The sensor
+#' offsets cancel within an era, so the era trends do not depend on them; the comparison of the eras with
+#' the full-period trend is a diagnostic of the correction, and in data-rich eras (OLI) a description of the
+#' recent trend. Outputs trend_<var>_era_<name>.tif and trends_era_<name>.rds.
+#'
+#' @param cube A ruska cube.
+#' @param eras Named list of sensor classes per era.
+#' @param min_years Eras with fewer season-years of observations are skipped (default 8).
+#' @param ... Passed to [fit_trends()] (e.g. pixels, workers, vars).
+#' @return Invisibly, the trend files per era.
+#' @export
+fit_era_trends <- function(cube, eras = list(TM = "TM", ETM = c("ETM", "ETMd"), OLI = "OLI"), min_years = 8, ...) {
+  cube <- open_cube(cube)
+  pr <- readRDS(file.path(cube$dir, "priors.rds"))
+  ax <- pr$axis
+  cls <- sensor_class(cube$scenes)
+  inw <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  out <- list()
+  for (nm in names(eras)) {
+    yrs <- unique(ax$season_year[cls %in% eras[[nm]] & inw])
+    if (length(yrs) < min_years) {
+      message("Era ", nm, ": ", length(yrs), " season-years, skipped")
+      next
+    }
+    message("Era ", nm, ": ", min(yrs), "-", max(yrs), " (", length(yrs), " season-years)")
+    out[[nm]] <- fit_trends(cube, sensors = eras[[nm]], suffix = paste0("_era_", nm), ...)
+  }
+  invisible(out)
 }

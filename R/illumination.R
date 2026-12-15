@@ -67,8 +67,13 @@ sun_typical <- function(scenes) {
   a <- 2 * pi * scenes$doy / 365.25
   H <- cbind(1, sapply(1:3, function(k) cbind(sin(k * a), cos(k * a))))
   H <- matrix(H, nrow(scenes))
+  # multi-sensor (Landsat) cubes: the typical sun is the reference sensor's (OLI), so that dsun is the sun
+  # elevation difference that an earlier or later overpass than OLI's makes (as dsun of the global pair model)
+  ref <- rep(TRUE, nrow(scenes))
+  if (!is.null(scenes$sensor) && sum(scenes$sensor == "OLI", na.rm = TRUE) >= 30 &&
+      length(unique(stats::na.omit(scenes$sensor))) > 1) ref <- !is.na(scenes$sensor) & scenes$sensor == "OLI"
   fit <- function(y) {
-    ok <- is.finite(y)
+    ok <- is.finite(y) & ref
     co <- qr.coef(qr(H[ok, , drop = FALSE]), y[ok])
     co[is.na(co)] <- 0
     drop(H %*% co)
@@ -100,6 +105,13 @@ illum_covariates <- function(cube, row, nrows, cols) {
     # cos(i) - sin(el): the part of the illumination that a flat surface does not have
     ci <- function(e, a) outer(cos(sl) - 1, sin(e)) + outer(sin(sl), cos(e)) * cos(outer(-as, a, "+"))
     out$dcosi <- ci(el, az) - ci(el0, az0)
+    # cos(i) itself (sun incidence on the slope; pixel x scene): the sensors' offsets differ with it
+    out$ci <- outer(cos(sl), sin(el)) + outer(sin(sl), cos(el)) * cos(outer(-as, az, "+"))
+    # deep shade (max(0, 0.3 - cos i)) minus that under the typical sun: the non-linear part of the
+    # illumination physics, shared by all sensors (781-area pairs: NDVI -0.02..-0.07 per unit)
+    ci0 <- outer(cos(sl), sin(el0)) + outer(sin(sl), cos(el0)) * cos(outer(-as, az0, "+"))
+    out$ddark <- pmax(0, 0.3 - out$ci) - pmax(0, 0.3 - ci0)
+    out$ddark[!is.finite(out$ddark)] <- 0
   }
   out
 }

@@ -88,6 +88,31 @@ clamp <- function(x, lo, hi) pmin(pmax(x, lo), hi)
     description = "Normalised burn ratio (B08 - B12) / (B08 + B12): fire scars, disturbance (Landsat)",
     fun = function(b) clamp(safe_div(b$B08 - b$B12, b$B08 + b$B12), -1, 1)
   ),
+  bitm = list(
+    bands = c("B02", "B03", "B04"),
+    group = "diagnostic",
+    description = paste("Visible brightness sqrt((B02^2 + B03^2 + B04^2) / 3) (Mathieu et al. 1998): lichen,",
+                        "bare ground and rock bright, moss, shrubs and wet ground dark; absolute values need",
+                        "harmonisation, so used for relative change"),
+    fun = function(b) sqrt((b$B02^2 + b$B03^2 + b$B04^2) / 3)
+  ),
+  swm = list(
+    bands = c("B02", "B03", "B08", "B11"),
+    group = "diagnostic",
+    description = "Water index (B02 + B03) / (B08 + B11) (Milczarek et al. 2017): water, wet and bare surfaces",
+    fun = function(b) safe_div(b$B02 + b$B03, b$B08 + b$B11, eps = 0.005)
+  ),
+  rgr = list(
+    bands = c("B03", "B04"),
+    group = "diagnostic",
+    description = paste("Red-green ratio log(B04 / B03): reddening and yellowing in autumn where there are no",
+                        "red-edge bands (Landsat); NA for dark pixels"),
+    fun = function(b) {
+      out <- log(b$B04 / b$B03)
+      out[!is.finite(out) | b$B03 < 0.005 | b$B04 < 0.005] <- NA
+      out
+    }
+  ),
   ndsi = list(
     bands = c("B03", "B11"),
     group = "screening",

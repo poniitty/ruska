@@ -55,6 +55,10 @@ plus:
   target domain only: uniform random points almost never fall above the treeline at low latitudes.
 - Landsat 5 coverage outside North America is patchy in some regions and years (ground-station
   archives), so TM-ETM+ pairs may be few at many low-latitude points.
+- Speed: a remote asset costs ~1.5 s to open, so each scene's assets are read in parallel
+  (`options(ps.read_cores = 4)`), QA_PIXEL first and the rest only for pairs with enough clear pixels,
+  and the L8-L9 placebo stops at `max_placebo` (15) pairs. Total simultaneous requests = workers x
+  read cores; about 24 (6 x 4) is a reasonable start; lower both if the Planetary Computer throttles.
 - Point checking fails fast (2 attempts, 2 s wait) and writes each candidate's error into the csv
   (`error`, `seconds` columns); with one worker every candidate prints a progress line. The pair runs
   keep the longer retries (6 attempts), which ride out throttling.

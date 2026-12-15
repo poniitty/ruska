@@ -15,7 +15,8 @@
 # mean NDVI of the two scenes) x blue-difference bin, every pair weighted equally, SEs clustered by pair:
 #   d = a0 + a1 (lv - 0.5) + a2 (lv - 0.5)^2 + c dt + h db   (dt = date X - date Y in days,
 #                                                           db = blue X - blue Y, reflectance)
-# a0 is the offset at NDVI 0.5 without haze difference. QA_PIXEL "clear" pixels are often hazy in one
+# a0 is the offset at NDVI 0.5 at the clean-air blue difference db0 (db enters as db - db0, see
+# db0_default). QA_PIXEL "clear" pixels are often hazy in one
 # scene; haze raises blue and lowers NDVI by about 2.2 x the blue excess (pilot of 42 areas, same slope in
 # the L8-L9 placebo), so db enters as a covariate; pixels with |db| > haze_abs (0.05) are dropped. Alternatives compared by leave-one-pair-out prediction of the pair-bin
 # medians: constant offset (a0 + c dt) and band gains (one multiplicative gain per band, red / NIR / SWIR1,
@@ -23,6 +24,31 @@
 # halves of the pairs) compares the empirical spread of a0 with its SE.
 
 idx_vars <- c("ndvi", "nirv", "ndmi")
+
+# Systematic clean-air blue difference per combination (first minus second sensor, reflectance), from the
+# 2026-12 global set: pairs whose scenes both had low aerosol (ETM+ atmos_opacity <= 0.05, OLI aerosol level
+# 1) still differ in blue: ETM+ - OLI +0.006, ETM+ - TM -0.004, L8 - L9 0. The haze covariate is the blue
+# difference minus this value, so the offset a0 is the one at the clean-air state, not at zero blue
+# difference (which corresponds to the OLI scene being the hazier one). Offsets at db0 agree with the
+# time-series overlap estimates (Toolik -0.061 vs -0.060, Bylot -0.056 vs -0.052); at db = 0 they did not.
+db0_default <- c("ETM-OLI8" = 0.006, "ETM-OLI9" = 0.006, "ETMd-OLI8" = 0.006, "ETMd-OLI9" = 0.006,
+                 "ETM-TM" = -0.004, "ETMd-TM" = -0.004, "OLI8-OLI9" = 0)
+
+# Workers single-threaded and spread over the job's CPUs (Roihu sets OMP_NUM_THREADS / OMP_PROC_BIND, so
+# plain multisession workers each start 8 OpenMP threads pinned to the same cores): ruska's set_workers()
+# and worker_setup() where ruska is installed, else thread variables set to 1 for the workers.
+script_plan <- function(workers) {
+  if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
+  envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1",
+            OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")
+  future::plan(future::multisession, workers = workers, rscript_envs = envs)
+  function() future::plan(future::sequential)
+}
+worker_init <- function() {
+  if (requireNamespace("ruska", quietly = TRUE)) try(ruska:::worker_setup(), silent = TRUE)
+  invisible(NULL)
+}
+
 
 refl <- function(px, side) {
   g <- function(b) px[[paste0(side, "_", b)]] * 2.75e-5 - 0.2
@@ -68,12 +94,30 @@ haze_screen <- function(px, A, B, haze_max = 0.25, min_pass = 0.5, haze_abs = NA
   ok & share >= min_pass
 }
 
+# Atmospheric QA of the two scenes per pixel (pair_sample.R files; NULL entries where absent):
+# opac = LEDAPS atmos_opacity (TM / ETM+, x 0.001); aer = LaSRC aerosol level (OLI qa_aerosol bits 6-7:
+# 0 climatology, 1 low, 2 medium, 3 high); interp = aerosol interpolated, not retrieved (bit 5);
+# ddv = LEDAPS dark dense vegetation (cloud_qa bit 0, the pixels its aerosol retrieval uses);
+# adj = adjacent to cloud (cloud_qa bit 3); atran = atmospheric transmittance (x 1e-4).
+atm_qa <- function(px) {
+  g <- function(col, f) if (col %in% names(px)) { v <- px[[col]]; out <- f(v); out[is.na(v)] <- NA; out } else NULL
+  bit <- function(b) function(v) as.numeric(bitwAnd(ifelse(is.na(v), 0L, as.integer(v)), b) > 0)
+  list(opac_a = g("a_opac", function(v) v * 0.001), opac_b = g("b_opac", function(v) v * 0.001),
+       aer_a = g("a_qaer", function(v) bitwAnd(bitwShiftR(ifelse(is.na(v), 0L, as.integer(v)), 6L), 3L)),
+       aer_b = g("b_qaer", function(v) bitwAnd(bitwShiftR(ifelse(is.na(v), 0L, as.integer(v)), 6L), 3L)),
+       interp_a = g("a_qaer", bit(32L)), interp_b = g("b_qaer", bit(32L)),
+       ddv_a = g("a_cqa", bit(1L)), ddv_b = g("b_cqa", bit(1L)),
+       adj_a = g("a_cqa", bit(8L)), adj_b = g("b_cqa", bit(8L)),
+       atran_a = g("a_atran", function(v) v * 1e-4), atran_b = g("b_atran", function(v) v * 1e-4))
+}
+
 # pair x level-bin medians of the index differences (robust: pixels > 4 MAD from their pair's median dropped)
 pair_cells <- function(px, A, B, pairs, bins, min_cell, clear = rep(TRUE, nrow(px)),
                        db_bins = c(-Inf, seq(-0.04, 0.04, by = 0.01), Inf)) {
   lv <- (A$ndvi + B$ndvi) / 2
   dbl <- A$blue - B$blue                         # haze covariate (blue enters none of the indices)
   bb <- cut(dbl, db_bins)
+  atm <- atm_qa(px)
   out <- list()
   for (v in idx_vars) {
     d <- A[[v]] - B[[v]]
@@ -93,6 +137,9 @@ pair_cells <- function(px, A, B, pairs, bins, min_cell, clear = rep(TRUE, nrow(p
                      d = tapply(d[ok], k, median),
                      db = tapply(dbl[ok], k, median),
                      n = as.integer(n))
+    # atmospheric QA per cell (files from pair_sample.R only; NA for pair_extract.R files)
+    for (nm in names(atm)) cl[[nm]] <- if (is.null(atm[[nm]])) NA_real_ else
+      as.numeric(tapply(atm[[nm]][ok], k, function(z) if (all(is.na(z))) NA else mean(z, na.rm = TRUE)))
     # band log ratios per cell (for the gain model)
     for (bd in c("red", "nir", "swir1")) {
       lr <- log(pmax(A[[bd]], 0.005) / pmax(B[[bd]], 0.005))
@@ -168,7 +215,7 @@ split_half <- function(cl, n_split = 20) {
 }
 
 analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pairs = 3, n_split = 20,
-                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05) {
+                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05, db0 = db0_default) {
   x <- readRDS(f)
   if (is.null(x$pix) || !nrow(x$pix)) return(NULL)
   p <- x$pairs[x$pairs$n_sampled > 0, ]
@@ -176,6 +223,11 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
   p$dt <- as.numeric(as.Date(p$date_a) - as.Date(p$date_b))
   p$sun <- (sc$sun_elev[match(p$file_a, sc$file)] + sc$sun_elev[match(p$file_b, sc$file)]) / 2
   p$doy <- as.integer(format(as.Date(p$date_a), "%j"))
+  p$year <- as.integer(format(as.Date(p$date_a), "%Y"))
+  p$dsun <- sc$sun_elev[match(p$file_a, sc$file)] - sc$sun_elev[match(p$file_b, sc$file)]
+  p$dpath <- sc$path[match(p$file_a, sc$file)] - sc$path[match(p$file_b, sc$file)]
+  src <- if (!is.null(x$settings$source)) x$settings$source else "allas"
+  size <- if (!is.null(x$settings$size)) x$settings$size else NA
   px <- x$pix
   A <- refl(px, "a"); B <- refl(px, "b")
   clear <- if (is.finite(haze_max) || is.finite(haze_abs)) haze_screen(px, A, B, haze_max, min_pass, haze_abs) else rep(TRUE, nrow(px))
@@ -184,6 +236,11 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
   if (is.null(cl_all)) return(NULL)
   cl_all$combo <- p$combo[match(cl_all$pair, p$pair)]
   cl_all$area <- x$area
+  cl_all$db_raw <- cl_all$db
+  cl_all$db <- cl_all$db - ifelse(cl_all$combo %in% names(db0), db0[cl_all$combo], 0)   # haze = excess over clean air
+  mp <- match(cl_all$pair, p$pair)
+  for (nm in c("year", "doy", "sun", "dsun", "dpath")) cl_all[[nm]] <- p[[nm]][mp]
+  cl_all$source <- src
   rows <- list()
   for (cb in unique(p$combo)) {
     pc <- p[p$combo == cb, ]
@@ -205,7 +262,7 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
       })
       cv <- loo_compare(cl, cc, v)
       rows[[length(rows) + 1]] <- data.frame(
-        area = x$area, lon = x$lonlat[1], lat = x$lonlat[2], combo = cb, var = v,
+        area = x$area, source = src, size = size, lon = x$lonlat[1], lat = x$lonlat[2], combo = cb, var = v,
         n_pairs = length(unique(cl$pair)), n_pix = sum(cl$n), n_pairs_raw = nrow(pc),
         clear_share = mean(pc$clear_share, na.rm = TRUE), n_years = length(unique(format(as.Date(pc$date_a), "%Y"))),
         a0 = fq$coef[["a0"]], a0_se = se[["a0"]],
@@ -236,9 +293,9 @@ analyse_pairs <- function(dir = "pairs", workers = 1, seed = 1, ...) {
     message(basename(f), ": ", conditionMessage(e)); NULL })
   set.seed(seed)
   if (workers > 1 && requireNamespace("future.apply", quietly = TRUE)) {
-    future::plan(future::multisession, workers = workers)
-    on.exit(future::plan(future::sequential), add = TRUE)
-    out <- future.apply::future_lapply(files, one, future.seed = TRUE)
+    restore <- script_plan(workers)
+    on.exit(restore(), add = TRUE)
+    out <- future.apply::future_lapply(files, function(f, ...) { worker_init(); one(f) }, future.seed = TRUE)
   } else {
     out <- lapply(seq_along(files), function(i) {
       if (i %% 25 == 0) message(i, " / ", length(files))

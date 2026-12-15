@@ -5,8 +5,16 @@
 # of such a pair, after the change of each pixel's stage-1 baseline between the two dates, are a direct
 # measure of the difference of the two sensors' offset functions at the pixel's level and season position:
 #
-#   d = f_A(level, u) - f_B(level, u),   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3),  f_reference = 0,
+#   d = f_A(level, u, ci) - f_B(level, u, ci) + h (db - db0_AB) + k (ci_A - ci_B),
+#   f_s = a + b lv + c lv^2 + e1 u + e2 (u^2 - 1/3) [+ drift (t - 2021.5), late ETM+]
+#         [+ cillum (ci_s - 0.6) + cdark max(0, 0.3 - ci_s), ci_s of the sensor's own scene],
+#   f_reference = 0, ci = cos of the sun's incidence on the slope (mean of the two scenes; terrain.tif),
 #
+# with db the blue reflectance difference of the two scenes at the pixel and db0_AB the two sensors' blue
+# difference in clean air (blue0 of sensor_priors(): ETM+ 0.006 and TM 0.010 above OLI). Pair pixels are
+# screened, but thin haze that one scene has and the other not still lowers its NDVI by about 2 per unit of
+# blue excess (808 areas, the same slope in the L8-L9 placebo); the offsets are those of clean air (h with
+# the global prior).
 # with lv = level - 0.5 (clamped to 0..0.9 as in sensor_correction()) and u the season position. All
 # pairs are fitted jointly (TM-ETM pairs tie TM to OLI through ETM), each pair with equal total weight,
 # robust (biweight), with standard errors clustered by pair (pairs, not pixels, are the units: scene-wide
@@ -52,7 +60,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     ix[unique(round(seq(1, length(ix), length.out = max_pairs)))]
   }))
   pr <- pr[sort(keep_pr), , drop = FALSE]
-  bands <- union(index_bands(vars), "B08")
+  bands <- union(index_bands(vars), c("B08", "B02"))
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")))
   coef_of <- function(v) bv[, paste0(v, sprintf("_c%02d", seq_len(ss$k))), drop = FALSE]
   # the cached screening codes (reading the whole cube's screening for every pair took > 30 min at Toolik)
@@ -62,6 +70,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   cf <- file.path(cube$dir, "codes.tif")
   wm <- read_water_mask(cube, 1, cube$meta$nrow)
   u_sc <- season_position(ax$s, ax$window)
+  has_terrain <- file.exists(file.path(cube$dir, "terrain.tif"))
   set.seed(seed)
   out <- list()
   for (k in seq_len(nrow(pr))) {
@@ -79,10 +88,19 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     })
     ix <- calc_indices(refl, vars)
     lev <- predict_baseline(coef_of("ndvi")[cells, , drop = FALSE], sc$doy[cols])
+    il <- if (has_terrain) illum_covariates(cube, 1, cube$meta$nrow, cols) else NULL
     df <- data.frame(pair = k, sensor_a = sens[cols[1]], sensor_b = sens[cols[2]], date_a = sc$date[cols[1]],
+                     t = mean(scene_time(sc$date[cols])) - 2021.5,
                      days = abs(dt[cols[1]] - dt[cols[2]]), cell = cells, level = rowMeans(lev),
-                     u = mean(u_sc[cols]))
-    good <- is.finite(df$level)
+                     u = mean(u_sc[cols]), db = refl$B02[, 1] - refl$B02[, 2],
+                     nir_a = refl$B08[, 1], nir_b = refl$B08[, 2],
+                     dsun = sc$sun_elevation[cols[1]] - sc$sun_elevation[cols[2]],
+                     sun_a = sc$sun_elevation[cols[1]], sun_b = sc$sun_elevation[cols[2]])
+    if (!is.null(il$ci)) {
+      df$ci <- (il$ci[cells, 1] + il$ci[cells, 2]) / 2
+      df$dci <- il$ci[cells, 1] - il$ci[cells, 2]
+    }
+    good <- is.finite(df$level) & is.finite(df$db)
     for (v in vars) {
       base <- predict_baseline(coef_of(v)[cells, , drop = FALSE], sc$doy[cols])
       df[[v]] <- (ix[[v]][, 1] - ix[[v]][, 2]) - (base[, 1] - base[, 2])
@@ -97,7 +115,8 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
 # Internal: offsets from the pair table (see the head of this file). so: the window estimate (sensor
 # offsets of the sensors that pairs do not tie to the reference are taken from it). Returns the coef rows
 # to replace (offset, slope, curv, shape1, shape2 and their sds, n_pairs) per index and sensor.
-pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8) {
+pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8,
+                         haze_abs = 0.05, pair_sd_factor = 1.9) {
   basis <- function(lev, u) {
     lv <- pmin(pmax(lev, 0), 0.9) - 0.5
     cbind(offset = 1, slope = lv, curv = lv^2, shape1 = u, shape2 = u^2 - 1 / 3)
@@ -124,12 +143,35 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     if (!nrow(p)) p <- priors[priors$var == "default" & priors$sensor == "default", , drop = FALSE]
     m <- p[[term]]
     s_ <- p[[paste0(term, "_sd")]]
+    if (term %in% c("drift", "cillum", "cdark") && is.null(m)) return(c(0, 0))
     c(if (is.null(m)) 0 else m[1], if (is.null(s_)) (if (term == "curv") 0.3 else 0.05) else s_[1])
   }
   # pairs used: both sensors tied, or one tied and the other's offset function known from the window fit
   use <- (pd$sensor_a %in% tied | pd$sensor_a %in% so$coef$sensor) & (pd$sensor_b %in% tied | pd$sensor_b %in% so$coef$sensor)
   use <- use & (pd$sensor_a %in% tied | pd$sensor_b %in% tied)
   pd <- pd[use, , drop = FALSE]
+  # haze: the blue difference of the two scenes beyond the sensors' clean-air blue difference (ETM+ is bluer
+  # than OLI by 0.006 even when both scenes have low aerosol, TM by 0.010); the offsets are evaluated in clean
+  # air (haze 0). Pixels with a blue excess beyond haze_abs are left out.
+  has_haze <- !is.null(pd$db)
+  if (has_haze) {
+    b0 <- landsat_blue0
+    if (!is.null(priors$blue0)) {
+      pb <- priors[is.finite(priors$blue0), c("sensor", "blue0")]
+      pb <- pb[!duplicated(pb$sensor), ]
+      b0[pb$sensor] <- pb$blue0
+    }
+    b0f <- function(s) ifelse(s %in% names(b0), b0[s], 0)
+    pd$dbx <- pd$db - (b0f(pd$sensor_a) - b0f(pd$sensor_b))
+    pd <- pd[abs(pd$dbx) <= haze_abs, , drop = FALSE]
+  }
+  haze_prior <- function(v) {
+    if (is.null(priors$haze)) return(c(0, 5))
+    p <- priors[priors$var == v & is.finite(priors$haze), , drop = FALSE]
+    if (!nrow(p)) return(c(0, 5))
+    p <- p[if ("ETM" %in% p$sensor) which(p$sensor == "ETM")[1] else 1, ]
+    c(p$haze, p$haze_sd)
+  }
   Z <- basis(pd$level, pd$u)
   out <- list()
   for (v in vars) {
@@ -155,7 +197,33 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
         colnames(m) <- paste(s, tt, sep = "_")
         cols[[s]] <- m
       }
+      # drift (late ETM+): where the prior has one and the pairs span >= 2 years
+      for (s in est) {
+        if (pr(v, s, "drift")[2] <= 0 || is.null(pd$t)) next
+        sgn <- (pd$sensor_a == s) - (pd$sensor_b == s)
+        if (diff(range(pd$t[sgn != 0])) < 2) next
+        m <- matrix(sgn * pd$t, ncol = 1, dimnames = list(NULL, paste(s, "drift", sep = "_")))
+        cols[[paste0(s, "_d")]] <- m
+      }
+      # terrain: each sensor's offset changes with the sun's incidence on the slope in its own scene (cos i):
+      # linear part and deep shade, max(0, 0.3 - cos i)
+      if (!is.null(pd$ci)) {
+        ci_a <- pd$ci + pd$dci / 2; ci_b <- pd$ci - pd$dci / 2
+        for (s in est) {
+          ia <- as.numeric(pd$sensor_a == s); ib <- as.numeric(pd$sensor_b == s)
+          cols[[paste0(s, "_ci")]] <- matrix(ia * (ci_a - 0.6) - ib * (ci_b - 0.6), ncol = 1,
+                                             dimnames = list(NULL, paste(s, "cillum", sep = "_")))
+          cols[[paste0(s, "_cd")]] <- matrix(ia * pmax(0, 0.3 - ci_a) - ib * pmax(0, 0.3 - ci_b), ncol = 1,
+                                             dimnames = list(NULL, paste(s, "cdark", sep = "_")))
+        }
+      }
       X <- do.call(cbind, cols)
+      if (has_haze) X <- cbind(X, haze = pd$dbx)
+      if (!is.null(pd$dci)) X <- cbind(X, dci = pd$dci)
+      # the deep-shade difference between the two scenes, shared by all sensors (illumination physics);
+      # without it a sensor flying at another time of day takes part of the physics into its own cdark
+      if (!is.null(pd$ci) && !is.null(pd$dci))
+        X <- cbind(X, ddark = pmax(0, 0.3 - (pd$ci + pd$dci / 2)) - pmax(0, 0.3 - (pd$ci - pd$dci / 2)))
       npair <- table(pd$pair)
       w0 <- 1 / as.vector(npair[as.character(pd$pair)])
       w <- w0
@@ -181,12 +249,54 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     for (s in est) {
       j <- match(paste(s, c("shape1", "shape2"), sep = "_"), f1$names)
       z <- abs(f1$beta[j] / sqrt(diag(f1$V)[j]))
-      keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE)
+      keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE) || pr(v, s, "shape2")[2] < 0.025   # global season prior
     }
     f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
+    # penalty for few pairs: every pair carries its own condition-dependent offset (the day's atmosphere in
+    # both scenes, their sun and view), which the pair-clustered sandwich misses (biweight, pairs of one
+    # year alike). On the 808-area split halves, halves of the same area disagreed 2-3x more than their SEs
+    # allowed; adding pair_sd^2 / n_pairs to the offset variance, pair_sd = 0.029 (ETM+) / 0.038 (late
+    # ETM+) NDVI = 1.9 x the between-area SD tau, calibrated them (robust z SD 0.9-1.0) and made the shrunk
+    # estimate as good or better, most for areas with few pairs.
+    for (s in est) {
+      j <- match(paste(s, "offset", sep = "_"), f$names)
+      tau_s <- if (!is.null(priors$tau)) priors$tau[priors$var == v & priors$sensor == s] else numeric(0)
+      tau_s <- if (length(tau_s) && is.finite(tau_s[1])) tau_s[1] else 0.0156
+      np_s <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
+      f$V[j, j] <- f$V[j, j] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
+      # the same for the deep-shade term: leaving each of the 781 areas out, its deep-shade term deviated
+      # from the others' prior by robust z SD 1.0-1.8 but SD 3-6 (pair-clustered SEs too small in the tails)
+      jd <- match(paste(s, "cdark", sep = "_"), f$names)
+      if (!is.na(jd)) {
+        sd_d <- pr(v, s, "cdark")[2]
+        if (!is.finite(sd_d) || sd_d <= 0) sd_d <- 0.05
+        f$V[jd, jd] <- f$V[jd, jd] + (pair_sd_factor * sd_d)^2 / max(np_s, 1)
+      }
+    }
     # combine with the priors (full covariance of the data estimate, independent priors)
-    pm <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[1] }, numeric(1))
-    ps <- vapply(f$names, function(nm) { p <- strsplit(nm, "_")[[1]]; pr(v, p[1], p[2])[2] }, numeric(1))
+    dci_prior <- function(v) {
+      p <- priors[priors$var == v & !is.null(priors$dci), , drop = FALSE]
+      if (is.null(priors$dci) || !nrow(p) || !is.finite(p$dci[1])) return(c(0, 0.2))
+      c(p$dci[1], p$dci_sd[1])
+    }
+    ddark_prior <- function(v) {
+      if (is.null(priors$ddark)) return(c(0, 0.2))
+      p <- priors[priors$var == v & is.finite(priors$ddark), , drop = FALSE]
+      if (!nrow(p)) return(c(0, 0.2))
+      c(p$ddark[1], p$ddark_sd[1])
+    }
+    prn <- function(nm) {
+      if (nm == "haze") return(haze_prior(v))
+      if (nm == "ddark") return(ddark_prior(v))
+      if (nm == "dci") return(dci_prior(v))
+      p <- strsplit(nm, "_")[[1]]
+      out <- pr(v, p[1], p[2])
+      if (p[2] == "cillum" && (!is.finite(out[2]) || out[2] <= 0)) out <- c(0, 0.05)
+      if (p[2] == "cdark" && (!is.finite(out[2]) || out[2] <= 0)) out <- c(0, 0.1)
+      out
+    }
+    pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))
+    ps <- vapply(f$names, function(nm) prn(nm)[2], numeric(1))
     Vi <- tryCatch(solve(f$V + diag(1e-12, length(f$beta))), error = function(e) NULL)
     if (is.null(Vi)) next
     P <- diag(1 / ps^2, length(ps))
@@ -198,11 +308,24 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     for (s in est) {
       g <- function(tm, what) { nm <- paste(s, tm, sep = "_"); if (nm %in% names(what)) what[[nm]] else 0 }
       np <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
+      # how far the pairs alone put the offset from the prior, in combined standard deviations
+      po <- g("offset", stats::setNames(f$beta, f$names))
+      po_se <- g("offset", stats::setNames(sqrt(diag(f$V)), f$names))
+      pz <- (po - pr(v, s, "offset")[1]) / sqrt(po_se^2 + pr(v, s, "offset")[2]^2)
       out[[length(out) + 1]] <- data.frame(var = v, sensor = s,
         offset = g("offset", mu), slope = g("slope", mu), curv = g("curv", mu), shape1 = g("shape1", mu), shape2 = g("shape2", mu),
         offset_sd = g("offset", sdv), slope_sd = g("slope", sdv), curv_sd = g("curv", sdv), shape1_sd = g("shape1", sdv),
-        shape2_sd = g("shape2", sdv), pair_offset = g("offset", stats::setNames(f$beta, f$names)),
-        pair_offset_se = g("offset", stats::setNames(sqrt(diag(f$V)), f$names)), n_pairs = np,
+        shape2_sd = g("shape2", sdv),
+        cillum = if (paste(s, "cillum", sep = "_") %in% names(mu)) g("cillum", mu) else pr(v, s, "cillum")[1],
+        cillum_sd = if (paste(s, "cillum", sep = "_") %in% names(sdv)) g("cillum", sdv) else pr(v, s, "cillum")[2],
+        cdark = if (paste(s, "cdark", sep = "_") %in% names(mu)) g("cdark", mu) else pr(v, s, "cdark")[1],
+        cdark_sd = if (paste(s, "cdark", sep = "_") %in% names(sdv)) g("cdark", sdv) else pr(v, s, "cdark")[2],
+        drift = if (paste(s, "drift", sep = "_") %in% names(mu)) g("drift", mu) else pr(v, s, "drift")[1],
+        drift_sd = if (paste(s, "drift", sep = "_") %in% names(sdv)) g("drift", sdv) else pr(v, s, "drift")[2],
+        pair_offset = po,
+        pair_offset_se = po_se, prior_z = pz,
+        haze = if ("haze" %in% names(mu)) mu[["haze"]] else NA_real_,
+        haze_se = if ("haze" %in% names(sdv)) sdv[["haze"]] else NA_real_, n_pairs = np,
         shape_kept = keep_shape[[s]], row.names = NULL)
     }
   }
