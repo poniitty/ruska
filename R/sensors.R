@@ -460,6 +460,15 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
           il[[tt]] <- if (illumination) priors[[tt]][j[1]] else 0
         }
       }
+    } else {
+      # no global timing term (literature priors): the site's own estimate is confounded with the sensor
+      # offsets (sun elevation relative to OLI's typical one differs systematically by sensor), so it is
+      # kept as a diagnostic only (synthetic site without any sun effect: NDVI -1.6 per 10 deg, which
+      # turned the trends)
+      for (tt in c("dsun", "dsun_lev")) {
+        il_est[[tt]] <- if (tt %in% hit) co[[tt]] else NA
+        il[[tt]] <- 0
+      }
     }
     # and its deep-shade counterpart (ddark; NDVI -0.02..-0.07; estimated best from pairs lit differently)
     if (!is.null(priors$ddark)) {

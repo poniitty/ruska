@@ -140,7 +140,8 @@ and mARI): removes summer bumps while keeping the autumn colour peak sharp.}
 \item{general}{Clusters fitted in the flexible ("general") mode (any curve shape): \code{NULL} (none, the
 default), \code{"fit"} (the clusters where the flexible alternative predicted held-out scenes better, from
 \code{tune_smoothing(compare_modes = TRUE)}; recommended), \code{"diagnosis"} (the clusters that
-\code{\link[=diagnose_site]{diagnose_site()}} marked flexible, from diagnosis.rds) or cluster
+\code{\link[=diagnose_site]{diagnose_site()}} marked flexible, from diagnosis.rds), \code{"weak"} (clusters in which most pixels are
+weakly seasonal: class 2 of class.tif, relative NDVI amplitude below 0.2) or cluster
 numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
 constraint and with smoothness \code{typ_lambda_general}, and additive level anomalies; the other
 clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.}

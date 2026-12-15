@@ -523,7 +523,8 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param general Clusters fitted in the flexible ("general") mode (any curve shape): `NULL` (none, the
 #'   default), `"fit"` (the clusters where the flexible alternative predicted held-out scenes better, from
 #'   `tune_smoothing(compare_modes = TRUE)`; recommended), `"diagnosis"` (the clusters that
-#'   [diagnose_site()] marked flexible, from diagnosis.rds) or cluster
+#'   [diagnose_site()] marked flexible, from diagnosis.rds), `"weak"` (clusters in which most pixels are
+#'   weakly seasonal: class 2 of class.tif, relative NDVI amplitude below 0.2) or cluster
 #'   numbers. Their pixels get no timing shifts (cluster and own shifts 0), typical curves without a shape
 #'   constraint and with smoothness `typ_lambda_general`, and additive level anomalies; the other
 #'   clusters (natural mode) are fitted as before, and the landscape's shifts come from them alone.
@@ -2501,6 +2502,18 @@ general_clusters <- function(cube, general, ncl) {
     if (!file.exists(f)) stop("general = \"diagnosis\" needs diagnose_site() first", call. = FALSE)
     dg <- readRDS(f)$clusters
     general <- dg$cluster[dg$mode %in% c("flexible", "general")]
+  } else if (identical(general, "weak")) {
+    # clusters in which most pixels are weakly seasonal (class 2 of class.tif: relative NDVI amplitude
+    # below 0.2): no timing for the whole cluster
+    cf <- file.path(cube$dir, "class.tif")
+    kf <- file.path(cube$dir, "cluster.tif")
+    if (!file.exists(cf) || !file.exists(kf)) stop("general = \"weak\" needs cluster_pixels() first", call. = FALSE)
+    cls <- terra::values(terra::rast(cf)[[1]])[, 1]
+    clu <- terra::values(terra::rast(kf)[[1]])[, 1]
+    ok <- !is.na(clu) & clu >= 1 & cls %in% c(2, 3)
+    shr <- tapply(cls[ok] == 2, clu[ok], mean)
+    general <- as.integer(names(shr)[shr > 0.5])
+    if (length(general)) message("Weakly seasonal clusters (flexible mode): ", paste(general, collapse = ", "))
   }
   general <- as.integer(general)
   gen[general[general >= 1 & general <= ncl]] <- TRUE

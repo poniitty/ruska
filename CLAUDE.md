@@ -1546,6 +1546,35 @@ not global linear coefficients. Long-term change is the priority; browning episo
   kept (ETMd NDVI pair RMSE 0.0371 linear, 0.0373 sun interaction, 0.0374 air mass); low-sun pairs (< 25 deg) only
   1251 -> 1397, still under-predicted by ~0.012. band_consistency.R: RUSKA_TIMING_ONLY=1 and slimmed data (the
   merged cells ran out of memory in 6 GB).
+- Night 2026-12-14/15 (maintainer: high-Arctic trends as robust as possible; testdata/ls/step6: step6.R, queue.sh,
+  compare.R, summary.R, compare_<site>.csv, summary.csv; previous trend outputs in <site>/ruska/v11_before):
+  - Timing form (inst/scripts/pairs/timing_form2.R, 994 areas): low-sun hinge on the timing term, capped sun
+    interaction and sun difference x season position all no better on held-out areas. The low-sun misfit (pairs below
+    25 deg sun, NDVI ETM+ - OLI -0.020) is also there where both scenes had the same sun: a sensor difference at low
+    sun, not timing. NDVI term lowsun x max(0, 30 - sun) / 10 per combination (ETM+ - OLI -0.0095, late ETM+ -0.0065,
+    ETM - TM +0.0015, placebo -0.0002): held-out bias below 25 deg -0.020 -> -0.013 (ETMd -0.012 -> -0.008), RMSE all
+    0.0303 -> 0.0300; NDMI -0.003 without gain, so NDVI only. In the table (`lowsun`, ETM -0.0096, ETMd -0.0059, TM
+    -0.0111), held fixed like the timing term: removed from step-1 departures and pair differences (sun_a / sun_b in
+    sensor_pair_data()), added in sensor_correction() by the scene's sun (so$scene_sun).
+  - High-Arctic hinge, leave-region-out of per-area fits (areas above 72 / 74 deg held out): NDVI ETM+ - OLI bias
+    -0.023 linear -> -0.006 / +0.001 hinge; NIRv / NDMI the hinge overshot (+0.009..+0.017 vs -0.005..-0.007 linear);
+    ETM - TM worse with it; late ETM+ has no pairs above 72 deg. So (fit_global_model.R meta_hinge()): free hinge for
+    NDVI ETM+ only (-0.0109 per 10 deg beyond 68), shared by late ETM+ and TM; none for NIRv / NDMI. Joint CV NDVI ETM -
+    OLI 0.03022 -> 0.03002. Fitted pair differences above 74 deg (32 areas): bias -0.0013 NDVI (sparse areas +0.002).
+    Table version pairs994-joint-timing-hlat-lowsun-2026-12-14.
+  - Reruns (1 worker, ~50-60 min per site) and trend vs relative change (compare.R: per pixel the trend's deviation
+    from the landscape median vs the weighted slope of the yearly relative positions; within-cluster correlation;
+    association with typical NDVI and with the pole-facing slope component). NDVI, full period / 1999-2026: pixel r
+    Bylot 0.90 / 0.90, Toolik 0.74 / 0.81, Kilpisjarvi 0.54 / 0.75, Svalbard 0.60 / 0.70, Togiak 0.72 / 0.57, Cairngorms
+    0.71 / 0.68; within clusters 0.55-0.94; sign agreement of large deviations 91-100 %. Correlation with typical NDVI
+    (trend / relative): Kilpisjarvi +0.70 / 0.00 (1999-2026 trend +0.03): the greenness gradient of the full-period
+    trend is from the TM era / its correction, not real; Svalbard +0.38 / -0.12, Toolik +0.20 / 0.00 likewise weaker;
+    Togiak -0.71 / -0.48, Bylot -0.24 / -0.44, Cairngorms -0.19 / -0.48: negative in both, likely real. Pole-facing
+    slope (within clusters, NDVI per decade per unit): Svalbard +0.015 / +0.017, Bylot +0.009 / +0.014 agree; relative
+    change +0.001..+0.017 at all sites. Median peak trends (v11 -> now): Svalbard 0.038 -> 0.033 (mean 0.037; ETM
+    offsets prior-only, ETM -0.061 + lowsun; residual ETM - OLI in its one shared year still -0.058; within-era trends
+    0.008-0.014, n.s.), Bylot 0.015, Toolik 0.017 -> 0.018, Kilpisjarvi 0.0075 -> 0.0078, Togiak -0.006 -> -0.007,
+    Cairngorms 0.014 -> 0.012. Svalbard level trends stay flagged (no local pairs, one shared year).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

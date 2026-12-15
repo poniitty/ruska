@@ -45,6 +45,15 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   v2 <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
   expect_gt(mean(is.finite(v2[ok, "peak_trend"])), 0.9)
   expect_gt(stats::median(v2[ok, "peak_trend_se"], na.rm = TRUE), stats::median(v[ok, "peak_trend_se"]))
+  # within-era trends: one sensor's observations, its own years
+  suppressMessages(fit_era_trends(cube, eras = list(ETM = c("ETM", "ETMd"), OLI = "OLI"), min_years = 5,
+                                  vars = "ndvi", n_draws = 6))
+  eo <- readRDS(file.path(cube$dir, "trends_era_OLI.rds"))
+  expect_equal(eo$sensors_used, "OLI")
+  expect_gte(eo$year_range[1], 2013)
+  ve <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_era_OLI.tif")))
+  expect_gt(mean(is.finite(ve[ok, "peak_trend"])), 0.9)
+  expect_gt(mean(ve[ok, "peak_trend"]), 0)
   # sensitivity to the harmonisation on a pixel subset: nothing of the main run overwritten
   m0 <- file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime
   sens <- suppressMessages(trend_sensitivity(cube, pixels = 100, prior_pixels = 400))

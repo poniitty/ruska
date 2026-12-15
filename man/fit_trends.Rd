@@ -25,6 +25,8 @@ fit_trends(
   screen_args = NULL,
   min_rel_amp = 0.2,
   year_range = NULL,
+  sensors = NULL,
+  weak_mode = TRUE,
   memmax = 2,
   max_cells = NULL,
   workers = 1,
@@ -80,6 +82,18 @@ jump between seasons). Written as typical_ndvi_rel_amp.}
 observations and the cluster years outside it take no part in the trends (the typical curves and
 priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
 are not identified (placebo checks of \code{\link[=sensor_robustness]{sensor_robustness()}}) can be left out.}
+
+\item{sensors}{Optional sensor classes whose observations alone are used (e.g. "OLI", or c("ETM",
+"ETMd")): a within-era trend, see \code{\link[=fit_era_trends]{fit_era_trends()}}. The period defaults to the season-years in
+which these sensors observed; the sensor correction is still applied (its offsets cancel within one
+sensor, its overpass-time, low-sun and darkness terms do not), and the offset uncertainty enters the
+standard errors only through the shares of the sensors kept (ETM vs ETMd).}
+
+\item{weak_mode}{Pixels whose relative NDVI amplitude is below \code{min_rel_amp} (weakly or irregularly
+seasonal) are fitted without timing (default TRUE): no cluster or own shifts, no timing trends, no
+one-peak shape constraint and an additive level, as in the flexible mode of \code{\link[=cluster_priors]{cluster_priors()}}
+(\code{general = "weak"} does the same for whole clusters already in the priors). Their level, mean, median,
+peak and amplitude trends are kept.}
 
 \item{memmax, max_cells, workers}{Memory per worker (GB), block size override and parallel workers.}
 
