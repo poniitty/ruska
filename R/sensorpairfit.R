@@ -116,7 +116,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
 # offsets of the sensors that pairs do not tie to the reference are taken from it). Returns the coef rows
 # to replace (offset, slope, curv, shape1, shape2 and their sds, n_pairs) per index and sensor.
 pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors(), shape_z = 3, min_pairs = 8,
-                         haze_abs = 0.05, pair_sd_factor = 1.9) {
+                         haze_abs = 0.05, pair_sd_factor = 1.9, local_terms = sensor_local_terms()) {
   basis <- function(lev, u) {
     lv <- pmin(pmax(lev, 0), 0.9) - 0.5
     cbind(offset = 1, slope = lv, curv = lv^2, shape1 = u, shape2 = u^2 - 1 / 3)
@@ -252,26 +252,58 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       keep_shape[[s]] <- any(z > shape_z, na.rm = TRUE) || pr(v, s, "shape2")[2] < 0.025   # global season prior
     }
     f <- if (all(keep_shape)) f1 else fit_once(keep_shape)
-    # penalty for few pairs: every pair carries its own condition-dependent offset (the day's atmosphere in
-    # both scenes, their sun and view), which the pair-clustered sandwich misses (biweight, pairs of one
-    # year alike). On the 808-area split halves, halves of the same area disagreed 2-3x more than their SEs
-    # allowed; adding pair_sd^2 / n_pairs to the offset variance, pair_sd = 0.029 (ETM+) / 0.038 (late
-    # ETM+) NDVI = 1.9 x the between-area SD tau, calibrated them (robust z SD 0.9-1.0) and made the shrunk
-    # estimate as good or better, most for areas with few pairs.
+    # How far a site's own pairs may move each term (2026-12-15, split_terms.R on the 994 areas: the pairs of an
+    # area split in halves; between-area variance of a term = covariance of the halves' estimates, noise per pair
+    # from their difference; the Landsat 8 - 9 placebo gives tau ~0 for every term, i.e. the estimator is sound).
+    # The pair-clustered sandwich alone made the local terms 2-4x too confident (the halves disagreed far more than
+    # it allowed), so the local greenness slope and curvature at Kilpisjarvi moved 2.4 / 2.2 prior SDs from 18-42
+    # pairs. Now: (1) every pair adds its own noise, s_k^2 / n_pairs per term k (centred on the site's mean
+    # greenness and season position, transformed to the offset-at-0.5 parameters), on top of the sandwich; (2)
+    # the priors of the greenness slope, curvature and season shape are the between-area SDs tau_k (prior mean the
+    # global value). Predicting the other half's pairs, this beat the global model, offset-only updating and the
+    # raw local fit in every index and sensor combination (NDVI ETM+ - OLI 0.0129 global, 0.0112 offset only,
+    # 0.0109 raw, 0.0107 this) and matched the global model in the placebo. (3) Terms of physics shared by all
+    # sensors (haze, the scenes' illumination differences) and the sensors' terrain terms stay at the global
+    # values: the local pairs inform them hardly at all and they are not expected to vary with the site.
+    tau_over <- list()
     for (s in est) {
-      j <- match(paste(s, "offset", sep = "_"), f$names)
-      tau_s <- if (!is.null(priors$tau)) priors$tau[priors$var == v & priors$sensor == s] else numeric(0)
-      tau_s <- if (length(tau_s) && is.finite(tau_s[1])) tau_s[1] else 0.0156
-      np_s <- length(unique(pd$pair[pd$sensor_a == s | pd$sensor_b == s]))
-      f$V[j, j] <- f$V[j, j] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
-      # the same for the deep-shade term: leaving each of the 781 areas out, its deep-shade term deviated
-      # from the others' prior by robust z SD 1.0-1.8 but SD 3-6 (pair-clustered SEs too small in the tails)
+      sel <- pd$sensor_a == s | pd$sensor_b == s
+      np_s <- length(unique(pd$pair[sel]))
+      lt <- if (is.null(local_terms)) NULL else local_terms[local_terms$var == v & local_terms$sensor == s, , drop = FALSE]
+      jo <- match(paste(s, "offset", sep = "_"), f$names)
+      if (!is.null(lt) && nrow(lt)) {
+        lc <- stats::median(pmin(pmax(pd$level[sel], 0), 0.9)); uc <- mean(pd$u[sel]^2 - 1 / 3)
+        dl <- 0.5 - lc
+        # theta(0.5) = T theta(centred): offset, slope, curv, shape2
+        Tm <- rbind(c(1, dl, dl^2, -uc), c(0, 1, 2 * dl, 0), c(0, 0, 1, 0), c(0, 0, 0, 1))
+        S <- diag(c(lt$s_offset, lt$s_slope, lt$s_curv, lt$s_shape2)^2) / max(np_s, 1)
+        Vadd <- Tm %*% S %*% t(Tm)
+        idx <- match(paste(s, c("offset", "slope", "curv", "shape2"), sep = "_"), f$names)
+        ok <- !is.na(idx)
+        f$V[idx[ok], idx[ok]] <- f$V[idx[ok], idx[ok]] + Vadd[ok, ok, drop = FALSE]
+        tau_over[[paste(s, "slope", sep = "_")]] <- sqrt(lt$tau_slope^2 + 4 * dl^2 * lt$tau_curv^2)
+        tau_over[[paste(s, "curv", sep = "_")]] <- lt$tau_curv
+        tau_over[[paste(s, "shape2", sep = "_")]] <- lt$tau_shape2
+      } else {
+        # no calibration for this index / sensor: the older offset-only penalty
+        tau_s <- if (!is.null(priors$tau)) priors$tau[priors$var == v & priors$sensor == s] else numeric(0)
+        tau_s <- if (length(tau_s) && is.finite(tau_s[1])) tau_s[1] else 0.0156
+        f$V[jo, jo] <- f$V[jo, jo] + (pair_sd_factor * tau_s)^2 / max(np_s, 1)
+      }
+      # the deep-shade term: leaving each of the 781 areas out, its deep-shade term deviated from the others'
+      # prior by robust z SD 1.0-1.8 but SD 3-6 (pair-clustered SEs too small in the tails)
       jd <- match(paste(s, "cdark", sep = "_"), f$names)
       if (!is.na(jd)) {
         sd_d <- pr(v, s, "cdark")[2]
         if (!is.finite(sd_d) || sd_d <= 0) sd_d <- 0.05
         f$V[jd, jd] <- f$V[jd, jd] + (pair_sd_factor * sd_d)^2 / max(np_s, 1)
       }
+    }
+    if (!is.null(local_terms) && !is.null(priors$haze) && any(is.finite(priors$haze))) {
+      # (only with the global prior, which has these terms; with literature priors the pairs estimate them)
+      fixed <- c("haze", "dci", "ddark", paste(est, "cillum", sep = "_"))
+      jf <- stats::na.omit(match(fixed, f$names))
+      if (length(jf)) diag(f$V)[jf] <- diag(f$V)[jf] + 100
     }
     # combine with the priors (full covariance of the data estimate, independent priors)
     dci_prior <- function(v) {
@@ -297,6 +329,7 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     }
     pm <- vapply(f$names, function(nm) prn(nm)[1], numeric(1))
     ps <- vapply(f$names, function(nm) prn(nm)[2], numeric(1))
+    for (nm in intersect(names(tau_over), f$names)) if (is.finite(tau_over[[nm]]) && tau_over[[nm]] > 0) ps[[nm]] <- tau_over[[nm]]
     Vi <- tryCatch(solve(f$V + diag(1e-12, length(f$beta))), error = function(e) NULL)
     if (is.null(Vi)) next
     P <- diag(1 / ps^2, length(ps))
@@ -330,4 +363,20 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
     }
   }
   if (length(out)) do.call(rbind, out) else NULL
+}
+
+
+#' Between-area spread and per-pair noise of the local sensor-correction terms
+#'
+#' Read from inst/extdata/sensor_local_terms.csv (split-half analysis of the 994-area pair set,
+#' inst/scripts/pairs/split_terms.R): per index and sensor the between-area SD (`tau_*`) and the noise of one
+#' pair (`s_*`) of the offset, greenness slope and curvature and season shape, centred on an area's mean
+#' greenness. [pair_offsets()] uses them to decide how far a site's own pairs move each term.
+#'
+#' @return A data frame, or NULL if the file is missing.
+#' @export
+sensor_local_terms <- function() {
+  f <- system.file("extdata", "sensor_local_terms.csv", package = "ruska")
+  if (!nzchar(f) || !file.exists(f)) return(NULL)
+  utils::read.csv(f, stringsAsFactors = FALSE)
 }
