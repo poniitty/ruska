@@ -84,3 +84,7 @@ Then send `pair_cells.rds` and `pair_bins.rds` of each folder. The global model 
 `fit_global_model.R`) picks up every index found in the cells; the low-sun term is fitted for NDVI, SAVI and
 EVI2, the high-Arctic hinge for NDVI only until it has been tested for the others. Until then ruska corrects
 SAVI and EVI2 with a wide default prior and says so in `sensor_offsets()`.
+
+Done 2026-12-15: the 994-area global model with all five indices (version pairs994-joint-5idx-2026-12-15; NDVI,
+NIRv and NDMI unchanged to 1e-5). SAVI / EVI2 ETM+ - OLI at NDVI 0.5 -0.030 / -0.031 (tau 0.0065), TM - OLI -0.042,
+low-sun terms fitted, no high-Arctic hinge; held-out-area pair RMSE 0.025 / 0.028 (NDVI 0.030); placebo 0.000.
