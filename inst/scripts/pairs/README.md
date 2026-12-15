@@ -64,3 +64,23 @@ plus:
   keep the longer retries (6 attempts), which ride out throttling.
 - Tested offline only (local test cubes standing in for the catalogue): the first run on Roihu is the
   test of the network part. Start with a few points, e.g. `run_pair_sampling(pts[1:3, ], ...)`.
+
+## Rerun for SAVI and EVI2 (2026-12-15)
+
+`pair_analyse.R`, `pair_bins.R` and `pair_terrain.R` now also compute SAVI (L = 0.5) and EVI2 (the two-band
+EVI, no blue). The global correction for them needs the pair summaries made again from the pixel-level pair
+files; nothing has to be downloaded again. In every pair folder (the Allas runs, `pairs_global` and the two
+extra runs), with the current scripts:
+
+```r
+source("inst/scripts/pair_analyse.R")
+r <- analyse_pairs("<folder>", workers = 8)       # pair_cells.rds, pair_area_results.csv (now 5 indices)
+source("inst/scripts/pairs/pair_bins.R")
+pb <- bin_pairs("<folder>", workers = 8)          # pair_bins.rds (adds d_savi, d_evi2)
+# optional, only for the terrain table: source("inst/scripts/pairs/pair_terrain.R"); pair_terrain("<folder>")
+```
+
+Then send `pair_cells.rds` and `pair_bins.rds` of each folder. The global model (`fit_global_prior.R`, then
+`fit_global_model.R`) picks up every index found in the cells; the low-sun term is fitted for NDVI, SAVI and
+EVI2, the high-Arctic hinge for NDVI only until it has been tested for the others. Until then ruska corrects
+SAVI and EVI2 with a wide default prior and says so in `sensor_offsets()`.

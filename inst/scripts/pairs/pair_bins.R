@@ -48,6 +48,7 @@ bin_area <- function(f, haze_abs = 0.05, min_pairs = 5) {
       cik <- ci[k]
       vals <- data.frame(e_ndvi = m0$resid, d_red = (A$red - B$red)[k], d_nir = (A$nir - B$nir)[k],
                          d_nirv = (A$nirv - B$nirv)[k], d_ndmi = (A$ndmi - B$ndmi)[k],
+                         d_savi = (A$savi - B$savi)[k], d_evi2 = (A$evi2 - B$evi2)[k],
                          d_swir1 = (A$swir1 - B$swir1)[k])
       # relative to the pair's sunlit pixels
       sl <- cik > 0.5

@@ -102,6 +102,11 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   }
   # with the surface the cos i terms would count the shade twice: none by default
   if (is.null(terrain_terms)) terrain_terms <- if (is.null(sf)) "linear" else "none"
+  nog <- setdiff(dd$vars, unique(priors$var))
+  if (length(nog) && any(priors$var != "default"))
+    message("No global sensor prior for ", paste(nog, collapse = ", "), ": wide default prior (offset 0, sd 0.05), so ",
+            "their correction rests on the site's own pairs and shared years. Refit the global model with these ",
+            "indices (inst/scripts/pairs/fit_global_model.R) before using their trends.")
   so <- sensor_estimate(dd, reference = reference, priors = priors, rw_scale = rw_scale, shape = shape, ...)
   so$scene_time <- scene_time(cube$scenes$date)
   so$scene_sun <- cube$scenes$sun_elevation

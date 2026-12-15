@@ -23,7 +23,7 @@
 # from the median log ratios; the index differences they imply at each pixel). A split-half check (random
 # halves of the pairs) compares the empirical spread of a0 with its SE.
 
-idx_vars <- c("ndvi", "nirv", "ndmi")
+idx_vars <- c("ndvi", "nirv", "ndmi", "savi", "evi2")
 
 # Systematic clean-air blue difference per combination (first minus second sensor, reflectance), from the
 # 2026-12 global set: pairs whose scenes both had low aerosol (ETM+ atmos_opacity <= 0.05, OLI aerosol level
@@ -57,12 +57,15 @@ refl <- function(px, side) {
   out$ndvi <- (out$nir - out$red) / (out$nir + out$red)
   out$nirv <- out$ndvi * out$nir
   out$ndmi <- (out$nir - out$swir1) / (out$nir + out$swir1)
+  out$savi <- 1.5 * (out$nir - out$red) / (out$nir + out$red + 0.5)
+  out$evi2 <- 2.5 * (out$nir - out$red) / (out$nir + 2.4 * out$red + 1)
   out
 }
 
 index_from <- function(red, nir, swir1) {
   ndvi <- (nir - red) / (nir + red)
-  list(ndvi = ndvi, nirv = ndvi * nir, ndmi = (nir - swir1) / (nir + swir1))
+  list(ndvi = ndvi, nirv = ndvi * nir, ndmi = (nir - swir1) / (nir + swir1),
+       savi = 1.5 * (nir - red) / (nir + red + 0.5), evi2 = 2.5 * (nir - red) / (nir + 2.4 * red + 1))
 }
 
 # weighted least squares, SEs clustered by group (pairs)
@@ -288,7 +291,7 @@ analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pa
 
 analyse_pairs <- function(dir = "pairs", workers = 1, seed = 1, ...) {
   files <- list.files(dir, pattern = "\\.rds$", full.names = TRUE)
-  files <- files[!basename(files) %in% c("pair_cells.rds")]
+  files <- files[!grepl("^pair_", basename(files))]
   one <- function(f) tryCatch(analyse_area(f, ...), error = function(e) {
     message(basename(f), ": ", conditionMessage(e)); NULL })
   set.seed(seed)

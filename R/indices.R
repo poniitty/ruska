@@ -29,6 +29,21 @@ clamp <- function(x, lo, hi) pmin(pmax(x, lo), hi)
     description = "Near-infrared reflectance of vegetation, NDVI x B08 (Badgley et al. 2017)",
     fun = function(b) clamp(safe_div(b$B08 - b$B04, b$B08 + b$B04), -1, 1) * b$B08
   ),
+  savi = list(
+    bands = c("B04", "B08"),
+    group = "greenness",
+    description = paste("Soil-adjusted vegetation index 1.5 (B08 - B04) / (B08 + B04 + 0.5) (Huete 1988, L = 0.5);",
+                        "less sensitive to bright soil and rock under sparse vegetation"),
+    fun = function(b) safe_div(1.5 * (b$B08 - b$B04), b$B08 + b$B04 + 0.5)
+  ),
+  evi2 = list(
+    bands = c("B04", "B08"),
+    group = "greenness",
+    description = paste("Two-band enhanced vegetation index 2.5 (B08 - B04) / (B08 + 2.4 B04 + 1) (Jiang et al. 2008);",
+                        "EVI without the blue band, which is the band most affected by haze and by the TM / ETM+ /",
+                        "OLI atmospheric-correction differences"),
+    fun = function(b) safe_div(2.5 * (b$B08 - b$B04), b$B08 + 2.4 * b$B04 + 1)
+  ),
   ndmi = list(
     bands = c("B08", "B11"),
     group = "moisture",

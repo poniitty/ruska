@@ -47,7 +47,7 @@
 
 pt_db0 <- c("ETM-OLI8" = 0.006, "ETM-OLI9" = 0.006, "ETMd-OLI8" = 0.006, "ETMd-OLI9" = 0.006,
             "ETM-TM" = -0.004, "ETMd-TM" = -0.004, "OLI8-OLI9" = 0)
-pt_vars <- c("ndvi", "nirv", "ndmi")
+pt_vars <- c("ndvi", "nirv", "ndmi", "savi", "evi2")
 
 pt_plan <- function(workers) {
   if (requireNamespace("ruska", quietly = TRUE)) return(ruska:::set_workers(workers))
@@ -67,6 +67,8 @@ pt_refl <- function(px, side, scale) {
   out$ndvi <- (out$nir - out$red) / (out$nir + out$red)
   out$nirv <- out$ndvi * out$nir
   out$ndmi <- (out$nir - out$swir1) / (out$nir + out$swir1)
+  out$savi <- 1.5 * (out$nir - out$red) / (out$nir + out$red + 0.5)
+  out$evi2 <- 2.5 * (out$nir - out$red) / (out$nir + 2.4 * out$red + 1)
   out
 }
 

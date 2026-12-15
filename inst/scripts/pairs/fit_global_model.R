@@ -160,7 +160,7 @@ terms_for <- function(cb, dark = FALSE, v = "ndvi") {
   # no air-mass term: in the time series the season shape carries the sun's seasonal course (sensor_offsets);
   # no late-ETM+ drift: the acquisition-time term below explains its change (timing_test.R)
   # low-sun term for NDVI only (NDMI: -0.003 per 10 deg, no held-out gain)
-  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"), if (v == "ndvi") "ls")
+  tt <- c("a1", "a2", "h", "c", "e1", "e2", if (dark) c("k1", "k2"), if (v %in% c("ndvi", "savi", "evi2")) "ls")
   tt
 }
 
@@ -192,7 +192,9 @@ timing_fit <- function(z) {
 }
 timing <- list()
 cl <- cl[is.finite(cl$dsun), ]
-for (v in c("ndvi", "nirv", "ndmi")) {
+# indices in the pair cells (SAVI and EVI2 from cells made after 2026-12-15)
+gm_vars <- intersect(c("ndvi", "nirv", "ndmi", "savi", "evi2"), unique(cl$var))
+for (v in gm_vars) {
   j <- cl$var == v
   tf <- timing_fit(cl[j, ])
   timing[[v]] <- tf
@@ -202,7 +204,7 @@ for (v in c("ndvi", "nirv", "ndmi")) {
 }
 
 fits <- list()
-for (v in c("ndvi", "nirv", "ndmi")) for (cb in names(db0)) {
+for (v in gm_vars) for (cb in names(db0)) {
   z <- cl[cl$var == v & cl$combo == cb, ]
   if (length(unique(z$pid)) < 50) next
   np <- tapply(z$pid, z$key, function(p) length(unique(p)))
@@ -276,7 +278,7 @@ f_area <- function(sn, v) {
   if (is.null(f)) NULL else f$fit$area[f$fit$area$se > 0, ]
 }
 get <- function(f, k) if (k %in% names(f$fit$b)) c(f$fit$b[[k]], f$fit$se[[k]]) else c(0, 0)
-for (v in c("ndvi", "nirv", "ndmi")) {
+for (v in gm_vars) {
   for (sn in c("ETM", "ETMd", "TM")) {
     if (sn == "TM") {
       fe <- fits[[paste(v, "ETM-OLI")]]; ft <- fits[[paste(v, "ETM-TM")]]
@@ -380,14 +382,14 @@ if (!is.na(bins_file) && file.exists(bins_file)) {
     g
   }
   sfs <- list()
-  for (vv in c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi")) {
+  for (vv in c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi", savi = "d_savi", evi2 = "d_evi2")) {
     if (!vv %in% names(b0)) next
     col <- vv
     e <- surf("ETM-OLI8"); t <- surf("ETM-TM"); pl <- surf("OLI8-OLI9")
     s1 <- rbind(data.frame(sensor = "ETM", e), data.frame(sensor = "ETMd", e),
                 data.frame(sensor = "TM", e[, 1:2], value = e$value - t$value, se = sqrt(e$se^2 + t$se^2)),
                 data.frame(sensor = "placebo", pl))
-    s1$var <- names(which(c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi") == vv))
+    s1$var <- names(which(c(ndvi = "e_ndvi", nirv = "d_nirv", ndmi = "d_ndmi", savi = "d_savi", evi2 = "d_evi2") == vv))
     sfs[[vv]] <- s1
   }
   sf <- do.call(rbind, sfs)
