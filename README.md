@@ -1,6 +1,7 @@
 # ruska
 
-Pixel-wise, multi-index land surface phenology from Sentinel-2.
+Pixel-wise, multi-index land surface phenology from Sentinel-2, and phenology-aware greening trends
+from Landsat (1984-).
 
 *Ruska* is the Finnish word for the autumn colours of the northern fells. For every pixel of a
 landscape the package models the typical annual cycle and each year's departure from it in greenness,
@@ -9,8 +10,15 @@ daily curves at chosen sites, autumn-colour summaries, snow melt-out dates and f
 models. It is built for natural landscapes, tundra first, but runs on any vegetated surface in either
 hemisphere.
 
-The Sentinel-2 workflow is complete. Trends are deliberately not estimated from Sentinel-2 (the series
-is too short); they will come with Landsat (1984-) and local sensor harmonisation.
+Two workflows share the same code:
+
+- **Sentinel-2** (2015-): phenology, anomalies, autumn colour and snow products at 10-20 m. Trends are
+  deliberately not estimated from Sentinel-2; the series is too short.
+- **Landsat** (1984-): long-term greening trends at 30 m, measured as changes of each pixel's seasonal
+  curve (earlier or later spring and autumn, a higher peak, an overall lift) rather than of an annual
+  statistic, with the TM, ETM+ and OLI sensor differences corrected inside the workflow and their
+  uncertainty carried into the trend standard errors. A second, correction-free method maps where
+  within a landscape change has been faster or slower. See [Landsat trends](#landsat-trends).
 
 ## Installation
 
@@ -21,10 +29,15 @@ remotes::install_github("poniitty/ruska")
 ```
 
 ruska starts from the output files of [snowman](https://github.com/poniitty/snowman): Sentinel-2
-reflectance images with Sen2Cor's scene classification (SCL), the scene table, and optionally
-snowman's per-pixel cloud, snow and water probabilities.
+reflectance images with Sen2Cor's scene classification (SCL), or Landsat Collection 2 Level-2 surface
+reflectance with its quality bands, the scene table, and optionally snowman's per-pixel cloud, snow and
+water probabilities and its elevation model.
 
 ## Running a landscape
+
+`build_cube()` recognises the platform from snowman's scene table, so the first steps are the same for
+both. The Sentinel-2 workflow is shown here; the Landsat workflow is under
+[Landsat trends](#landsat-trends).
 
 `inst/scripts/run_landscape.R` runs the whole workflow on one landscape, from the snowman files to the
 products, with comments on each step:
@@ -322,9 +335,140 @@ Known limitations:
   `inst/scripts/shadow_check.R` measures with the site's DEM whether kept observations on weakly lit
   slopes are still biased.
 
+## Landsat trends
+
+Greening in tundra and mountains is usually measured as the trend of an annual statistic of Landsat
+NDVI, such as the summer maximum, after the three sensor generations have been made comparable with
+fixed coefficients. Both steps are biased:
+
+- **Sampling changes over time.** At Kilpisjärvi a pixel had 0.2-3.4 usable summer images a year in
+  1984-98 and 9-16 in 2023-26. A maximum from one or two images misses the peak, so rising image
+  numbers alone look like greening (Bayle et al. 2024).
+- **Timing is mistaken for greenness.** On a fixed date an early year looks greener.
+- **The sensors differ, and not by a constant.** TM and ETM+ read NDVI about 0.08 and 0.05 lower than
+  OLI at NDVI 0.5, and the difference changes with the greenness of the pixel, the sun, the haze, the
+  overpass time and the darkness of shaded slopes. An error of 0.01 in the TM correction makes a false
+  trend of about 0.003 NDVI per decade.
+
+`inst/scripts/run_landsat_trends.R` runs the workflow with comments on each step, and
+`inst/scripts/WORKFLOW.md` describes the whole chain from imagery to the global sensor model. In short:
+
+```r
+library(ruska)
+cube <- build_cube(site, base_dir, workers = 8)        # Landsat bands on the Sentinel-2 names and scale
+screen_cube(cube, workers = 8, memmax = 3)              # screening, centred per sensor
+terrain_layers(cube)                                    # slope, aspect, sun incidence from the DEM
+cluster_pixels(cube, n_clusters = 8)
+sensor_offsets(cube)                                    # sensor correction: global model + local pairs
+sensor_pairs(cube)                                      # check: same-day pairs, observed vs predicted
+cluster_priors(cube, workers = 8)                       # yearly shifts and greenness anomalies
+fit_trends(cube, workers = 8)                           # pixel trends with standard errors
+fit_trends(cube, year_range = c(1999, 2026), suffix = "_y99")   # sensitivity: without the TM-only era
+fit_era_trends(cube)                                    # one trend per sensor: TM, ETM+, OLI
+trend_diagnostics(cube)                                 # within-era trends, residual offsets, flags
+relative_change(cube)                                   # correction-free relative change
+```
+
+### What the trend model does
+
+Each pixel has a typical seasonal curve, aligned over years and with one peak. Each year departs from
+it by a spring and an autumn shift (days) and by a weaker or stronger season, shared partly by a
+cluster of similar pixels and partly the pixel's own. Trends are four gradual changes per pixel and
+index: spring shift, autumn shift, seasonal amplitude and overall level, per decade. From the fitted
+curves `fit_trends()` reports trends of the season mean (integral), median, peak, amplitude, peak day,
+half-way green-up and senescence days and season length, each with its standard error
+(`trend_<index>.tif`).
+
+- **Every observation counts by its place in the season**, so a year with three images in early July
+  and a year with fifteen estimate the same quantities; the first leans more on the cluster's yearly
+  values. The number of usable observations is written out with every product.
+- **Equal weight per year.** Otherwise the image-rich recent decade decides the trend.
+- **Trends from the pixel's own data**, with a prior centred on the landscape's mean trend whose width
+  is estimated from the data. Cluster trends are removed from the yearly priors, so trend maps do not
+  follow the clusters.
+- **Weak or irregular seasonality.** Pixels whose relative NDVI amplitude is below 0.2 (bare ground,
+  sparse vegetation, evergreen or afroalpine pixels) are fitted without timing: no shifts, no one-peak
+  constraint, and only level, mean, median, peak and amplitude trends.
+  `cluster_priors(general = "weak")` does the same for whole clusters.
+
+### Sensor correction
+
+Every TM and ETM+ observation is put on the OLI scale before the models see it. The correction comes
+from a global model fitted to image pairs taken by two sensors 1-3 days apart (where neighbouring orbit
+paths overlap, and while two satellites flew together) in 994 areas worldwide, with Landsat 8 against
+Landsat 9 as a placebo. Terms:
+
+| Term | NDVI, ETM+ vs OLI |
+|---|---|
+| Offset at NDVI 0.5, clean air, OLI's overpass time | -0.048 (late ETM+ -0.044, TM -0.077) |
+| Dependence on greenness (quadratic) | largest at middle greenness |
+| Season | late summer about 0.01 more negative |
+| Haze difference between the scenes (blue band) | -1.4 per unit of blue |
+| Overpass time, same for all sensors | -0.008 per 10° of sun-elevation difference |
+| Low sun, below 30° | -0.010 per 10° |
+| Beyond 68° latitude | -0.011 per 10° |
+| Dark and shaded pixels (a surface over NIR brightness and sun incidence) | up to -0.19 |
+
+The table is in `inst/extdata/sensor_prior_global.csv` and `inst/extdata/sensor_shade_surface.csv`
+(NDVI, NIRv and NDMI). Pooled between areas, the offsets still differ by about 0.010 NDVI. Each site
+starts from the global model and moves away from it only with its own evidence: its own same-day pairs
+(penalised when few), then shared years without pairs. Offsets that only trend continuity could
+identify are never used; they are reported as a diagnostic, because they absorbed real steps where an
+early era was sparse. The correction's uncertainty enters every level trend's standard error through
+each sensor's changing share of the observations. `sensor_offsets()` records per sensor the offset,
+its source (own pairs, shared years, global model only) and how far the site's data moved it.
+
+The global model predicts the pairs of 180 areas it had not seen as well as a model fitted on those
+areas (NDVI error 0.0269 vs 0.0268).
+
+### Checks and sensitivity runs
+
+- `sensor_pairs()`: model-free sensor differences in a site's own same-day pairs, against the model.
+- `sensor_robustness()`: placebo satellites (Landsat 9 against 8), placebo eras, split halves.
+- `fit_era_trends()`: one trend per sensor (`trend_<index>_era_TM.tif`, `_ETM`, `_OLI`). Sensor offsets
+  cancel within one sensor, so these trends do not depend on them. They show the trend shape where data
+  are rich, and the OLI trend (2013-) is a recent trend without any correction.
+- `fit_trends(year_range = c(1999, 2026))`: the trend without the sparse TM-only era.
+- `trend_diagnostics()`: within-era trends, residual offsets after correction and their dependence on
+  greenness, with plain-language flags (`diagnostics/trend_diagnostics.json`).
+- `trend_sensitivity()`: trends with an alternative correction on a pixel sample.
+
+### Relative change
+
+`relative_change()` compares each pixel, in every image, with what the rest of its landscape shows in
+the same image. Whatever affects the whole image cancels: haze, the sensor, the sun, the year's weather
+and any error of the sensor correction. What remains is each pixel's position within its landscape,
+followed over the years: yearly relative positions with standard errors, changes between 5-year
+periods, persistent breaks and one-year episodes (such as insect damage). Indices: NDVI, NIRv, NDMI,
+NBR, BITM, SWM and RGR. A change shared by the whole landscape cancels by design, so this maps where
+change was faster or slower, not how much the landscape changed. Where it agrees with the trend maps,
+a spatial pattern survives two independent treatments of the sensors.
+
+### Validation
+
+- Synthetic sites with known trends (`simulate_landsat_site()`), including sites replaying the real
+  image calendars of five Arctic sites with simulated sensor differences: timing trends within 1 day
+  per decade; pixel trends r 0.89-0.97 with the truth, 95 % intervals covering 94-100 %.
+- A terrain simulation with real overpass times recovers a true difference in greening between north-
+  and south-facing slopes to 80-100 %.
+- Test sites, 150 × 150 pixels each: Kilpisjärvi, Toolik, Bylot, Togiak, Svalbard, Cairngorms, Pizol,
+  Mt Elgon and Kosciuszko. Median pixel trends in peak NDVI +0.008 to +0.033 per decade at six of seven
+  sites run so far; trend and relative change agree pixel by pixel at r 0.54-0.90.
+
+Known limitations: before about 2000 most sites have few images, all TM, so full-period trends and their
+spatial patterns can depend on the TM correction (report 1999-2026 beside them). Above about 72°N,
+Landsat 7 stopped imaging soon after Landsat 8 started, so ETM+ and OLI overlap in one or two summers
+only and those sites rely on the global model. The trend model assumes gradual change; fires and
+outbreaks are flagged, not modelled as breaks.
+
 ## Trying it without data
 
 ```r
 truth <- simulate_s2_site(tempdir(), nrow = 40, ncol = 40)
 cube  <- build_cube("synthetic", tempdir())
+
+# Landsat: satellites in turn 1984-, optional band gains per satellite for harmonisation tests
+truth_ls <- simulate_landsat_site(file.path(tempdir(), "ls"), nrow = 20, ncol = 20, years = 1999:2020,
+                                  sensor_gain = list(LE07 = c(B08 = 0.96)))
+cube_ls  <- build_cube("synthetic_ls", file.path(tempdir(), "ls"))
 ```
