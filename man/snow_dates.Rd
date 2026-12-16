@@ -48,7 +48,7 @@ over the years \code{melt_median}, \code{melt_sd}, \code{melt_n} (bracketed year
 \description{
 Estimates, for every pixel and season-year, the day the pixel became snow-free in spring (melt-out)
 and the day persistent snow returned in autumn (snow-on), with the interval that brackets each. The
-snow state of every clear observation comes from the snowman snow probability (\code{p_snow}; snow at= p_snow_min, snow-free below p_snow_free, in between ambiguous and skipped); scenes without asnowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.Clear means a snowman cloud probability <= max_p_cloud (SCL not cloud, shadow, cirrus or no datafor unclassified scenes) and the sun at least min_sun degrees high.
+snow state of every clear observation comes from the snowman snow probability (\code{p_snow}; snow at= p_snow_min, snow-free below p_snow_free, in between ambiguous and skipped); scenes without asnowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.Clear means a snowman cloud probability <= max_p_cloud (SCL not cloud, shadow, cirrus or no datafor unclassified scenes) and the sun at least min_sun degrees high. Scenes that failed geometry_check()are not used.
 }
 \details{
 The snow-free season of a pixel-year is its longest run of snow-free observations (by the days it
