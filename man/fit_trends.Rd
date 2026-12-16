@@ -27,6 +27,9 @@ fit_trends(
   year_range = NULL,
   sensors = NULL,
   weak_mode = TRUE,
+  sparse = c(peak = 0.25, amp = 0.08),
+  sparse_action = c("mask", "flag"),
+  min_season = 40,
   memmax = 2,
   max_cells = NULL,
   workers = 1,
@@ -94,6 +97,20 @@ seasonal) are fitted without timing (default TRUE): no cluster or own shifts, no
 one-peak shape constraint and an additive level, as in the flexible mode of \code{\link[=cluster_priors]{cluster_priors()}}
 (\code{general = "weak"} does the same for whole clusters already in the priors). Their level, mean, median,
 peak and amplitude trends are kept.}
+
+\item{sparse}{Thresholds for sparse or no vegetation, from the pixel's stage-1 NDVI baseline in the season
+window: peak below \code{peak} (default 0.25) or seasonal range below \code{amp} (default 0.08). At Kilpisjarvi
+pixels below 0.4 typical peak NDVI (boulder fields, rock) had negative trends (season mean -0.003 per
+decade, 22-35 \% significant) although same-day image pairs of 994 areas show the sensor correction
+right at low NDVI; a few hundredths of NDVI of seasonal signal are as easily changed by lichen, moisture,
+illumination or snow remnants as by vegetation. NULL: no flag.}
+
+\item{sparse_action}{"mask" (default): no trends for sparse pixels, only their typical values and the
+\code{sparse} layer; "flag": trends kept, \code{sparse} layer 1.}
+
+\item{min_season}{Pixels whose typical season (half-way green-up to half-way senescence) is shorter than
+this many days (late snowbeds) get no timing trends (default 40); their level, peak and integral trends
+are kept. Their melt-out trend (\code{\link[=sen_trends]{sen_trends()}} on snow.tif) describes their timing better.}
 
 \item{memmax, max_cells, workers}{Memory per worker (GB), block size override and parallel workers.}
 

@@ -77,6 +77,17 @@
 #'   one-peak shape constraint and an additive level, as in the flexible mode of [cluster_priors()]
 #'   (`general = "weak"` does the same for whole clusters already in the priors). Their level, mean, median,
 #'   peak and amplitude trends are kept.
+#' @param sparse Thresholds for sparse or no vegetation, from the pixel's stage-1 NDVI baseline in the season
+#'   window: peak below `peak` (default 0.25) or seasonal range below `amp` (default 0.08). At Kilpisjarvi
+#'   pixels below 0.4 typical peak NDVI (boulder fields, rock) had negative trends (season mean -0.003 per
+#'   decade, 22-35 % significant) although same-day image pairs of 994 areas show the sensor correction
+#'   right at low NDVI; a few hundredths of NDVI of seasonal signal are as easily changed by lichen, moisture,
+#'   illumination or snow remnants as by vegetation. NULL: no flag.
+#' @param sparse_action "mask" (default): no trends for sparse pixels, only their typical values and the
+#'   `sparse` layer; "flag": trends kept, `sparse` layer 1.
+#' @param min_season Pixels whose typical season (half-way green-up to half-way senescence) is shorter than
+#'   this many days (late snowbeds) get no timing trends (default 40); their level, peak and integral trends
+#'   are kept. Their melt-out trend ([sen_trends()] on snow.tif) describes their timing better.
 #' @param memmax,max_cells,workers Memory per worker (GB), block size override and parallel workers.
 #' @param pixels Optional: fit only evenly spaced rows holding about this many pixels (sensitivity runs; the
 #'   other pixels are NA).
@@ -91,7 +102,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
                        lambda = NULL, mu = 0.1, rho = 10, rho_tau = 10, own_sd = 5, n_draws = 30, step = 0.5,
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
-                       sensors = NULL, weak_mode = TRUE, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
+                       sensors = NULL, weak_mode = TRUE, sparse = c(peak = 0.25, amp = 0.08),
+                       sparse_action = c("mask", "flag"), min_season = 40, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
                        suffix = "") {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, priors_file)
@@ -107,6 +119,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   k <- priors$k
   years <- axis$years
   ny <- length(years)
+  sparse_action <- match.arg(sparse_action)
+  if (is.null(sparse)) sparse <- c(0, 0)
   keep_sensor <- NULL
   if (!is.null(sensors)) {
     sc_cls <- sensor_class(cube$scenes)
@@ -147,7 +161,8 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   settings <- list(rho = rho, rho_tau = rho_tau, own_sd = own_sd, width = width, n_draws = n_draws,
                    uncertain_weight = uncertain_weight, screen_args = screen_args, sens_unc = sens_unc,
                    min_rel_amp = min_rel_amp, year_range = year_range, cluster_trend = cluster_trend,
-                   keep_sensor = keep_sensor, weak_mode = weak_mode,
+                   keep_sensor = keep_sensor, weak_mode = weak_mode, sparse_peak = sparse[1], sparse_amp = sparse[2],
+                   sparse_action = sparse_action, min_season = min_season,
                    year_weight = year_weight, year_weight_cap = year_weight_cap)
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
@@ -251,9 +266,10 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
 # Internal: names of the layers of trend_<var>.tif
 trend_layer_names <- function() {
   par <- c("spring_shift", "autumn_shift", "amplitude_rel", "level")
-  met <- c("mean", "median", "peak", "amplitude", "peak_doy", "up_doy", "down_doy", "season_length")
+  met <- c("mean", "median", "peak", "amplitude", "peak_doy", "up_doy", "down_doy", "season_length",
+           "integral", "integral_small")
   c(paste0(par, "_trend"), paste0(par, "_trend_se"), paste0(met, "_trend"), paste0(met, "_trend_se"),
-    paste0("typical_", met), "typical_ndvi_rel_amp", "n_obs", "n_years", "first_year", "last_year")
+    paste0("typical_", met), "typical_ndvi_rel_amp", "n_obs", "n_years", "first_year", "last_year", "sparse")
 }
 
 # Internal: prior widths of the trend coefficients (per decade): fixed defaults (deviations from the
@@ -522,6 +538,7 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   Dg <- matrix(season_doy(sg, axis$start_doy), npix, length(sg), byrow = TRUE)
   cl1 <- d$cl + 1
   rel <- ndvi_rel_amp(d$bv, ss, axis, sg)
+  sparse <- sparse_pixels(d$bv, ss, axis, sg, settings$sparse_peak, settings$sparse_amp)
   if (isTRUE(settings$pilot)) {
     # pilot fits for the prior widths: posterior means and effective variances of the trend coefficients
     gpx <- general_pixels(priors, d$cl, d$weak)
@@ -618,9 +635,26 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     tr_se <- apply(trd, c(1, 2), stats::sd, na.rm = TRUE)
     par_draw <- sapply(seq_len(nd), function(j) tot_draw(j), simplify = "array")
     par_se <- apply(par_draw, c(1, 2), stats::sd, na.rm = TRUE)
-    out[[v]] <- cbind(tot, par_se, tr, tr_se, m0, rel, n_obs, n_years, first, last)
+    out[[v]] <- cbind(tot, par_se, tr, tr_se, m0, rel, n_obs, n_years, first, last, sparse = as.numeric(sparse))
     bad <- n_obs < 3 | d$static
-    out[[v]][bad, seq_len(ncol(out[[v]]) - 4)] <- NA
+    out[[v]][bad, seq_len(ncol(out[[v]]) - 5)] <- NA
+    ln <- trend_layer_names()
+    if (ncol(out[[v]]) != length(ln)) stop("internal: trend columns ", ncol(out[[v]]), " vs layer names ", length(ln))
+    # sparse or no vegetation (boulder fields, rock, bare soil): no trends by default; their seasonal
+    # signal is a few hundredths of NDVI, comparable with surface, illumination and correction effects
+    if (identical(settings$sparse_action, "mask") && any(sparse)) {
+      keep <- c(grep("^typical_", ln, value = TRUE), "n_obs", "n_years", "first_year", "last_year", "sparse")
+      out[[v]][sparse, !ln %in% keep] <- NA
+    }
+    # very short seasons (late snowbeds): few observations inside the season, timing trends not reliable
+    if (!is.null(settings$min_season) && settings$min_season > 0) {
+      tsl <- out[[v]][, match("typical_season_length", ln)]
+      short <- !is.na(tsl) & tsl < settings$min_season
+      tc <- c(paste0(c("spring_shift", "autumn_shift"), "_trend"), paste0(c("spring_shift", "autumn_shift"), "_trend_se"),
+              paste0(c("peak_doy", "up_doy", "down_doy", "season_length"), "_trend"),
+              paste0(c("peak_doy", "up_doy", "down_doy", "season_length"), "_trend_se"))
+      out[[v]][short, match(tc, ln)] <- NA
+    }
     # weakly seasonal pixels (tropical mountains without a dry or cold season, evergreen canopies): their
     # half-way dates jump between seasons and wrap around the season-year, so no timing trends
     if (!is.null(settings$min_rel_amp) && settings$min_rel_amp > 0) {
@@ -637,22 +671,29 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
 
 # Internal: metrics of the trend curves at time t (decades from the reference year): the typical curve
 # shifted by the timing trends, its seasonal amplitude scaled by the amplitude trend, plus the level trend
-trend_curve_metrics <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, t, amp) {
+trend_curve_metrics <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, t, amp, base = NULL) {
   sh <- (tot[, "sp"] * hs_g + tot[, "au"] * (1 - hs_g)) * t
   val <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
   cv <- if (amp) val + (tot[, "amp"] * (val - fl) + tot[, "lev"]) * t else val + tot[, "lev"] * t
   cm <- curve_metrics(cv, sg, start_doy)
   med <- apply(cv, 1, stats::median)
   amp_m <- cm[, "peak"] - apply(cv, 1, min)
+  # area under the curve over the season window (index x days; the "large integral" of TIMESAT) and above
+  # the typical curve's minimum in the window (the "small integral": the seasonal part only, against a
+  # base that is the same for every year, so a lift of the whole season counts as well)
+  stp <- if (length(sg) > 1) sg[2] - sg[1] else 1
+  if (is.null(base)) base <- apply(cyclic_eval(typ, Dg, deriv = FALSE)$val, 1, min)
   cbind(cm[, "mean", drop = FALSE], median = med, cm[, "peak", drop = FALSE], amplitude = amp_m,
-        cm[, c("peak_doy", "up_doy", "down_doy"), drop = FALSE], season_length = cm[, "down_doy"] - cm[, "up_doy"])
+        cm[, c("peak_doy", "up_doy", "down_doy"), drop = FALSE], season_length = cm[, "down_doy"] - cm[, "up_doy"],
+        integral = rowSums(cv) * stp, integral_small = rowSums(pmax(cv - base, 0)) * stp)
 }
 
 # Internal: trends per decade of the curve metrics: difference of the trend curves half a decade either
 # side of the reference year
 trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp) {
-  a <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, 0.5, amp)
-  b <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, -0.5, amp)
+  base <- apply(cyclic_eval(typ, Dg, deriv = FALSE)$val, 1, min)
+  a <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, 0.5, amp, base)
+  b <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, -0.5, amp, base)
   a - b
 }
 
@@ -687,4 +728,15 @@ fit_era_trends <- function(cube, eras = list(TM = "TM", ETM = c("ETM", "ETMd"), 
     out[[nm]] <- fit_trends(cube, sensors = eras[[nm]], suffix = paste0("_era_", nm), ...)
   }
   invisible(out)
+}
+
+
+# Internal: sparse or no vegetation from the stage-1 NDVI baseline in the season window
+sparse_pixels <- function(bv, ss, axis, sg, peak = 0.25, amp = 0.08) {
+  cn <- paste0("ndvi", sprintf("_c%02d", seq_len(ss$k)))
+  if (is.null(peak) || !all(cn %in% colnames(bv))) return(rep(FALSE, nrow(bv)))
+  cv <- bv[, cn, drop = FALSE] %*% t(cyclic_basis(season_doy(sg, axis$start_doy), ss$k))
+  mx <- apply(cv, 1, max)
+  s <- !is.na(mx) & (mx < peak | mx - apply(cv, 1, min) < amp)
+  s
 }
