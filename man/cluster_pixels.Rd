@@ -16,7 +16,8 @@ cluster_pixels(
   static_amp = 0.04,
   weak_rel = 0.2,
   features = c("curve", "shape"),
-  terrain = FALSE
+  terrain = FALSE,
+  min_share = 0.02
 )
 }
 \arguments{
@@ -48,6 +49,11 @@ clusters carry the year-to-year anomalies only (see \code{\link[=fit_trends]{fit
 
 \item{terrain}{Add elevation, slope and northness (from snowman's predictors/ALOSDEM.tif) as features
 (default FALSE); together they weigh as much as one curve.}
+
+\item{min_share}{Clusters holding a smaller share of the clustered pixels are merged into their nearest
+neighbours (default 0.02), so that the number of clusters can be smaller than \code{n_clusters}. A cluster of
+0.5 \% of a 20 km site (Kilpisjarvi, 16 clusters) carried priors from very few pixels in the sparse TM
+years: its yearly shifts oscillated by up to 20 days and kept the priors from settling.}
 }
 \value{
 A SpatRaster with the cluster of every pixel, also written to \code{cluster.tif} in the cube
