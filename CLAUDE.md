@@ -1613,6 +1613,15 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   (low r, cloudy or hazy), TM Tier 2 tested 37: 35 fail, 2 pass (1987-10-02, 1991-06-25); untested Tier 2 all fail.
   geometry.csv; scenes.csv geom_ok; qa_classes(geometry = TRUE) rejects failed scenes, so screen_cube() and all
   later steps must be rerun. Open: the level function / shade surface over bare rock (spectrum, not NDVI level).
+  Nine test sites (2026-12-16; 21-76 s each; share of kept observations dropped, old screening codes): TM
+  Kilpisjarvi 20.7 %, Cairngorms 12.7, Togiak 8.8, Svalbard 6.6, MtElgon 5.9, Bylot 5.2, Pizol 5.2, Kosciuszko 2.2,
+  Toolik 0; ETM+ / OLI <= 1.9 % except Svalbard (ETM+ 5.4, OLI 2.2: untested Tier 2 scenes; 75 of 83 tested OLI
+  Tier 2 scenes pass there). Tested TM Tier 2 fail 85 of 118 (Svalbard 9 of 18). Failed scenes are flattened
+  towards the landscape mean at every site checked (TM failed minus passed, low / high 20 % typical peak: Kilpisjarvi
+  +0.14 / -0.15, Cairngorms +0.27 / -0.05, Pizol +0.33, Bylot +0.08 / -0.05; Svalbard 0 / -0.35, bare landscape).
+  Failed Tier 1 1-7 % of tested (Toolik 38 of 516: early-season snowy scenes with few clear pixels, median 385 vs
+  13 000 kept, r ~0.1). A stricter rule (also require r < expected - 0.25, or peak < 0) changed little (T1 fails
+  Toolik 38 -> 32, Togiak 26 -> 20, Bylot 22 -> 16; Tier 2 fails unchanged), so kept simple.
 - Trend products (2026-12-16, maintainer: integrals, robust trends, bare rock, snowbeds): `fit_trends()` now gives
   `integral` (area under the curve over the season window, index x days) and `integral_small` (above the typical
   curve's in-window minimum) as metric trends and typical values; `sparse = c(peak = 0.25, amp = 0.08)` on the
