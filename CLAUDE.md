@@ -1613,3 +1613,17 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   (low r, cloudy or hazy), TM Tier 2 tested 37: 35 fail, 2 pass (1987-10-02, 1991-06-25); untested Tier 2 all fail.
   geometry.csv; scenes.csv geom_ok; qa_classes(geometry = TRUE) rejects failed scenes, so screen_cube() and all
   later steps must be rerun. Open: the level function / shade surface over bare rock (spectrum, not NDVI level).
+- Trend products (2026-12-16, maintainer: integrals, robust trends, bare rock, snowbeds): `fit_trends()` now gives
+  `integral` (area under the curve over the season window, index x days) and `integral_small` (above the typical
+  curve's in-window minimum) as metric trends and typical values; `sparse = c(peak = 0.25, amp = 0.08)` on the
+  stage-1 NDVI baseline flags sparse / unvegetated pixels (layer `sparse`; `sparse_action = "mask"` default: only
+  typical values kept); `min_season = 40` withholds timing trends where the typical season is shorter (snowbeds).
+  `sen_trends()`: Theil-Sen slope per decade (+ rank 95 % interval, Mann-Kendall z, n years) of yearly metrics from
+  fit_pixels() (years with < `min_support` 3 kept obs left out; integral = season mean x window days) and of the
+  melt-out day from snow.tif. Synthetic (Landsat, 20 x 20, 2001-2020): Sen vs model mean trend r 0.93, medians
+  0.042 / 0.041; barren type 88 % flagged sparse, no vegetated pixel. Full Kilpisjarvi (old run): sparse 3.5 % of
+  pixels (peak trend -0.002); the browning sits at typical peak 0.25-0.4 (4 %, peak -0.009 / decade, 41 % z < -2;
+  short-season snowbeds among them -0.019), which pair checks do not attribute to the correction's low end
+  (observed vs model ETM+ - OLI at NDVI 0.1-0.2 0.022 / 0.023 relative to 0.4-0.6) but which is absent in 1999-2026
+  (TM era). The quadratic level shape over-predicts at NDVI > 0.8 (pairs 0.015 vs model 0.039 relative to 0.4-0.6).
+  Rows sampled with `fit_trends(pixels = )` (sensitivity runs) are evenly spaced rows: other rows NA by design.
