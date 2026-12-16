@@ -6,7 +6,8 @@
 #' >= `p_snow_min`, snow-free below `p_snow_free`, in between ambiguous and skipped); scenes without a
 #' snowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.
 #' Clear means a snowman cloud probability <= `max_p_cloud` (SCL not cloud, shadow, cirrus or no data
-#' for unclassified scenes) and the sun at least `min_sun` degrees high.
+#' for unclassified scenes) and the sun at least `min_sun` degrees high. Scenes that failed [geometry_check()]
+#' are not used.
 #'
 #' The snow-free season of a pixel-year is its longest run of snow-free observations (by the days it
 #' spans). Melt-out is bracketed by the last snow observation before that run (`melt_lo`) and the run's
@@ -58,6 +59,8 @@ snow_dates <- function(cube, p_snow_min = 50, p_snow_free = 20, max_p_cloud = 30
   sc <- cube$scenes
   has <- if (is.null(sc$has_class)) rep(TRUE, nrow(sc)) else sc$has_class
   sun_ok <- is.na(sc$sun_elevation) | sc$sun_elevation >= min_sun
+  # scenes that failed geometry_check() (misplaced, e.g. Landsat Tier 2) would put snow in the wrong place
+  if (!is.null(sc$geom_ok)) sun_ok <- sun_ok & (is.na(sc$geom_ok) | as.logical(sc$geom_ok))
   ynames <- c("melt_doy", "melt_lo", "melt_hi", "melt_se", "melt_flag", "snowon_doy", "snowon_lo",
               "snowon_hi", "snowon_flag")
   lnames <- c(as.vector(t(outer(years, ynames, paste, sep = "_"))), "melt_median", "melt_sd", "melt_n")
