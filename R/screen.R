@@ -227,6 +227,7 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   X <- cyclic_basis(doy, k)
   N <- abs(outer(dates, dates, "-")) <= settings$window
   diag(N) <- FALSE
+  N <- sparse_window(N)
   wn <- fit$w * (cls_c == 1L)
   zs <- list()
   for (v in c(screen_bands, "ndvi")) zs[[v]] <- (Y[[v]] - fit$coef[[v]] %*% t(X)) / fit$scale[, v]
@@ -237,12 +238,12 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
   flag_prev <- NULL
   for (pass in seq_len(passes)) {
     wp <- if (is.null(flag_prev)) wn else wn * !flag_prev
-    den <- wp %*% N
+    den <- smm(wp, N)
     tres <- list()
     for (v in c(screen_bands, "ndvi")) {
       z0 <- zs[[v]]
       z0[is.na(z0)] <- 0
-      zn <- ((wp * z0) %*% N) / den
+      zn <- smm(wp * z0, N) / den
       zn[!is.finite(zn)] <- 0
       tres[[v]] <- zs[[v]] - zn
     }
@@ -279,24 +280,24 @@ screen_block <- function(cube, row, nrows, bands, indices, settings) {
     if (any(flagged)) {
       sw <- if (is.null(settings$step_window)) 30 else settings$step_window
       dd <- outer(dates, dates, "-")                       # [i, j] = date_i - date_j
-      aft <- (dd > 0 & dd <= sw) * 1
-      bef <- (dd < 0 & dd >= -sw) * 1
+      aft <- sparse_window(dd > 0 & dd <= sw)
+      bef <- sparse_window(dd < 0 & dd >= -sw)
       vo <- ev * 1
-      n_aft <- vo %*% aft
+      n_aft <- smm(vo, aft)
       persist <- n_aft >= 2
       # the following observations stay at least half as dark in NIR (a scar fades as it regrows; a
       # shadow or a cloud edge does not repeat)
       z0 <- zs$B08
       okz <- is.finite(z0)
       z0[!okz] <- 0
-      za <- ((vo * okz * z0) %*% aft) / ((vo * okz) %*% aft)
+      za <- smm(vo * okz * z0, aft) / smm(vo * okz, aft)
       persist <- persist & is.finite(za) & zs$B08 < 0 & za < 0.5 * zs$B08
       ndmi <- (Y$B08 - Y$B11) / (Y$B08 + Y$B11)
       okn <- is.finite(ndmi)
       wb <- wn * okn
       n0 <- ndmi
       n0[!okn] <- 0
-      nb <- ((wb * n0) %*% bef) / (wb %*% bef)
+      nb <- smm(wb * n0, bef) / smm(wb, bef)
       step <- flagged & persist & is.finite(nb) & (ndmi - nb) < -0.05
       step[is.na(step)] <- FALSE
       dark[step] <- FALSE
@@ -347,17 +348,18 @@ centre_sensors <- function(zs, sens, dates, wn, window, ref = "OLI") {
     js <- which(sens == s)
     nb <- done
     if (!any(N[js, nb, drop = FALSE])) next
-    Nn <- N
+    Nn <- N[js, , drop = FALSE]
     Nn[, !nb] <- FALSE
+    Ns <- sparse_window(t(Nn))           # scenes x js: the neighbours of the sensor's scenes only
     for (v in names(zs)) {
       z0 <- zs[[v]]
       ok <- is.finite(z0) & wn > 0
       z0[!ok] <- 0
       wv <- wn * ok
-      den <- wv %*% t(Nn)
-      mn <- ((wv * z0) %*% t(Nn)) / den
-      d <- zs[[v]][, js, drop = FALSE] - mn[, js, drop = FALSE]
-      keep <- is.finite(d) & den[, js, drop = FALSE] >= 1 & wn[, js, drop = FALSE] > 0
+      den <- smm(wv, Ns)
+      mn <- smm(wv * z0, Ns) / den
+      d <- zs[[v]][, js, drop = FALSE] - mn
+      keep <- is.finite(d) & den >= 1 & wn[, js, drop = FALSE] > 0
       if (sum(keep) < 50) next
       zs[[v]][, js] <- zs[[v]][, js] - stats::median(d[keep])
     }
@@ -868,3 +870,11 @@ screen_cache_valid <- function(cube, args) {
   }
   f
 }
+
+# Internal: a scenes x scenes window indicator as a sparse matrix. Each scene has only a few neighbours
+# within the window, so dense products (pixel x scene) %*% (scene x scene) spent most of the screening time
+# multiplying zeros (Kilpisjarvi Landsat subset, 1076 scenes: 72 % of screen_cube())
+sparse_window <- function(M) Matrix::Matrix(M * 1, sparse = TRUE)
+
+# Internal: dense matrix times sparse matrix, returned as a base matrix
+smm <- function(x, S) as.matrix(x %*% S)

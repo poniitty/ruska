@@ -626,15 +626,17 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
             lev = tot[, "lev"] + dz[, 4] + (if (amp) 0 else p$b * ct[, "amp_se"] * zc[, 3, j] + sens_lev[, j]))
     }
     m0 <- trend_curve_metrics(p$typ, fl, tot * 0, hs_g, Dg, sg, axis$start_doy, 0, amp)
-    tr <- trend_metric_slopes(p$typ, fl, tot, hs_g, Dg, sg, axis$start_doy, amp)
+    base_typ <- row_min(cyclic_eval(p$typ, Dg, deriv = FALSE)$val)
+    tr <- trend_metric_slopes(p$typ, fl, tot, hs_g, Dg, sg, axis$start_doy, amp, base_typ)
+    tab_typ <- curve_table(p$typ)
     trd <- sapply(seq_len(nd), function(j) {
       td <- tot_draw(j)
       td[is.na(td)] <- tot[is.na(td)]
-      trend_metric_slopes(p$typ, fl, td, hs_g, Dg, sg, axis$start_doy, amp)
+      trend_metric_slopes(p$typ, fl, td, hs_g, Dg, sg, axis$start_doy, amp, base_typ, tab_typ)
     }, simplify = "array")
-    tr_se <- apply(trd, c(1, 2), stats::sd, na.rm = TRUE)
+    tr_se <- sd3(trd)
     par_draw <- sapply(seq_len(nd), function(j) tot_draw(j), simplify = "array")
-    par_se <- apply(par_draw, c(1, 2), stats::sd, na.rm = TRUE)
+    par_se <- sd3(par_draw)
     out[[v]] <- cbind(tot, par_se, tr, tr_se, m0, rel, n_obs, n_years, first, last, sparse = as.numeric(sparse))
     bad <- n_obs < 3 | d$static
     out[[v]][bad, seq_len(ncol(out[[v]]) - 5)] <- NA
@@ -671,29 +673,31 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
 
 # Internal: metrics of the trend curves at time t (decades from the reference year): the typical curve
 # shifted by the timing trends, its seasonal amplitude scaled by the amplitude trend, plus the level trend
-trend_curve_metrics <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, t, amp, base = NULL) {
+trend_curve_metrics <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, t, amp, base = NULL, tab = NULL) {
   sh <- (tot[, "sp"] * hs_g + tot[, "au"] * (1 - hs_g)) * t
-  val <- cyclic_eval(typ, Dg - sh, deriv = FALSE)$val
+  # tab: the typical curves tabulated per day (curve_table()), used for the posterior draws (linear
+  # interpolation between days, as in fit_pixels()); the estimates themselves use the spline
+  val <- if (is.null(tab)) cyclic_eval(typ, Dg - sh, deriv = FALSE)$val else table_eval(tab, Dg - sh)
   cv <- if (amp) val + (tot[, "amp"] * (val - fl) + tot[, "lev"]) * t else val + tot[, "lev"] * t
   cm <- curve_metrics(cv, sg, start_doy)
-  med <- apply(cv, 1, stats::median)
-  amp_m <- cm[, "peak"] - apply(cv, 1, min)
+  med <- row_median(cv)
+  amp_m <- cm[, "peak"] - row_min(cv)
   # area under the curve over the season window (index x days; the "large integral" of TIMESAT) and above
   # the typical curve's minimum in the window (the "small integral": the seasonal part only, against a
   # base that is the same for every year, so a lift of the whole season counts as well)
   stp <- if (length(sg) > 1) sg[2] - sg[1] else 1
-  if (is.null(base)) base <- apply(cyclic_eval(typ, Dg, deriv = FALSE)$val, 1, min)
+  if (is.null(base)) base <- row_min(cyclic_eval(typ, Dg, deriv = FALSE)$val)
   cbind(cm[, "mean", drop = FALSE], median = med, cm[, "peak", drop = FALSE], amplitude = amp_m,
         cm[, c("peak_doy", "up_doy", "down_doy"), drop = FALSE], season_length = cm[, "down_doy"] - cm[, "up_doy"],
-        integral = rowSums(cv) * stp, integral_small = rowSums(pmax(cv - base, 0)) * stp)
+        integral = rs_(cv) * stp, integral_small = rs_(pmax(cv - base, 0)) * stp)
 }
 
 # Internal: trends per decade of the curve metrics: difference of the trend curves half a decade either
 # side of the reference year
-trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp) {
-  base <- apply(cyclic_eval(typ, Dg, deriv = FALSE)$val, 1, min)
-  a <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, 0.5, amp, base)
-  b <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, -0.5, amp, base)
+trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base = NULL, tab = NULL) {
+  if (is.null(base)) base <- row_min(cyclic_eval(typ, Dg, deriv = FALSE)$val)
+  a <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, 0.5, amp, base, tab)
+  b <- trend_curve_metrics(typ, fl, tot, hs_g, Dg, sg, start_doy, -0.5, amp, base, tab)
   a - b
 }
 
@@ -739,4 +743,22 @@ sparse_pixels <- function(bv, ss, axis, sg, peak = 0.25, amp = 0.08) {
   mx <- apply(cv, 1, max)
   s <- !is.na(mx) & (mx < peak | mx - apply(cv, 1, min) < amp)
   s
+}
+
+# Internal: standard deviation over the third dimension of an array (NA removed; NA with fewer than 2
+# values), as apply(a, c(1, 2), sd, na.rm = TRUE) without the per-cell function calls
+sd3 <- function(a) {
+  dm <- dim(a)
+  m <- matrix(a, dm[1] * dm[2], dm[3])
+  ok <- !is.na(m)
+  n <- .rowSums(ok, nrow(m), ncol(m))
+  m[!ok] <- 0
+  mu <- .rowSums(m, nrow(m), ncol(m)) / n
+  dv <- (m - mu) * ok
+  v <- .rowSums(dv * dv, nrow(m), ncol(m)) / (n - 1)
+  v[n < 2] <- NA
+  out <- sqrt(v)
+  dim(out) <- dm[1:2]
+  dimnames(out) <- dimnames(a)[1:2]
+  out
 }
