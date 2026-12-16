@@ -88,3 +88,14 @@ SAVI and EVI2 with a wide default prior and says so in `sensor_offsets()`.
 Done 2026-12-15: the 994-area global model with all five indices (version pairs994-joint-5idx-2026-12-15; NDVI,
 NIRv and NDMI unchanged to 1e-5). SAVI / EVI2 ETM+ - OLI at NDVI 0.5 -0.030 / -0.031 (tau 0.0065), TM - OLI -0.042,
 low-sun terms fitted, no high-Arctic hinge; held-out-area pair RMSE 0.025 / 0.028 (NDVI 0.030); placebo 0.000.
+
+## How far a site's own pairs move the correction (2026-12-15)
+
+`split_terms.R` splits each area's pairs into halves and measures, per term, the true between-area spread
+(covariance of the halves' estimates) and the noise of one pair (their difference). Landsat 8 - 9 gives zero
+spread for every term, so the estimator is sound. Real sensor combinations differ between areas in their offset
+and also in the greenness slope, curvature and season shape; but one pair is noisy, so a site with 20-40 pairs
+moves the offset by ~85 % of its own estimate and the shape terms by ~40-65 %. The table is
+`inst/extdata/sensor_local_terms.csv`; `pair_offsets()` uses it. Predicting the other half of each area's pairs,
+this beat the global model, offset-only updating and the raw local fit for all five indices and three sensor
+combinations, and equalled the global model in the placebo. Haze and illumination terms stay global.
