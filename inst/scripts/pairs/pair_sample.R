@@ -464,9 +464,10 @@ feature_table <- function(features) {
 
 # acquisitions (satellite, path, date; rows of one overpass merged) and their pair candidates
 find_pair_candidates <- function(scenes, max_days = 3, max_pairs = 40, max_cloud = 80, min_sun = 10,
-                                 try_factor = 3) {
+                                 try_factor = 3, tiers = "T1") {
   s <- scenes[!is.na(scenes$class) & (is.na(scenes$cloud) | scenes$cloud <= max_cloud) &
-                (is.na(scenes$sun_elev) | scenes$sun_elev >= min_sun), ]
+                (is.na(scenes$sun_elev) | scenes$sun_elev >= min_sun) &
+                (is.null(tiers) | is.na(scenes$tier) | scenes$tier %in% tiers), ]
   if (!nrow(s)) return(NULL)
   a <- do.call(rbind, lapply(split(s, s$acq), function(x)
     data.frame(acq = x$acq[1], class = x$class[1], date = x$date[1], cloud = min(x$cloud, na.rm = FALSE),

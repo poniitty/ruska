@@ -106,8 +106,23 @@ pt_fit <- function(y, X, w0, g) {
        keep = keep, w = w)
 }
 
-terrain_area <- function(f, haze_abs = 0.05, min_pairs = 5, min_pix = 2000, vza = 6) {
-  x <- readRDS(f)
+# Keep only pairs whose two scenes are both Landsat Collection 2 Tier 1 (`tiers`); Tier 2 scenes can be
+# misplaced or scrambled (Kilpisjarvi: 205 of 208 tested Tier 2 scenes), which pulls pair differences towards
+# the landscape mean and fakes a level dependence. Scenes without a tier are kept.
+keep_tier_pairs <- function(x, tiers = "T1") {
+  if (is.null(tiers) || is.null(x$scenes$tier) || is.null(x$pairs)) return(x)
+  tr <- x$scenes$tier[match(c(x$pairs$file_a, x$pairs$file_b), x$scenes$file)]
+  ok <- matrix(is.na(tr) | tr %in% tiers, ncol = 2)
+  keep <- ok[, 1] & ok[, 2]
+  if (all(keep)) return(x)
+  x$pairs <- x$pairs[keep, , drop = FALSE]
+  if (!is.null(x$pix)) x$pix <- x$pix[x$pix$pair %in% x$pairs$pair, , drop = FALSE]
+  x$tier_pairs_removed <- sum(!keep)
+  x
+}
+
+terrain_area <- function(f, haze_abs = 0.05, min_pairs = 5, min_pix = 2000, vza = 6, tiers = "T1") {
+  x <- keep_tier_pairs(readRDS(f), tiers)
   if (is.null(x$pix) || !nrow(x$pix) || is.null(x$pix$slope)) return(NULL)
   scale <- if (!is.null(x$dn_scale)) x$dn_scale else c(mult = 2.75e-5, add = -0.2)
   lat <- unname(x$lonlat[2])
@@ -291,8 +306,8 @@ terrain_between <- function(tr, min_pairs = 8) {
 #   source("pair_terrain.R"); tt <- transfer_pairs("pairs", workers = 8); transfer_summary(tt)
 # Writes pair_transfer.csv (per area x combo x var x split x lighting class) and pair_transfer_summary.csv.
 
-pt_prep <- function(f, haze_abs = 0.05, min_pix = 2000, vza = 6) {
-  x <- readRDS(f)
+pt_prep <- function(f, haze_abs = 0.05, min_pix = 2000, vza = 6, tiers = "T1") {
+  x <- keep_tier_pairs(readRDS(f), tiers)
   if (is.null(x$pix) || !nrow(x$pix) || is.null(x$pix$slope)) return(NULL)
   scale <- if (!is.null(x$dn_scale)) x$dn_scale else c(mult = 2.75e-5, add = -0.2)
   lat <- unname(x$lonlat[2])

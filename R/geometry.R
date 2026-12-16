@@ -38,7 +38,10 @@
 #'   75 of 83 tested OLI Tier 2 scenes at Svalbard, 15 % of its kept observations; at Kilpisjarvi 205 of 208
 #'   tested Tier 2 scenes fail); untested Tier 2 scenes fail with `untested = "tier"`. "drop": every Tier 2
 #'   scene fails.
-#' @param max_shift Whole-pixel shift search (pixels, each axis; default 2; 0 = none).
+#' @param max_shift Whole-pixel shift search (pixels, each axis; default 2, at most 5; 0 = no shift estimate
+#'   and no correction). The search compares (2 `max_shift` + 1)^2 positions per scene (25 at 2, 121 at 5); a
+#'   scene several pixels off is not a local geometry error, and the zero-shift test (4 px) already rejects
+#'   most of those.
 #' @param min_shift,min_gain,min_shift_px An accepted scene is moved by whole pixels where its estimated shift
 #'   (parabola-refined) is at least `min_shift` pixels on an axis (rounded to whole pixels), the correlation
 #'   gains at least `min_gain` over zero shift, the estimate is inside the search range and the scene has at
@@ -59,6 +62,10 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
                            apply_shifts = TRUE, memmax = 1) {
   untested <- match.arg(untested)
   tier2 <- match.arg(tier2)
+  if (!is.numeric(max_shift) || length(max_shift) != 1 || max_shift < 0 || max_shift > 5 ||
+      max_shift != round(max_shift))
+    stop("max_shift must be a whole number of pixels from 0 to 5", call. = FALSE)
+  max_shift <- as.integer(max_shift)
   cube <- open_cube(cube)
   sc <- cube$scenes
   ns <- nrow(sc)

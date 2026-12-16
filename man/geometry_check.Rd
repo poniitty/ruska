@@ -45,7 +45,10 @@ reference scenes fall in it).}
 tested Tier 2 scenes fail); untested Tier 2 scenes fail with \code{untested = "tier"}. "drop": every Tier 2
 scene fails.}
 
-\item{max_shift}{Whole-pixel shift search (pixels, each axis; default 2; 0 = none).}
+\item{max_shift}{Whole-pixel shift search (pixels, each axis; default 2, at most 5; 0 = no shift estimate
+and no correction). The search compares (2 \code{max_shift} + 1)^2 positions per scene (25 at 2, 121 at 5); a
+scene several pixels off is not a local geometry error, and the zero-shift test (4 px) already rejects
+most of those.}
 
 \item{min_shift, min_gain, min_shift_px}{An accepted scene is moved by whole pixels where its estimated shift
 (parabola-refined) is at least \code{min_shift} pixels on an axis (rounded to whole pixels), the correlation

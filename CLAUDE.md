@@ -1641,3 +1641,13 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   Tier 2 17 m (p90 29); 23 Svalbard scenes moved by 1 px (20 OLI Tier 2, 2 OLI Tier 1, 1 ETM Tier 1; mostly
   north-south), after which their residual estimates are within +-0.25 px and r rose (e.g. 0.837 -> 0.953).
   Report maps of spring shifts clamp values to the colour range (terra blanks values outside `range`).
+  `max_shift` is capped at 5 px ((2 x 5 + 1)^2 = 121 positions per scene). Shifted layers stay on the cube grid
+  (cells moved in from outside are NA), so every cube file keeps one frame.
+- Tier 2 in the global pair set (2026-12-16): pair_extract.R / pair_sample.R did not filter tiers. Pilot (42 areas):
+  188 of 4410 sampled pairs (4 %) had a Tier 2 scene (ETM-TM 45, OLI8-OLI9 72); their within-pair NDVI correlation
+  median 0.39 vs 0.86 for Tier 1 pairs, slope of the difference on level -0.057 vs -0.007 (misplaced scenes pull
+  towards the landscape mean). Per-area medians over areas unchanged without them; single areas move (Kilpisjarvi
+  ETM-TM a0 0.042 -> 0.030). Now `tiers = "T1"` in analyse_area(), terrain_area(), pt_prep() (bins) via
+  keep_tier_pairs(), and in the candidate selection of pair_extract.R / pair_sample.R. The global prior / model
+  (994 areas) needs pair_cells / pair_bins / terrain rebuilt from the raw pair files on Roihu, then a refit.
+

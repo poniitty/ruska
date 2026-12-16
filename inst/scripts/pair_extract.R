@@ -126,8 +126,9 @@ scene_values <- function(r, cls) {
   v
 }
 
-select_pairs <- function(s, max_days, max_pairs, min_q, min_sun = 10) {
+select_pairs <- function(s, max_days, max_pairs, min_q, min_sun = 10, tiers = "T1") {
   s <- s[!is.na(s$class) & s$q >= min_q & s$sun_elev >= min_sun, ]
+  if (!is.null(tiers) && !is.null(s$tier)) s <- s[is.na(s$tier) | s$tier %in% tiers, ]   # Tier 2: geometry unreliable
   if (nrow(s) < 2) return(NULL)
   d <- as.numeric(s$date)
   m <- abs(outer(d, d, "-")) <= max_days & outer(s$class, s$class, "!=")
