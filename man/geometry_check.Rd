@@ -12,7 +12,8 @@ geometry_check(
   block_rows = 24,
   shift_px = 4,
   ref_days = 15,
-  untested = c("tier", "keep")
+  untested = c("tier", "keep"),
+  tier2 = c("drop", "test")
 )
 }
 \arguments{
@@ -32,6 +33,10 @@ geometry_check(
 reference scenes fall in it).}
 
 \item{untested}{"tier": untested Tier 2 scenes fail; "keep": untested scenes pass.}
+
+\item{tier2}{"drop" (default): every Landsat Tier 2 scene fails, tested or not (at Kilpisjarvi 205 of 208
+tested Tier 2 scenes failed; at nine test sites 85 of 118 TM Tier 2); "test": Tier 2 scenes are judged by
+the test like Tier 1 (keeps well-placed ones, e.g. most OLI Tier 2 scenes at Svalbard).}
 }
 \value{
 The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled

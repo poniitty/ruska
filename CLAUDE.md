@@ -1627,3 +1627,8 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   (observed vs model ETM+ - OLI at NDVI 0.1-0.2 0.022 / 0.023 relative to 0.4-0.6) but which is absent in 1999-2026
   (TM era). The quadratic level shape over-predicts at NDVI > 0.8 (pairs 0.015 vs model 0.039 relative to 0.4-0.6).
   Rows sampled with `fit_trends(pixels = )` (sensitivity runs) are evenly spaced rows: other rows NA by design.
+- Tier 2 dropped (2026-12-16, maintainer): `geometry_check(tier2 = "drop")` default fails every Landsat Tier 2 scene,
+  tested or not (reason "Tier 2"); `tier2 = "test"` judges them like Tier 1 (e.g. Svalbard, where 75 of 83 tested OLI
+  Tier 2 scenes pass). The zero-shift test stays on for Tier 1 as a cheap safety net: failed Tier 1 scenes hold 0-1.4 %
+  of kept Tier 1 obs at the nine Landsat sites, mostly snowy / cloudy scenes with few clear pixels, but a few large
+  low-r ones exist (Toolik r 0.03, Togiak 0.14, Kilpisjarvi 1988-06-14 peak -0.13). snowman keeps its own use of Tier 2.

@@ -34,12 +34,16 @@
 #' @param ref_days Half-width (days) of the reference window (default 15; widened to 45 where fewer than 4
 #'   reference scenes fall in it).
 #' @param untested "tier": untested Tier 2 scenes fail; "keep": untested scenes pass.
+#' @param tier2 "drop" (default): every Landsat Tier 2 scene fails, tested or not (at Kilpisjarvi 205 of 208
+#'   tested Tier 2 scenes failed; at nine test sites 85 of 118 TM Tier 2); "test": Tier 2 scenes are judged by
+#'   the test like Tier 1 (keeps well-placed ones, e.g. most OLI Tier 2 scenes at Svalbard).
 #' @return The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled
 #'   pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason.
 #' @export
 geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 20000, block_rows = 24, shift_px = 4,
-                           ref_days = 15, untested = c("tier", "keep")) {
+                           ref_days = 15, untested = c("tier", "keep"), tier2 = c("drop", "test")) {
   untested <- match.arg(untested)
+  tier2 <- match.arg(tier2)
   cube <- open_cube(cube)
   sc <- cube$scenes
   ns <- nrow(sc)
@@ -118,17 +122,18 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   }
   bad <- !is.na(peak) & peak < min_peak
   unt <- is.na(peak)
-  ok <- !bad & !(unt & untested == "tier" & tier %in% "T2")
-  reason <- ifelse(bad, sprintf("no zero-shift peak (%.3f; r %.2f)", peak, r),
-                   ifelse(!ok, "untested Tier 2", ifelse(unt, "untested", "")))
+  t2 <- tier %in% "T2"
+  ok <- !bad & !(unt & untested == "tier" & t2) & !(tier2 == "drop" & t2)
+  reason <- ifelse(tier2 == "drop" & t2, "Tier 2", ifelse(bad, sprintf("no zero-shift peak (%.3f; r %.2f)", peak, r),
+                   ifelse(!ok, "untested Tier 2", ifelse(unt, "untested", ""))))
   out <- data.frame(layer = sc$layer, date = sc$date, sensor = sc$sensor, tier = tier, n = n, r = round(r, 3),
                     peak = round(peak, 3), ref = is_ref, ok = ok, reason = reason)
   utils::write.csv(out, file.path(cube$dir, "geometry.csv"), row.names = FALSE)
   s <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
   s$geom_ok <- out$ok
   utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
-  message("Geometry check: ", sum(!out$ok), " of ", ns, " scenes fail (", sum(bad), " without a zero-shift ",
-          "correlation peak, ", sum(unt & !ok), " untested Tier 2); ", sum(!unt), " tested")
+  message("Geometry check: ", sum(!out$ok), " of ", ns, " scenes fail (", sum(tier2 == "drop" & t2), " Tier 2, ", sum(bad & !(tier2 == "drop" & t2)), " without a zero-shift ",
+          "correlation peak, ", sum(unt & !ok & !(tier2 == "drop" & t2)), " untested Tier 2); ", sum(!unt), " tested")
   if (any(!out$ok)) {
     tb <- table(paste(out$sensor, ifelse(is.na(out$tier), "", out$tier)), ifelse(out$ok, "pass", "fail"))
     message(paste(utils::capture.output(print(tb)), collapse = "\n"))
