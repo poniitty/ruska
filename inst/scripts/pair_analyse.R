@@ -217,9 +217,24 @@ split_half <- function(cl, n_split = 20) {
   sd(dd, na.rm = TRUE) / 2
 }
 
+# Keep only pairs whose two scenes are both Landsat Collection 2 Tier 1 (`tiers`); Tier 2 scenes can be
+# misplaced or scrambled (Kilpisjarvi: 205 of 208 tested Tier 2 scenes), which pulls pair differences towards
+# the landscape mean and fakes a level dependence. Scenes without a tier are kept.
+keep_tier_pairs <- function(x, tiers = "T1") {
+  if (is.null(tiers) || is.null(x$scenes$tier) || is.null(x$pairs)) return(x)
+  tr <- x$scenes$tier[match(c(x$pairs$file_a, x$pairs$file_b), x$scenes$file)]
+  ok <- matrix(is.na(tr) | tr %in% tiers, ncol = 2)
+  keep <- ok[, 1] & ok[, 2]
+  if (all(keep)) return(x)
+  x$pairs <- x$pairs[keep, , drop = FALSE]
+  if (!is.null(x$pix)) x$pix <- x$pix[x$pix$pair %in% x$pairs$pair, , drop = FALSE]
+  x$tier_pairs_removed <- sum(!keep)
+  x
+}
+
 analyse_area <- function(f, bins = seq(-0.2, 1, by = 0.1), min_cell = 20, min_pairs = 3, n_split = 20,
-                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05, db0 = db0_default) {
-  x <- readRDS(f)
+                         haze_max = Inf, min_pass = 0.5, haze_abs = 0.05, db0 = db0_default, tiers = "T1") {
+  x <- keep_tier_pairs(readRDS(f), tiers)
   if (is.null(x$pix) || !nrow(x$pix)) return(NULL)
   p <- x$pairs[x$pairs$n_sampled > 0, ]
   sc <- x$scenes

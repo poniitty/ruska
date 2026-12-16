@@ -12,7 +12,14 @@ geometry_check(
   block_rows = 24,
   shift_px = 4,
   ref_days = 15,
-  untested = c("tier", "keep")
+  untested = c("tier", "keep"),
+  tier2 = c("test", "drop"),
+  max_shift = 2,
+  min_shift = 0.75,
+  min_gain = 0.01,
+  min_shift_px = 2000,
+  apply_shifts = TRUE,
+  memmax = 1
 )
 }
 \arguments{
@@ -32,10 +39,34 @@ geometry_check(
 reference scenes fall in it).}
 
 \item{untested}{"tier": untested Tier 2 scenes fail; "keep": untested scenes pass.}
+
+\item{tier2}{"test" (default): Tier 2 scenes are judged by the test like Tier 1 (keeps well-placed ones, e.g.
+75 of 83 tested OLI Tier 2 scenes at Svalbard, 15 \% of its kept observations; at Kilpisjarvi 205 of 208
+tested Tier 2 scenes fail); untested Tier 2 scenes fail with \code{untested = "tier"}. "drop": every Tier 2
+scene fails.}
+
+\item{max_shift}{Whole-pixel shift search (pixels, each axis; default 2, at most 5; 0 = no shift estimate
+and no correction). The search compares (2 \code{max_shift} + 1)^2 positions per scene (25 at 2, 121 at 5); a
+scene several pixels off is not a local geometry error, and the zero-shift test (4 px) already rejects
+most of those.}
+
+\item{min_shift, min_gain, min_shift_px}{An accepted scene is moved by whole pixels where its estimated shift
+(parabola-refined) is at least \code{min_shift} pixels on an axis (rounded to whole pixels), the correlation
+gains at least \code{min_gain} over zero shift, the estimate is inside the search range and the scene has at
+least \code{min_shift_px} clear sampled pixels. Sub-pixel shifts are not corrected (resampling would blur every
+pixel; Tier 1 scenes are within a few metres).}
+
+\item{apply_shifts}{Move the layers of those scenes in the cube files (all per-scene variables); the shifts
+are added to \code{shift_x} / \code{shift_y} in scenes.csv (columns east, rows south: the scene's content was that
+far off), so a second run estimates only what is left.}
+
+\item{memmax}{Memory (GB) for rewriting the cube files.}
 }
 \value{
 The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled
-pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason.
+pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason, shift_est_x /
+shift_est_y (estimated shift, pixels), shift_gain (correlation gain at the best whole-pixel shift),
+shift_x / shift_y (whole-pixel shift applied in this run).
 }
 \description{
 Landsat Collection 2 Tier 2 scenes are those that did not meet the geometric accuracy standard
