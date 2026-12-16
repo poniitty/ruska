@@ -622,6 +622,10 @@ box_sum3 <- function(a, r, rows = NULL) {
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param n_clusters Number of clusters (default 12).
+#' @param min_share Clusters holding a smaller share of the clustered pixels are merged into their nearest
+#'   neighbours (default 0.02), so that the number of clusters can be smaller than `n_clusters`. A cluster of
+#'   0.5 % of a 20 km site (Kilpisjarvi, 16 clusters) carried priors from very few pixels in the sparse TM
+#'   years: its yearly shifts oscillated by up to 20 days and kept the priors from settling.
 #' @param vars Variables whose baselines describe the pixels (default those of NDVI, NDMI, PSRI and mARI that were
 #'   fitted in [screen_cube()]; Landsat: NDVI and NDMI).
 #' @param n_doy Number of days in the grid (default 12).
@@ -643,7 +647,7 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' @export
 cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,
-                           weak_rel = 0.2, features = c("curve", "shape"), terrain = FALSE) {
+                           weak_rel = 0.2, features = c("curve", "shape"), terrain = FALSE, min_share = 0.02) {
   features <- match.arg(features)
   cube <- open_cube(cube)
   ss <- read_screening(cube)
@@ -723,7 +727,27 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
     for (g in c("amp", "terrain")) if (any(grp == g)) gw[grp == g] <- sqrt(n_doy / sum(grp == g))
   }
   stdz <- function(f) sweep(sweep(sweep(f, 2, mu[vi], "-"), 2, sdv[vi], "/"), 2, gw, "*")
-  km <- stats::kmeans(stdz(samp), centers = n_clusters, nstart = 10, iter.max = 100)
+  xs <- stdz(samp)
+  km <- stats::kmeans(xs, centers = n_clusters, nstart = 10, iter.max = 100)
+  # tiny clusters merged into their neighbours: the smallest centre dropped, its pixels reassigned, centres
+  # recomputed, until every cluster holds at least min_share of the sample
+  cen <- km$centers
+  repeat {
+    d <- sapply(seq_len(nrow(cen)), function(j) rowSums(sweep(xs, 2, cen[j, ], "-")^2))
+    a <- max.col(-matrix(d, ncol = nrow(cen)), ties.method = "first")
+    sz <- tabulate(a, nrow(cen))
+    if (nrow(cen) <= 2 || min(sz) >= min_share * nrow(xs)) break
+    cen <- cen[-which.min(sz), , drop = FALSE]
+    d <- sapply(seq_len(nrow(cen)), function(j) rowSums(sweep(xs, 2, cen[j, ], "-")^2))
+    a <- max.col(-matrix(d, ncol = nrow(cen)), ties.method = "first")
+    cen <- do.call(rbind, lapply(seq_len(nrow(cen)), function(j) colMeans(xs[a == j, , drop = FALSE])))
+  }
+  if (nrow(cen) < n_clusters)
+    message("Clusters below ", 100 * min_share, " % of the pixels merged into their neighbours: ", n_clusters,
+            " -> ", nrow(cen), " clusters")
+  km$centers <- cen
+  km$size <- sz
+  n_clusters <- nrow(cen)
   # pass 2: every pixel to the nearest centre
   out <- terra::rast(bas, nlyrs = 1)
   names(out) <- "cluster"
