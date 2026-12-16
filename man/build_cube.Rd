@@ -16,7 +16,9 @@ build_cube(
   out_dir = file.path(base_dir, site_name, "ruska", "cube"),
   workers = 1,
   memmax = 2,
-  force = FALSE
+  force = FALSE,
+  geometry = TRUE,
+  geometry_args = list()
 )
 }
 \arguments{
@@ -46,6 +48,11 @@ with SCL and the spectral snow test only.}
 \item{memmax}{Approximate memory (GB) used for the blocks of rows written at a time (default 2).}
 
 \item{force}{Rebuild even if a cube with the same scenes exists.}
+
+\item{geometry}{Run \code{\link[=geometry_check]{geometry_check()}} on the cube (default TRUE; also on an existing up-to-date cube that
+has not been checked). Scenes that fail it are rejected in \code{\link[=qa_classes]{qa_classes()}}.}
+
+\item{geometry_args}{Arguments passed to \code{\link[=geometry_check]{geometry_check()}}.}
 }
 \value{
 The cube (a \code{ruska_cube} object, see \code{\link[=open_cube]{open_cube()}}), invisibly.

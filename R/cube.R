@@ -69,12 +69,15 @@ scl_snow_classes <- 11L
 #' @param workers Number of parallel workers for the distance layers (default 1).
 #' @param memmax Approximate memory (GB) used for the blocks of rows written at a time (default 2).
 #' @param force Rebuild even if a cube with the same scenes exists.
+#' @param geometry Run [geometry_check()] on the cube (default TRUE; also on an existing up-to-date cube that
+#'   has not been checked). Scenes that fail it are rejected in [qa_classes()].
+#' @param geometry_args Arguments passed to [geometry_check()].
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @export
 build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_prob = 10,
                        max_buffer = 10, classification = c("auto", "require", "none"), ndsi_snow = 0.4,
                        out_dir = file.path(base_dir, site_name, "ruska", "cube"),
-                       workers = 1, memmax = 2, force = FALSE) {
+                       workers = 1, memmax = 2, force = FALSE, geometry = TRUE, geometry_args = list()) {
   if (max_buffer < 1 || max_buffer > 254) stop("max_buffer must be between 1 and 254", call. = FALSE)
   classification <- match.arg(classification)
   img_dir <- file.path(base_dir, site_name, "imagery")
@@ -138,6 +141,10 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
         identical(old$meta$settings, settings)) {
       message("Cube is up to date: ", out_dir)
+      if (geometry && is.null(old$scenes$geom_ok)) {
+        do.call(geometry_check, c(list(cube = old), geometry_args))
+        old <- open_cube(out_dir)
+      }
       return(invisible(old))
     }
     message("Scenes or settings changed: the cube is rebuilt")
@@ -211,6 +218,7 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
   )
   saveRDS(meta, file.path(out_dir, "cube.rds"))
   message("Cube written: ", out_dir, " (", nrow(scenes), " scenes, ", meta$nrow, " x ", meta$ncol, " pixels)")
+  if (geometry) do.call(geometry_check, c(list(cube = out_dir), geometry_args))
   invisible(open_cube(out_dir))
 }
 
@@ -624,11 +632,13 @@ read_cube <- function(cube, row = 1, nrows = NULL, bands = NULL, qa = TRUE) {
 #'   NA disables the test.
 #' @param min_sun Smallest accepted sun elevation (degrees, default 10). With low sun, shadows and
 #'   dark bands make indices unreliable (e.g. mARI explodes).
+#' @param geometry Reject all pixels of scenes that failed [geometry_check()] (`geom_ok` FALSE in the scene
+#'   table; default TRUE).
 #' @return A pixel x scene integer matrix: 0 rejected, 1 clear, 2 uncertain.
 #' @export
 qa_classes <- function(block, scl_ok = c(4L, 5L, 7L), scl_uncertain = c(2L, 3L, 10L), max_p_cloud = 30,
                        max_p_snow = 5, max_p_water = 50, min_dist_cloud = 3, buffer_uncertain = TRUE,
-                       min_dist_snow = 1, max_ndsi = 0, min_sun = 10) {
+                       min_dist_snow = 1, max_ndsi = 0, min_sun = 10, geometry = TRUE) {
   q <- block$qa
   if (is.null(q)) stop("The block has no quality layers: read it with qa = TRUE", call. = FALSE)
   scl <- q$SCL
@@ -658,6 +668,12 @@ qa_classes <- function(block, scl_ok = c(4L, 5L, 7L), scl_uncertain = c(2L, 3L, 
   sun <- block$scenes$sun_elevation
   low_sun <- !is.na(sun) & sun < min_sun
   if (any(low_sun)) ok[, low_sun] <- FALSE
+  # scenes that failed the geometry check (geometry_check(): misregistered, e.g. Landsat Tier 2)
+  gok <- block$scenes$geom_ok
+  if (geometry && !is.null(gok)) {
+    bad_g <- !is.na(gok) & !as.logical(gok)
+    if (any(bad_g)) ok[, bad_g] <- FALSE
+  }
 
   near_cloud <- q$dist_cloud < min_dist_cloud
   if (!buffer_uncertain) ok <- ok & !near_cloud

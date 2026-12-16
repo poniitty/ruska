@@ -1594,6 +1594,25 @@ not global linear coefficients. Long-term change is the priority; browning episo
 Later: Landsat 1984- with local sensor harmonisation (sensor offsets as functions of NDVI level,
 illumination and acquisition geometry, identified from overlap periods). A separate future package
 (working name greenman) for the climate-driven semi-mechanistic model.
+- Geometry check (2026-12-16; maintainer: a boulder field with typical NDVI 0.17 had a peak trend of -0.022 /
+  decade): Landsat Collection 2 Tier 2 TM scenes were scrambled, not shifted (correlation with the landscape's
+  NDVI pattern ~0 vs 0.77-0.98 for Tier 1; no shift within 360 m restored it; 156 of 347 TM scenes in the
+  Kilpisjarvi subset, 20 % of kept TM obs, 24-36 % in 1984-99). Every pixel got about the landscape mean in them
+  (Tier 2 minus Tier 1 TM mid-season NDVI +0.27 at typical peak < 0.25 .. -0.13 above 0.7): the bare-rock trend
+  (raw yearly medians -0.018 -> -0.0002 / decade without them) and the greenness gradient of the full-period
+  trends. (The earlier "Tier T2 vs T1 effect 0.005" compared means, which hides this.) A smaller part: over bare
+  rock ETM+ reads like OLI (+0.004) and TM 0.03 lower, but the correction raised ETM+ by 0.018 and TM by 0.050
+  (level function at NDVI 0.17 plus the shade-darkness surface, since rock has NIR 0.12-0.13): -0.013 / decade.
+  `geometry_check()` (R/geometry.R; run by `build_cube(geometry = TRUE)`, also on an up-to-date cube without
+  geom_ok): blocks of 24 rows spread over the image (~20 000 px, every 2nd column on wide sites), clear NDVI
+  (qa_classes class 1) per scene vs the mean of up to 13 OLI Tier 1 scenes within +-15 d (leave-one-out);
+  test = correlation at zero shift minus the best of 8 shifts of 4 px (`peak`): a well-placed scene peaks at zero
+  also in spring snow or low sun when its correlation is low; fail if peak < 0.05; untested (< 300 clear px)
+  Tier 2 scenes fail (`untested = "tier"`). A plain correlation rule failed 69 Tier 1 scenes in May-June /
+  September-October. Kilpisjarvi subset (35 s): Tier 1 peaks 0.16-0.42 (5-95 %), 7 of ~430 tested Tier 1 fail
+  (low r, cloudy or hazy), TM Tier 2 tested 37: 35 fail, 2 pass (1987-10-02, 1991-06-25); untested Tier 2 all fail.
+  geometry.csv; scenes.csv geom_ok; qa_classes(geometry = TRUE) rejects failed scenes, so screen_cube() and all
+  later steps must be rerun. Open: the level function / shade surface over bare rock (spectrum, not NDVI level).
 - Trend products (2026-12-16, maintainer: integrals, robust trends, bare rock, snowbeds): `fit_trends()` now gives
   `integral` (area under the curve over the season window, index x days) and `integral_small` (above the typical
   curve's in-window minimum) as metric trends and typical values; `sparse = c(peak = 0.25, amp = 0.08)` on the

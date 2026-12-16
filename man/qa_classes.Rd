@@ -15,7 +15,8 @@ qa_classes(
   buffer_uncertain = TRUE,
   min_dist_snow = 1,
   max_ndsi = 0,
-  min_sun = 10
+  min_sun = 10,
+  geometry = TRUE
 )
 }
 \arguments{
@@ -42,6 +43,9 @@ NA disables the test.}
 
 \item{min_sun}{Smallest accepted sun elevation (degrees, default 10). With low sun, shadows and
 dark bands make indices unreliable (e.g. mARI explodes).}
+
+\item{geometry}{Reject all pixels of scenes that failed \code{\link[=geometry_check]{geometry_check()}} (\code{geom_ok} FALSE in the scene
+table; default TRUE).}
 }
 \value{
 A pixel x scene integer matrix: 0 rejected, 1 clear, 2 uncertain.
