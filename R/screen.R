@@ -103,9 +103,15 @@ screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
                         water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, sensor_centre = TRUE, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
-  if (!force && file.exists(file.path(cube$dir, "screen.rds"))) {
-    message("Screening exists (force = TRUE screens again): ", cube$dir)
-    return(invisible(cube))
+  sf <- file.path(cube$dir, "screen.rds")
+  if (!force && file.exists(sf)) {
+    # the scene table changes when the cube is rebuilt or geometry_check() rejects or shifts scenes: the
+    # screening of the old table would keep rejected scenes and describe unshifted pixels
+    if (file.mtime(file.path(cube$dir, "scenes.csv")) <= file.mtime(sf)) {
+      message("Screening exists (force = TRUE screens again): ", cube$dir)
+      return(invisible(cube))
+    }
+    message("The cube's scenes changed after the screening: screening again")
   }
   indices <- unique(c("ndvi", indices))
   fit_vars <- c(screen_bands, indices)

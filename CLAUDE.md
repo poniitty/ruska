@@ -1651,3 +1651,25 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   keep_tier_pairs(), and in the candidate selection of pair_extract.R / pair_sample.R. The global prior / model
   (994 areas) needs pair_cells / pair_bins / terrain rebuilt from the raw pair files on Roihu, then a refit.
 
+- Speed (2026-12-17 night; Kilpisjarvi Landsat subset, 22 500 px x 1076 scenes, one worker; all results identical
+  unless noted): (1) cube files in row strips (`cube_gdal_options()`: TILED=NO, BLOCKYSIZE=1; same size): the stacks
+  are pixel-interleaved, so a tiled file decompressed whole 256 x 256 tiles of every scene for each row block
+  (1-row read of 6 bands 2.9 -> 0.15 s, 9 rows + QA 5.6 -> 0.86 s; more on wider sites). `restripe_cube()` converts
+  existing cubes (values and file times kept, so caches stay valid; 25 s), also run by build_cube() on an
+  up-to-date cube. (2) Screening: the neighbour means were dense (pixel x scene) %*% (scene x scene) products with
+  a +-20 d window matrix (72 % of screen_cube()); now sparse (`sparse_window()`, `smm()`; also centre_sensors() only
+  for the sensor's own scenes): screen_cube 296 s (tiled) / 256 s (striped) -> 80 s, all 24.2 M codes identical.
+  (3) `chol_band_solve_multi()` keeps each band row as an n x nr matrix instead of slicing a 3-d array (2x
+  faster); `chol_band_many()` loops only over the band. (4) Trend metrics: `row_median()`, `row_min()` without
+  apply(), `rs_()` (.rowSums), draws evaluate the tabulated typical curve (`curve_table()` / `table_eval()`, as
+  fit_pixels() draws; estimates still use the spline), `sd3()` for SDs over draws. fit_trends (1500 px, fixed prior
+  widths) 122 -> 74 s (estimates identical; SEs within draw noise, median ratio 0.999-1.003); cluster_priors (4000
+  px, 12 passes) 103 -> 83 s (striping only). Not done: C++ for the banded solve (now ~25 % of fit_trends: at most
+  ~20 % of the total, so not worth a compiled dependency); sensor_pair_data() reads whole files per scene pair
+  (pixel-interleaved stacks: reading 2 layers decompresses all), 20 % of sensor_offsets() (199 s) here, grows with
+  site size; the EM pilot of fit_trends refits its 2000 px three times.
+- Stale steps (2026-12-17): screen_cube() skipped whenever screen.rds existed, so after geometry_check() rejected or
+  shifted scenes the old codes (incl. rejected scenes, unshifted pixels) stayed in use. Now it screens again when
+  scenes.csv is newer than screen.rds; geometry_check() rewrites scenes.csv only when geom_ok or the shifts change;
+  cluster_priors() warns when sensors.rds is older than the screening (not rerun automatically: sensor_offsets()
+  may have been run with its own settings, e.g. max_obs).

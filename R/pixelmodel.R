@@ -611,6 +611,11 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
   if (length(unique(cube$scenes$sensor)) > 1 && !file.exists(file.path(cube$dir, "sensors.rds"))) {
     message("Estimating sensor offsets (sensor_offsets())")
     so <- sensor_offsets(cube, vars = intersect(vars, ss$fit_vars))
+  } else if (length(unique(cube$scenes$sensor)) > 1 &&
+             file.mtime(file.path(cube$dir, "sensors.rds")) < file.mtime(file.path(cube$dir, "screen.rds"))) {
+    # not rerun automatically: sensor_offsets() may have been run with its own settings (e.g. max_obs)
+    warning("sensors.rds is older than the screening (rescreened after geometry_check()?): rerun ",
+            "sensor_offsets() so that the offsets come from the current observations", call. = FALSE)
   }
   miss <- setdiff(vars, ss$fit_vars)
   if (length(miss)) stop("Not fitted in the screening: ", paste(miss, collapse = ", "), call. = FALSE)
