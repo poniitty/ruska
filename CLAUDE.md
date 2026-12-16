@@ -1627,8 +1627,17 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   (observed vs model ETM+ - OLI at NDVI 0.1-0.2 0.022 / 0.023 relative to 0.4-0.6) but which is absent in 1999-2026
   (TM era). The quadratic level shape over-predicts at NDVI > 0.8 (pairs 0.015 vs model 0.039 relative to 0.4-0.6).
   Rows sampled with `fit_trends(pixels = )` (sensitivity runs) are evenly spaced rows: other rows NA by design.
-- Tier 2 dropped (2026-12-16, maintainer): `geometry_check(tier2 = "drop")` default fails every Landsat Tier 2 scene,
-  tested or not (reason "Tier 2"); `tier2 = "test"` judges them like Tier 1 (e.g. Svalbard, where 75 of 83 tested OLI
-  Tier 2 scenes pass). The zero-shift test stays on for Tier 1 as a cheap safety net: failed Tier 1 scenes hold 0-1.4 %
-  of kept Tier 1 obs at the nine Landsat sites, mostly snowy / cloudy scenes with few clear pixels, but a few large
-  low-r ones exist (Toolik r 0.03, Togiak 0.14, Kilpisjarvi 1988-06-14 peak -0.13). snowman keeps its own use of Tier 2.
+- Tier 2 and whole-pixel shifts (2026-12-16, maintainer: keep the Tier 2 scenes that are fine, Arctic sites matter):
+  `geometry_check(tier2 = "test")` default: Tier 2 judged by the zero-shift test like Tier 1, untested Tier 2 fail
+  (`tier2 = "drop"` drops all). Svalbard: 75 of 83 tested OLI Tier 2 pass and look identical to the OLI Tier 1
+  reference; passing Tier 2 hold 15 % of its kept obs (TM 23 %); Kilpisjarvi 205 of 208 tested Tier 2 fail. Failing
+  TM Tier 2 at Svalbard (1987-08-04, 1993-07-10) show another landscape. Whole-pixel shifts: the sample now uses
+  all columns; per scene the correlation over shifts within +-`max_shift` 2 px, parabola-refined; an accepted
+  scene with >= `min_shift_px` 2000 clear sampled px, estimate >= `min_shift` 0.75 px on an axis (inside the
+  search), correlation gain >= `min_gain` 0.01 is moved by the rounded shift in every per-scene cube file
+  (`shift_cube_layers()`, cells from outside NA); scenes.csv shift_x / shift_y accumulate (columns east, rows
+  south: where the content was). No sub-pixel resampling (it blurs every pixel). Estimated shifts (scenes with
+  >= 2000 px): Kilpisjarvi Tier 1 median 1-3 m, p90 3-6 m, nothing moved; Svalbard Tier 1 6-9 m (p90 15-20), OLI
+  Tier 2 17 m (p90 29); 23 Svalbard scenes moved by 1 px (20 OLI Tier 2, 2 OLI Tier 1, 1 ETM Tier 1; mostly
+  north-south), after which their residual estimates are within +-0.25 px and r rose (e.g. 0.837 -> 0.953).
+  Report maps of spring shifts clamp values to the colour range (terra blanks values outside `range`).

@@ -533,7 +533,7 @@ report_plots <- function(cube, rep, priors, dir, var) {
         und <- ttl %in% as.character(y$season_year[!y$spring_determined])
         ttl[und] <- paste(ttl[und], "(undetermined)")
       }
-      terra::plot(mr[[l]], range = c(-lim, lim), col = pal, main = ttl, nc = nc,
+      terra::plot(terra::clamp(mr[[l]], -lim, lim, values = TRUE), range = c(-lim, lim), col = pal, main = ttl, nc = nc,
                   mar = c(1, 1, 1.5, 3))
       grDevices::dev.off()
     }
