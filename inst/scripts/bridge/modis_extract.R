@@ -49,6 +49,9 @@ me_y0 <- 10007554.677
 me_gdal_setup <- function() {
   Sys.unsetenv(c("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", "GDAL_DISABLE_READDIR_ON_OPEN", "VSI_CACHE"))
   Sys.setenv(GDAL_HTTP_MAX_RETRY = "10", GDAL_HTTP_RETRY_DELAY = "5")
+  # with plain signed /vsicurl/ URLs (token access) GDAL need not list the folder or probe side-car files (they
+  # return 403 and cost a request each)
+  if (!identical(getOption("me.access"), "gdal")) Sys.setenv(GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR")
 }
 
 me_retry <- function(fun, max_retries = getOption("me.retries", 6), label = "request") {
