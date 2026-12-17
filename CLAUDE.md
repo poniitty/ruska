@@ -1624,8 +1624,8 @@ not global linear coefficients. Long-term change is the priority; browning episo
     landscape spring trend had the wrong sign (+4.5 vs -4.25, +2.8 vs -2.2 d / decade, z 7.7 / 4.0) and the peak
     trend with it (z 5.8 / 3.6); autumn 1.3. Those runs had 2 and 4 determined springs before 2013 (others 2-3), so
     the full-period timing trend rests on a few early years that happened to be early springs; a leverage-robust
-    (HC3 / jackknife) SE of the cluster trend did not widen it. Bylot calendar (24 early determined springs): all
-    RMS z <= 0.5. Real sites, determined landscape springs / autumns in the first half of the record: Svalbard_sub
+    (HC3 / jackknife) SE of the cluster trend did not widen it. Bylot calendar (24 early determined springs), 6
+    seeds: RMS z mean 0.53, peak 0.24, spring 0.41, autumn 0.77. Real sites, determined landscape springs / autumns in the first half of the record: Svalbard_sub
     0 / 2, Togiak 4 / 7, Toolik 5 / 9, Mt Elgon 5 / 4, Kilpisjarvi 11 / 6, Pizol 12 / 17, Cairngorms 13 / 11, Bylot
     and Kosciuszko 19 / 15-19.
   - `fit_trends(min_early_years = 5)`: `timing_support()` counts them; the landscape table gets `early_years` and
