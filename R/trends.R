@@ -95,6 +95,20 @@
 #'   (trend_<var><suffix>.tif, trends<suffix>.rds), so that alternative runs do not overwrite the main one.
 #'   With a cube whose `sensor_file` is set, the observations are harmonised with that sensor table (see
 #'   [trend_sensitivity()]).
+#' @param landscape Also the landscape trends (default TRUE): the mean of the pixels' trends of each metric
+#'   with a standard error in which the error components that all pixels share are drawn once for the whole
+#'   site: the removed cluster trends (their year scatter; one draw for all clusters, i.e. fully correlated
+#'   between clusters, conservative), the landscape prior mean and each sensor's offset. A pixel's own
+#'   standard error tells how well its trend is known, not whether the landscape trend differs from 0: the
+#'   pixels of a site share these errors, so most pixels can pass |z| > 2 while the landscape trend does not.
+#'   `se_sensor` is the part of the SE from the sensor offsets alone. In trends.rds as `landscape`; printed.
+#'   Costs about two more trend-metric evaluations per draw.
+#' @param min_early_years Determined landscape springs / autumns (cluster_priors()) needed in the first half of the
+#'   trend period for the timing trends, and the peak and amplitude trends that move with them, to count as
+#'   reliable (default 5). The landscape table gets `early_years` and `reliable`, and fit_trends() warns when they
+#'   are too few. In sampling replays on the Svalbard calendar (2-4 determined springs before the middle) the
+#'   landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak trend with it, while the
+#'   season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
@@ -104,7 +118,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
                        sensors = NULL, weak_mode = TRUE, sparse = c(peak = 0.25, amp = 0.08),
                        sparse_action = c("mask", "flag"), min_season = 40, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
-                       suffix = "") {
+                       suffix = "", landscape = TRUE, min_early_years = 5) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, priors_file)
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -164,6 +178,18 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                    keep_sensor = keep_sensor, weak_mode = weak_mode, sparse_peak = sparse[1], sparse_amp = sparse[2],
                    sparse_action = sparse_action, min_season = min_season,
                    year_weight = year_weight, year_weight_cap = year_weight_cap)
+  if (landscape) {
+    # landscape-level draws: the parts of a pixel's trend error that all pixels share are drawn once per
+    # draw for the whole site (the same numbers in every block): the error of the removed cluster trends
+    # (their year scatter; one draw for all clusters, since a landscape's clusters share the weather of a
+    # year: conservative), of the landscape prior mean and of each sensor's offset
+    nd0 <- max(2, n_draws)
+    settings$land <- lapply(stats::setNames(vars, vars), function(v) {
+      ns <- if (is.null(sens_unc[[v]])) 0 else ncol(sens_unc[[v]]$h)
+      list(zc = matrix(stats::rnorm(3 * nd0), 3, nd0), zm = matrix(stats::rnorm(3 * nd0), 3, nd0),
+           zs = matrix(stats::rnorm(max(ns, 1) * nd0), max(ns, 1), nd0))
+    })
+  }
   restore <- set_workers(workers)
   on.exit(restore(), add = TRUE)
   nw <- max(1, future::nbrOfWorkers())
@@ -222,6 +248,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   old_cache <- limit_gdal_cache()
   on.exit(terra::gdalCache(old_cache), add = TRUE)
   message("Trend models: ", nrow(blocks), " blocks of up to ", max(blocks$nrows), " rows, ", nw, " at a time")
+  land_acc <- list()
   batches <- split(seq_len(nrow(blocks)), ceiling(seq_len(nrow(blocks)) / nw))
   t_start <- Sys.time()
   for (bi in seq_along(batches)) {
@@ -235,6 +262,9 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       wm <- read_water_mask(cube, blocks$row[b], blocks$nrows[b])
       for (v in vars) {
         m <- res[[i]][[v]]
+        la <- attr(m, "land")
+        if (!is.null(la)) land_acc[[v]] <- if (is.null(land_acc[[v]])) la else
+          Map(`+`, land_acc[[v]], la[names(land_acc[[v]])])
         if (!is.null(wm) && any(wm)) m[wm, ] <- NA
         if (subset) {
           acc[[v]][(blocks$row[b] - 1) * nc + seq_len(blocks$nrows[b] * nc), ] <- m
@@ -254,7 +284,27 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
     }
   } else for (v in vars) terra::writeStop(outs[[v]])
+  land_tab <- landscape_trend_table(land_acc)
+  tsup <- timing_support(priors, inyr)
+  if (!is.null(land_tab)) {
+    land_tab <- add_timing_support(land_tab, tsup, min_early_years)
+    message("Landscape trends (mean over pixels; SE with the shared errors: cluster years, landscape prior, ",
+            "sensor offsets):")
+    show <- land_tab[land_tab$metric %in% c("mean", "peak", "amplitude_rel", "spring_shift", "autumn_shift"), ]
+    for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px%s",
+      show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i],
+      if (isFALSE(show$reliable[i])) "  (few early years: not reliable)" else ""))
+  }
+  if (any(tsup$early < min_early_years))
+    warning(sprintf(paste0("Only %d spring / %d autumn season-years with determined landscape timing in the first half of ",
+                           "the trend period (%s): the timing trends (shifts, half-way and peak days, season length) and the ",
+                           "peak and amplitude trends rest on too few early years (sampling replays: wrong sign in 2 of 5 runs ",
+                           "with 2-4). The season-mean / integral trends are robust. For timing, fit the period with determined ",
+                           "years (year_range = c(%d, %d)) or treat these trends as such."),
+                    tsup$early[1], tsup$early[2], paste(tsup$period, collapse = "-"), tsup$first_det, tsup$period[2]),
+            call. = FALSE)
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
+               landscape = land_tab, timing_support = tsup,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
                sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
@@ -675,7 +725,125 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
                  paste0("typical_", c("peak_doy", "up_doy", "down_doy", "season_length")))
       out[[v]][low, match(tcols, trend_layer_names())] <- NA
     }
+    # landscape-level sums: per draw the pixels' trends with the shared error components common to all
+    # pixels (settings$land), so that their mean over the site has the right uncertainty; a second set with
+    # the sensor-offset errors alone gives the harmonisation's share
+    L <- settings$land[[v]]
+    if (!is.null(L)) {
+      ln <- trend_layer_names()
+      cols <- match(paste0(c("spring_shift", "autumn_shift", "amplitude_rel", "level", "mean", "median", "peak",
+                             "amplitude", "peak_doy", "up_doy", "down_doy", "season_length", "integral",
+                             "integral_small"), "_trend"), ln)
+      est <- out[[v]][, cols, drop = FALSE]
+      wm <- read_water_mask(cube, row, nrows)
+      if (!is.null(wm)) est[wm, ] <- NA
+      ok <- is.finite(est)
+      ndl <- min(nd, ncol(L$zc))
+      ub <- if (amp) pmax(rowMeans(cyclic_eval(p$typ, Dg, deriv = FALSE)$val - fl), 0.02) else NULL
+      sens_l <- function(j) {
+        s <- numeric(npix)
+        if (!is.null(su)) {
+          hp <- su$h[cl1, , drop = FALSE]
+          for (si in seq_len(ncol(hp))) s <- s + hp[, si] * su$sd[si] * L$zs[si, j]
+          if (amp) s <- s / ub
+        }
+        s
+      }
+      land_draw <- function(j, sensor_only = FALSE) {
+        sl <- sens_l(j)
+        if (sensor_only) {
+          td <- tot
+          if (amp) td[, "amp"] <- td[, "amp"] + sl else td[, "lev"] <- td[, "lev"] + sl
+          return(td)
+        }
+        dz <- draws[, , j]
+        zc <- L$zc[, j]
+        zm <- L$zm[, j]
+        cs <- p$tau * ct[, "sp_se"] * zc[1]
+        ca <- p$tau * ct[, "au_se"] * zc[2]
+        cm <- p$b * ct[, "amp_se"] * zc[3]
+        if (!old_ct) {
+          cs <- cs + kf[, 1] * m0se[["sp"]] * zm[1]
+          ca <- ca + kf[, 2] * m0se[["au"]] * zm[2]
+          cm <- cm + (if (amp) kf[, 3] * m0se[["amp"]] else kf[, 4] * m0se[["lev"]]) * zm[3]
+        }
+        td <- cbind(sp = tot[, "sp"] + dz[, 1] + cs, au = tot[, "au"] + dz[, 2] + ca,
+                    amp = tot[, "amp"] + dz[, 3] + (if (amp) cm + sl else 0),
+                    lev = tot[, "lev"] + dz[, 4] + (if (amp) 0 else cm + sl))
+        td[is.na(td)] <- tot[is.na(td)]
+        td
+      }
+      one_set <- function(sensor_only) {
+        vapply(seq_len(ndl), function(j) {
+          td <- land_draw(j, sensor_only)
+          m <- cbind(td, trend_metric_slopes(p$typ, fl, td, hs_g, Dg, sg, axis$start_doy, amp, base_typ, tab_typ))
+          m[!ok] <- 0
+          colSums(m)
+        }, numeric(length(cols)))
+      }
+      e0 <- est
+      e0[!ok] <- 0
+      attr(out[[v]], "land") <- list(est = colSums(e0), n = colSums(ok), full = one_set(FALSE),
+                                     sensor = if (is.null(su)) matrix(0, length(cols), ndl) else one_set(TRUE))
+    }
   }
+  out
+}
+
+# Internal: season-years with determined landscape timing (cluster_priors()) in the first and second half of the
+# trend period, per phase (spring, autumn), and the first determined year of both phases
+timing_support <- function(priors, inyr = NULL) {
+  yrs <- priors$axis$years
+  tv <- timing_info_var(priors, if ("ndvi" %in% priors$vars) "ndvi" else priors$vars[1])
+  det <- priors$determined[[tv]]
+  if (is.null(inyr)) inyr <- rep(TRUE, length(yrs))
+  per <- range(yrs[inyr])
+  mid <- mean(per)
+  if (is.null(det)) return(list(early = c(spring = NA, autumn = NA), late = c(spring = NA, autumn = NA), period = per,
+                                first_det = per[1]))
+  e <- vapply(1:2, function(h) sum(det[1, inyr & yrs <= mid, h]), numeric(1))
+  l <- vapply(1:2, function(h) sum(det[1, inyr & yrs > mid, h]), numeric(1))
+  # the earliest year from which on at least 75 % of the season-years have a determined spring
+  ys <- yrs[inyr]
+  ds <- det[1, inyr, 1]
+  share <- vapply(seq_along(ys), function(i) mean(ds[i:length(ys)]), numeric(1))
+  ok <- which(share >= 0.75)
+  list(early = stats::setNames(e, c("spring", "autumn")), late = stats::setNames(l, c("spring", "autumn")),
+       period = per, first_det = if (length(ok)) ys[min(ok)] else per[1])
+}
+
+# Internal: determined early years behind each landscape metric (sampling replays on the Svalbard calendar,
+# 2-4 determined springs before the period's middle: landscape spring trend of the wrong sign in 2 of 5 runs,
+# with z 4-8, and the peak trend with it; the season mean stayed within its SE)
+add_timing_support <- function(tab, tsup, min_early) {
+  sp <- tsup$early[["spring"]]
+  au <- tsup$early[["autumn"]]
+  tab$early_years <- NA_real_
+  tab$early_years[tab$metric %in% c("spring_shift", "up_doy")] <- sp
+  tab$early_years[tab$metric %in% c("autumn_shift", "down_doy")] <- au
+  tab$early_years[tab$metric %in% c("peak_doy", "season_length", "peak", "amplitude", "amplitude_rel")] <- min(sp, au)
+  tab$reliable <- is.na(tab$early_years) | tab$early_years >= min_early
+  tab
+}
+
+# Internal: landscape trends from the summed draws of all blocks (fit_trends(landscape = TRUE))
+landscape_trend_table <- function(acc) {
+  if (!length(acc)) return(NULL)
+  met <- c("spring_shift", "autumn_shift", "amplitude_rel", "level", "mean", "median", "peak", "amplitude",
+           "peak_doy", "up_doy", "down_doy", "season_length", "integral", "integral_small")
+  out <- lapply(names(acc), function(v) {
+    a <- acc[[v]]
+    n <- a$n
+    est <- a$est / pmax(n, 1)
+    full <- sweep(a$full, 1, pmax(n, 1), "/")
+    sens <- sweep(a$sensor, 1, pmax(n, 1), "/")
+    se <- apply(full, 1, stats::sd)
+    se_s <- apply(sens, 1, stats::sd)
+    d <- data.frame(var = v, metric = met, trend = est, se = se, se_sensor = se_s, z = est / se, n = n)
+    d[n > 0, , drop = FALSE]
+  })
+  out <- do.call(rbind, out)
+  rownames(out) <- NULL
   out
 }
 
