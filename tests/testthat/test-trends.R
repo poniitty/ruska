@@ -33,6 +33,15 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   tr_rds <- readRDS(file.path(cube$dir, "trends.rds"))
   expect_false(tr_rds$cluster_trend)
   expect_true(all(unlist(tr_rds$prior_sd$ndvi) > 0))
+  # landscape trends: the mean of the pixel trends, an SE with the shared errors (at least as large as the
+  # pixel SEs' typical size divided by sqrt(n) and no larger than the typical pixel SE)
+  lt <- tr_rds$landscape
+  expect_true(all(c("var", "metric", "trend", "se", "se_sensor", "z", "n") %in% names(lt)))
+  pk <- lt[lt$metric == "peak", ]
+  expect_equal(pk$trend, mean(v[is.finite(v[, "peak_trend"]), "peak_trend"]), tolerance = 1e-6)
+  expect_gt(pk$se, stats::median(v[, "peak_trend_se"], na.rm = TRUE) / sqrt(pk$n))
+  expect_lt(pk$se, 1.5 * stats::median(v[, "peak_trend_se"], na.rm = TRUE))
+  expect_true(all(lt$se_sensor <= lt$se * 1.5 + 1e-9))
   # diagnostics against the single-sensor record
   dg <- suppressMessages(trend_diagnostics(cube, min_obs = 5))
   expect_s3_class(dg, "ruska_trend_diagnostics")

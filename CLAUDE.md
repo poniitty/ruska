@@ -1575,6 +1575,49 @@ not global linear coefficients. Long-term change is the priority; browning episo
     offsets prior-only, ETM -0.061 + lowsun; residual ETM - OLI in its one shared year still -0.058; within-era trends
     0.008-0.014, n.s.), Bylot 0.015, Toolik 0.017 -> 0.018, Kilpisjarvi 0.0075 -> 0.0078, Togiak -0.006 -> -0.007,
     Cairngorms 0.014 -> 0.012. Svalbard level trends stay flagged (no local pairs, one shared year).
+- High-Arctic robustness (2026-12-17 night; maintainer: high-Arctic trends are crucial; scripts and tables in
+  /home/claude/checks/arctic):
+  - Archive facts: in the 988-area pair set every ETM+ - OLI pair above 72 N is from 2013-2014 (median year span
+    2013-2019 below 72 N): Landsat 7 stopped acquiring there after 2014, so the ETM+ - OLI tie of a high-Arctic
+    site is the global prior plus at most 2013-14 pairs. Svalbard_sub: the archive (snowman's search, lss.csv)
+    holds 103 ETM+ and 199 TM scenes in all (1-2 ETM+ a year 2003-2009); kept 49 / 95 (37 TM pass the geometry
+    check); peak-season (middle third) years with >= 20 kept obs: TM 4, ETM+ 10. Bylot (73 N) by contrast has 329
+    ETM+ / 492 TM kept: thin early records are a site property (receiving stations / acquisition plans), not
+    of latitude alone. Raising snowman's catalogue cloud limit would add < 10 ETM+ scenes at Svalbard.
+  - Global prior vs high-Arctic pair areas (ETM - OLI, NDVI, per-area fits at their own median level): residual
+    -0.004..-0.007 above 72 N (observed more negative), within 0.003 below. At level 0.5 sparse areas (> 74 N, lv
+    0.1-0.3) extrapolate to -0.08..-0.10 with steep negative level slopes, greener high-Arctic areas (lv 0.4-0.6:
+    Taimyr, Bylot, Novaya Zemlya) -0.04..-0.08 around the prior: no clear evidence for a different level shape.
+    ETM - TM above 72 N +0.018..+0.027 as elsewhere (tau 0.003). The ETM+ - OLI blue difference of the pairs is
+    +0.006 below 68 N and at sun > 30 deg, +0.012..+0.015 above 68 N / below 30 deg (TM and placebo flat); in
+    clean air (ETM+ opacity <= 0.05) +0.007 everywhere.
+  - Sensitivity (landscape peak-season series, Svalbard): +0.01 NDVI in the ETM+ and TM offsets together changes
+    the full-period level trend by -0.004 / decade (ETM+ alone -0.0015, TM -0.0023); trend 0.019 (harmonised),
+    0.048 (no offsets), 0.020 (prior only); continuity (free offsets, year random effects) 0.030 +- 0.006 with a
+    TM offset +0.05 from the one shared year 2006.
+  - Data denial (denial.R; Bylot, Toolik, Kilpisjarvi thinned to Svalbard's sampling: ETM+ only to 2013, 10 ETM+
+    / 4 TM years, scenes per year as Svalbard; 40 draws; reference = full data with local harmonisation; RMSE of
+    the landscape level trend per decade): thinning alone 0.004-0.006; prior offsets 0.0059 / 0.0062 / 0.0071 (bias
+    -0.0003 / +0.0040 / -0.0068; OLS SEs 0.005-0.008, |z| > 2 0-10 %); prior + continuity (GLS, offsets N(prior,
+    prior sd), year random effects) 0.0099 / 0.0058 / 0.0039; free offsets 0.018 / 0.010 / 0.006. Continuity helps
+    where the prior is off (Kilpisjarvi) and hurts where it is right (Bylot): on average no gain, so the default
+    sensor_offsets(continuity = "diagnostic") stays. At a Svalbard-like site the level trend carries ~0.006 /
+    decade error, half from the thin early years, half from the offsets.
+  - Landscape trends (`fit_trends(landscape = TRUE)`, default): per metric the mean of the pixel trends with an SE
+    whose shared parts are drawn once for the site (removed cluster trends, one draw for all clusters:
+    conservative; landscape prior mean; each sensor offset) plus the pixels' own posterior draws;
+    `se_sensor` = sensor offsets alone. trends.rds `landscape`, printed. Svalbard_sub (3000 px): NDVI mean 0.031
+    +- 0.0067 (sensor 0.0035), peak 0.030 +- 0.0082 (0.0054), rel. amplitude 0.19 +- 0.06, spring -8.3 +- 3.3 d,
+    autumn +13.2 +- 4.6 d; NIRv mean 0.018 +- 0.0021. The non-sensor part (0.0057 for the mean) matches the
+    thinning error of the denial experiment.
+  - MODIS bridge (inst/scripts/bridge: modis_extract.R on Roihu, modis_bridge.R here; not yet run on real MODIS):
+    every Landsat scene against MCD43A4 NBAR of the same day, Landsat kept pixels averaged as reflectance over
+    each 500 m cell; offsets = differences of the sensors' mean "Landsat - MODIS" (scenes as units), MODIS
+    stability checked by the within-era drifts; also a MODIS-only landscape series 2000-2026 (every 8th day
+    June-September) as an independent check of the harmonised level trend. Synthetic plumbing check (MODIS made
+    from the cube): ETM+ -0.0227 vs -0.0238, TM -0.0387 vs -0.0401. MODIS C6/C6.1 lifetime calibration stability
+    is within ~1 % (Terra and Aqua). At Svalbard_sub only ~5 ETM+ and 4 TM scenes pass strict cover (0.9); with
+    real MODIS scene scatter of ~0.01-0.02 that is an SE of ~0.006, against the prior's 0.010.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
