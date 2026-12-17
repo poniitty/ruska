@@ -77,23 +77,28 @@ me_search <- function(collection, bbox, start, end, limit = 1000) {
 # .../api/sas/v1/token/<collection>, cached per process and renewed 5 min before it expires) and read as /vsicurl/.
 options(me.access = getOption("me.access", "token"))
 me_tokens <- new.env()
-me_token <- function(collection) {
-  tk <- me_tokens[[collection]]
+# SAS token for the storage account and container of an asset URL (https://<account>.blob.core.windows.net/
+# <container>/...): GET .../api/sas/v1/token/<account>/<container>. The collection-level token
+# (.../token/<collection>) was rejected for the MODIS COGs (403 AuthenticationFailed).
+me_token <- function(href) {
+  m <- regmatches(href, regexec("^https://([^.]+)\\.blob\\.core\\.windows\\.net/([^/]+)/", href))[[1]]
+  if (length(m) < 3) stop("Not a blob URL: ", href)
+  key <- paste(m[2], m[3], sep = "/")
+  tk <- me_tokens[[key]]
   if (!is.null(tk) && Sys.time() < tk$expiry - 300) return(tk$token)
-  j <- me_retry(function() jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", collection)),
-                label = paste("SAS token", collection))
+  j <- me_retry(function() jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", key)),
+                label = paste("SAS token", key))
   ex <- as.POSIXct(sub("Z$", "", j[["msft:expiry"]]), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
   if (is.na(ex)) ex <- Sys.time() + 1800
-  assign(collection, list(token = j$token, expiry = ex), envir = me_tokens)
+  assign(key, list(token = j$token, expiry = ex), envir = me_tokens)
   j$token
 }
 me_vsi <- function(href, collection) {
   if (identical(getOption("me.access"), "gdal"))
     return(paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href))
-  paste0("/vsicurl/", href, if (grepl("\\?", href)) "&" else "?", me_token(collection))
+  paste0("/vsicurl/", href, if (grepl("\\?", href)) "&" else "?", me_token(href))
 }
 
-# one asset of one item onto the target grid (exact 500 m sinusoidal cells; 1 km assets repeated 2 x 2)
 me_read_asset <- function(feature, asset, target, collection) {
   if (!asset %in% names(feature$assets)) return(rep(NA_real_, ncell(target)))
   u <- me_vsi(feature$assets[[asset]]$href, collection)
@@ -314,9 +319,12 @@ diagnose_http <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20"),
            curl::parse_headers_list(r$headers)[["content-type"]] %||% "?",
            if (r$status_code >= 400) paste0("\n  body: ", substr(rawToChar(r$content), 1, 300)) else "")
   }
-  tk <- me_token(collection)
+  tk <- me_token(href)
+  tkc <- try(jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", collection))$token,
+             silent = TRUE)
   cat("unsigned:", get(href), "\n")
-  cat("signed:  ", get(paste0(href, "?", tk)), "\n")
+  cat("signed (account/container token):", get(paste0(href, "?", tk)), "\n")
+  if (!inherits(tkc, "try-error")) cat("signed (collection token):       ", get(paste0(href, "?", tkc)), "\n")
   cat("proxy env:", paste(Sys.getenv(c("https_proxy", "HTTPS_PROXY", "no_proxy")), collapse = " | "), "\n")
   old <- Sys.getenv("CPL_DEBUG")
   Sys.setenv(CPL_DEBUG = "ON", CPL_CURL_VERBOSE = "NO")
