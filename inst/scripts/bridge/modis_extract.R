@@ -298,3 +298,30 @@ diagnose_modis <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20")
   }
   invisible(NULL)
 }
+
+# HTTP-level check of one asset: status code and headers of a 1 kB range request, signed and unsigned, and GDAL's
+# own error with CPL_DEBUG on (for when rast() says "file does not exist")
+diagnose_http <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20"), collection = me_collections[["nbar"]],
+                          asset = "Nadir_Reflectance_Band1") {
+  f <- me_search(collection, c(lon, lat, lon, lat) + c(-0.01, -0.01, 0.01, 0.01), date, date)
+  href <- f[[1]]$assets[[asset]]$href
+  cat("href:", href, "\n")
+  get <- function(u) {
+    h <- curl::new_handle(range = "0-1023", followlocation = TRUE)
+    r <- try(curl::curl_fetch_memory(u, handle = h), silent = TRUE)
+    if (inherits(r, "try-error")) return(paste("curl error:", as.character(r)))
+    paste0("status ", r$status_code, ", ", length(r$content), " bytes, type ",
+           curl::parse_headers_list(r$headers)[["content-type"]] %||% "?",
+           if (r$status_code >= 400) paste0("\n  body: ", substr(rawToChar(r$content), 1, 300)) else "")
+  }
+  tk <- me_token(collection)
+  cat("unsigned:", get(href), "\n")
+  cat("signed:  ", get(paste0(href, "?", tk)), "\n")
+  cat("proxy env:", paste(Sys.getenv(c("https_proxy", "HTTPS_PROXY", "no_proxy")), collapse = " | "), "\n")
+  old <- Sys.getenv("CPL_DEBUG")
+  Sys.setenv(CPL_DEBUG = "ON", CPL_CURL_VERBOSE = "NO")
+  r <- try(terra::describe(paste0("/vsicurl/", href, "?", tk)), silent = TRUE)
+  Sys.setenv(CPL_DEBUG = old)
+  cat("gdalinfo:", if (inherits(r, "try-error")) as.character(r) else paste(utils::head(r, 8), collapse = "\n"), "\n")
+  invisible(href)
+}
