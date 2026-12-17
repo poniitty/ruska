@@ -386,6 +386,10 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     il$nir <- nir_obs
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
+      # systematic sub-pixel position offsets of the sensor classes (geometry_vectors()): the misregistration
+      # error -grad(baseline) . v of each observation, from the neighbours' baselines (no resampling)
+      go <- geometry_correction(cube, so$geom, v, sens, Xb, row, nrows, ss$k)
+      if (!is.null(go)) off <- if (is.null(off)) go else off + go
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
     # deep shade (sun incidence on the slope cos i < shade_ci): pair differences are ~40 % noisier there and

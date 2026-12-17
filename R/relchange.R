@@ -40,7 +40,9 @@ relchange_indices <- function(cube) {
 # Internal: sensor class of every scene ("S2" for Sentinel-2 cubes)
 rc_sensors <- function(cube) {
   if (is.null(cube$scenes$sensor)) return(rep("S2", nrow(cube$scenes)))
-  sensor_class(cube$scenes)
+  # early TM is not split here: relative change identifies its sensor terms from shared years, and TM0 shares
+  # none, so its level function would absorb real change of 1984-1998
+  sensor_class(cube$scenes, split_tm = FALSE)
 }
 
 # Internal: cubic B-spline basis (nseg + 3 functions) on [0, 1] and its derivative (per unit of u)

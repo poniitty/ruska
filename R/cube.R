@@ -520,6 +520,9 @@ open_cube <- function(dir) {
   }
   scenes <- utils::read.csv(file.path(dir, "scenes.csv"), stringsAsFactors = FALSE)
   scenes$date <- as.Date(scenes$date)
+  # local mean solar time of each acquisition (hours), for the sensor classes (sensor_class(): off-nominal
+  # evening acquisitions at high latitude)
+  if (is.null(scenes$solar_hour) && !is.null(scenes$time)) scenes$solar_hour <- scene_solar_hour(scenes$time, meta)
   structure(list(dir = normalizePath(dir), scenes = scenes, meta = meta), class = "ruska_cube")
 }
 
@@ -832,4 +835,19 @@ file_nodata <- function(f) {
   d <- tryCatch(terra::describe(f), error = function(e) character(0))
   v <- grep("NoData Value=", d, value = TRUE)[1]
   if (is.na(v)) NA_real_ else as.numeric(sub(".*NoData Value=", "", v))
+}
+
+# Internal: local mean solar time (hours) of acquisitions with UTC times hhmmss (numbers or strings), at the
+# longitude of the cube's centre; NA when the time or the cube's position is unknown
+scene_solar_hour <- function(time, meta) {
+  tt <- suppressWarnings(as.numeric(time))
+  if (!length(tt) || all(!is.finite(tt)) || is.null(meta$extent) || is.null(meta$crs)) return(rep(NA_real_, length(tt)))
+  lon <- tryCatch({
+    e <- meta$extent
+    v <- terra::vect(cbind(mean(e[1:2]), mean(e[3:4])), crs = meta$crs)
+    terra::geom(terra::project(v, "EPSG:4326"))[1, "x"]
+  }, error = function(e) NA_real_)
+  if (!is.finite(lon)) return(rep(NA_real_, length(tt)))
+  h <- (tt %/% 10000) + ((tt %/% 100) %% 100) / 60 + (tt %% 100) / 3600
+  (h + lon / 15) %% 24
 }

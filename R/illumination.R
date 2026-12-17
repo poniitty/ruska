@@ -70,8 +70,11 @@ sun_typical <- function(scenes) {
   # multi-sensor (Landsat) cubes: the typical sun is the reference sensor's (OLI), so that dsun is the sun
   # elevation difference that an earlier or later overpass than OLI's makes (as dsun of the global pair model)
   ref <- rep(TRUE, nrow(scenes))
-  if (!is.null(scenes$sensor) && sum(scenes$sensor == "OLI", na.rm = TRUE) >= 30 &&
-      length(unique(stats::na.omit(scenes$sensor))) > 1) ref <- !is.na(scenes$sensor) & scenes$sensor == "OLI"
+  # (nominal-time OLI scenes only: off-nominal evening acquisitions at high latitude, class OLIe, would pull
+  # the typical sun towards a mixture of two overpass times and azimuths)
+  cls <- sensor_class(scenes)
+  if (!is.null(cls) && sum(cls == "OLI", na.rm = TRUE) >= 30 &&
+      length(unique(stats::na.omit(scenes$sensor))) > 1) ref <- !is.na(cls) & cls == "OLI"
   fit <- function(y) {
     ok <- is.finite(y) & ref
     co <- qr.coef(qr(H[ok, , drop = FALSE]), y[ok])
