@@ -180,6 +180,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
                     shift_x = sx, shift_y = sy)
   utils::write.csv(out, file.path(cube$dir, "geometry.csv"), row.names = FALSE)
   s <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
+  s_old <- s
   s$geom_ok <- out$ok
   if (is.null(s$shift_x)) s$shift_x <- s$shift_y <- 0L
   if (apply_shifts && any(move)) {
@@ -191,7 +192,15 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   } else if (any(move)) {
     message(sum(move), " scenes have a whole-pixel shift (geometry.csv shift_x / shift_y), not applied")
   }
-  utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+  # the scene table only when something changed: screen_cube() screens again when it is newer than the
+  # screening
+  same <- function(a, b) !is.null(a) && length(a) == length(b) && isTRUE(all(as.numeric(a) == as.numeric(b)))
+  if (!same(s_old$geom_ok, s$geom_ok) || !same(s_old$shift_x, s$shift_x) || !same(s_old$shift_y, s$shift_y)) {
+    utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+    if (file.exists(file.path(cube$dir, "screen.rds")))
+      message("The cube's scenes changed after screening: screen_cube() screens again, and the later steps ",
+              "(cluster_pixels(), sensor_offsets(), cluster_priors(), ...) must be rerun")
+  }
   dropped <- tier2 == "drop" & t2
   message("Geometry check: ", sum(!out$ok), " of ", ns, " scenes fail (",
           if (any(dropped)) paste0(sum(dropped), " Tier 2 dropped, ") else "",
