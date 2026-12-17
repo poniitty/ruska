@@ -1485,21 +1485,22 @@ trend_gn_step <- function(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0) {
     V1 <- sol[[2]]
     V2 <- sol[[3]]
     uK <- sol[-(1:3)]
-    e <- list(s11 = rowSums(WQ1 * Q1) + nu - rowSums(C1 * V1), s12 = rowSums(WQ1 * Q2) - rowSums(C1 * V2),
-              s22 = rowSums(WQ2 * Q2) + nu - rowSums(C2 * V2))
+    e <- list(s11 = rs_(WQ1 * Q1) + nu - rs_(C1 * V1), s12 = rs_(WQ1 * Q2) - rs_(C1 * V2),
+              s22 = rs_(WQ2 * Q2) + nu - rs_(C2 * V2))
     e$det <- e$s11 * e$s22 - e$s12^2
-    t1 <- rowSums(WQ1 * zj) - rowSums(C1 * u0)
-    t2 <- rowSums(WQ2 * zj) - rowSums(C2 * u0)
-    t1K <- sapply(seq_len(m), function(k) rowSums(WQ1 * Kj[[k]]) - rowSums(C1 * uK[[k]]))
-    t2K <- sapply(seq_len(m), function(k) rowSums(WQ2 * Kj[[k]]) - rowSums(C2 * uK[[k]]))
+    t1 <- rs_(WQ1 * zj) - rs_(C1 * u0)
+    t2 <- rs_(WQ2 * zj) - rs_(C2 * u0)
+    t1K <- sapply(seq_len(m), function(k) rs_(WQ1 * Kj[[k]]) - rs_(C1 * uK[[k]]))
+    t2K <- sapply(seq_len(m), function(k) rs_(WQ2 * Kj[[k]]) - rs_(C2 * uK[[k]]))
     if (!is.matrix(t1K)) {
       t1K <- matrix(t1K, npix)
       t2K <- matrix(t2K, npix)
     }
+    WK <- lapply(Kj, function(M) Wj * M)
     for (k in seq_len(m)) {
-      r[, k] <- r[, k] + rowSums(Wj * Kj[[k]] * zj) - rowSums(XWK[[k]] * u0) - gfun(e, t1K[, k], t2K[, k], t1, t2)
+      r[, k] <- r[, k] + rs_(WK[[k]] * zj) - rs_(XWK[[k]] * u0) - gfun(e, t1K[, k], t2K[, k], t1, t2)
       for (l in k:m) {
-        a <- rowSums(Wj * Kj[[k]] * Kj[[l]]) - rowSums(XWK[[k]] * uK[[l]]) -
+        a <- rs_(WK[[k]] * Kj[[l]]) - rs_(XWK[[k]] * uK[[l]]) -
           gfun(e, t1K[, k], t2K[, k], t1K[, l], t2K[, l])
         A[, k, l] <- A[, k, l] + a
         if (l != k) A[, l, k] <- A[, l, k] + a
@@ -1525,8 +1526,8 @@ trend_gn_step <- function(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0) {
   for (y in seq_len(ny)) {
     kp <- keep[[y]]
     if (is.null(kp)) next
-    t1 <- kp$t1 - rowSums(theta * kp$t1K)
-    t2 <- kp$t2 - rowSums(theta * kp$t2K)
+    t1 <- kp$t1 - rs_(theta * kp$t1K)
+    t2 <- kp$t2 - rs_(theta * kp$t2K)
     d1 <- (kp$e$s22 * t1 - kp$e$s12 * t2) / kp$e$det
     d2 <- (kp$e$s11 * t2 - kp$e$s12 * t1) / kp$e$det
     gy <- kp$u0 - kp$V1 * d1 - kp$V2 * d2
@@ -1542,4 +1543,22 @@ trend_gn_step <- function(K, zw, W, q, hs, jy, Xy, L, nu, prec, mean0) {
 # with u the seasonal part of the shifted typical curve (amplitude form) and tau in decades
 trend_level <- function(beta, u, TT) {
   (beta[, "amp"] * u + beta[, "lev"]) * TT
+}
+
+# Internal: row sums without the argument checks of rowSums() (which cost more than the sums for the many
+# small matrices of the trend fit)
+rs_ <- function(x) .rowSums(x, nrow(x), ncol(x))
+
+# Internal: row medians and minima of a numeric matrix without apply() (same values; NA rows fall back)
+row_median <- function(x) {
+  if (anyNA(x)) return(apply(x, 1, stats::median))
+  n <- nrow(x)
+  m <- ncol(x)
+  if (m == 1) return(x[, 1])
+  s <- matrix(x[order(row(x), x)], n, m, byrow = TRUE)
+  if (m %% 2) s[, (m + 1) / 2] else (s[, m / 2] + s[, m / 2 + 1]) / 2
+}
+row_min <- function(x) {
+  if (anyNA(x)) return(apply(x, 1, min))
+  x[cbind(seq_len(nrow(x)), max.col(-x, "first"))]
 }
