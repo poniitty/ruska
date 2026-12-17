@@ -1715,3 +1715,11 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     estimation itself (the gradient averages out over a landscape).
   - sensors.rds version 7; older versions: sensor_table() adds TM0 as a copy of TM and shade_lookup() falls back to TM,
     so old runs keep their correction for early TM. Tests: test-sensorclasses.R.
+  - Reruns (testdata/ls/run_g3.R, compare_g3.R; trends on 3000 sampled px, suffix _s3k, vs the earlier full runs at the
+    same pixels). Svalbard (cube_g3: geometry rejection + all of the above, vs the step-6 run): OLIe - OLI from 22 pairs
+    NDVI +0.050 at 0.5 (NIRv +0.053, NDMI -0.002); ETM / TM still prior-only (-0.061 / -0.093); median pixel NDVI peak
+    trend 0.036 -> 0.027, mean 0.040 -> 0.027 / decade, rel. amplitude 0.21 -> 0.16, spring -11.4 -> -8.1 d (r 0.84 /
+    0.65), change landscape-wide, not at edges; still above the within-era trends (0.008-0.014). Kilpisjarvi (cube_g3,
+    screening reused, vs cube_g2): offsets ETM -0.042, TM -0.073 (as before), TM0 TM + delta; peak 0.0098 -> 0.0096, mean
+    0.0082 -> 0.0083 (r 0.997-0.998), autumn -3.0 -> -2.4 d; median |change| of the peak trend 0.0011 at the 10 % sharpest
+    edges vs 0.0004 elsewhere: the geometry term acts where it should and is small at this site.
