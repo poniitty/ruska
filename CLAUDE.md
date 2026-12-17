@@ -1682,3 +1682,44 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   scenes.csv is newer than screen.rds; geometry_check() rewrites scenes.csv only when geom_ok or the shifts change;
   cluster_priors() warns when sensors.rds is older than the screening (not rerun automatically: sensor_offsets()
   may have been run with its own settings, e.g. max_obs).
+- Error-source checks (2026-12-17; scripts in /home/claude/checks, outputs results/checks): (1) Kilpisjarvi rerun with the
+  geometry check (cube_g2: Tier 2 judged by the test, T1-only local pairs): the greenness gradient of the full-period trends
+  is gone (pixel peak trend vs typical peak r 0.60 -> -0.03, mean 0.66 -> -0.13; 1999-2026 -0.03); median peak 0.0078 ->
+  0.0095, mean 0.0102 -> 0.0080 / decade; typical peak 0.25-0.4 -0.013 -> -0.002, > 0.7 +0.013 -> +0.002; spring -2.8 ->
+  -1.6 d, autumn -1.5 -> -3.0 d / decade. trend_diagnostics() still flags residual offsets vs cluster greenness (TM -0.044,
+  ETMd -0.060 per unit peak; z optimistic). (2) Sub-pixel misregistration: per site and sensor, median Tier 1 offsets
+  against the OLI reference 0.3-4.6 m (Svalbard 5.5-6.7 m, SE ~3 m). Predicted level-trend bias = -(grad NDVI . offset) x
+  change of the sensor's share per decade (the scene reads ground at -shift): |bias| median 0.0002-0.0014, p95 up to
+  0.007 (Svalbard) / decade; within-cluster trend deviations follow it with slope 0.7-1.9 (r 0.14-0.16) at Svalbard,
+  Bylot, Cairngorms, Kosciuszko (90-deg rotated placebo r <= 0.08); none at Kilpisjarvi, Toolik, Togiak. A per-observation
+  term -grad(typ) . v_s (site-sensor median offset) would remove it without resampling. (3) Off-nominal OLI acquisitions at
+  Svalbard: paths 23-30 (~18 UTC, sun 18 deg, azimuth ~290) are 34 % of OLI kept obs (from 2014), none for TM / ETM+ and
+  none at the other sites; they read +0.043 NDVI (SE 0.002) above the midday paths (same cluster, year, 20-day window);
+  level-trend bias ~ +0.004 / decade (share change 0.10 per decade). Treat them as their own sensor class or add an
+  acquisition-geometry term. (4) Correction evaluated at the multi-year level: bias = f'(L) x level change x share change,
+  -16..+3 % of the trend (largest damping at typical mean < 0.3), mostly < 3 %. (5) Remaining low-sun error (-0.013 below
+  25 deg): level-trend bias +0.0016 / decade at Svalbard, <= 0.0007 elsewhere. (6) Partial snow: screening keeps no obs with
+  p_snow >= 5 or NDSI > 0; kept obs within 2 px of a snow pixel read -0.014 NDVI (transient, first 30 days of the window,
+  18 % of those obs; 5.8 % of all kept obs in 1984-98 vs 2.8-3.7 % later): negligible for trends. (7) ETM+ - TM pairs
+  (1999-2011, 845 areas, area FE, clustered SEs): NDVI drift +0.004 / decade (periods within +-0.003), NIRv none, NDMI
+  +0.011 / decade (2009-11 +0.012 vs 1999-2001): Landsat 5's NDMI changes over its life; one TM class is fine for NDVI.
+  Landsat 4: <= 10 scenes per site. (8) Significance: shares with BH-FDR barely change (they follow the landscape trend);
+  a conservative landscape z (median trend / median SE) is 0.9-1.8 for peak at Kilpisjarvi, Cairngorms, Pizol, Kosciuszko
+  while 36-53 % of pixels pass |z| > 2; local departures from the landscape median |z| > 2 in 2-46 %. Report a landscape
+  test (store the shared SE components). (9) 1991-93 (Pinatubo): no common landscape level anomaly across 5 sites with data
+  (-0.067..+0.024 vs year SD 0.04-0.11): untestable with these data. Svalbard subset has no glacier pixels with trends.
+- Follow-up (2026-12-17): (a) Evening OLI scenes exist only for OLI / OLI-2 above ~74 N (pair set: 305 OLI8-OLI9 placebo
+  pairs at 73.7-80.8 N with |dsun| > 8 deg, 2 ETM-OLI8; none for TM / ETM+ at Svalbard). In those placebo pairs the
+  lower-sun scene reads NDVI +0.016..+0.021 (12 deg), slope -0.0117 per 10 deg vs the global timing term -0.0077
+  (NIRv -0.0030 vs -0.0006, NDMI -0.0077 vs -0.0152); they entered the joint estimate of the timing term (all
+  combinations), harmlessly. Svalbard time series (evening minus midday OLI, same cluster / year / 20-day window):
+  flat +0.047, gentle +0.040, steep W (lit in the evening) +0.033, steep S / N +0.050, steep E +0.10 (0.2 % of px);
+  by NIR < 0.1 +0.064 .. > 0.3 +0.033: landscape-wide, not a shading effect. sun_typical() is fitted on all OLI scenes,
+  so at Svalbard it mixes evening and midday (elevation and azimuth): the timing term then explains ~0.009 of it;
+  dcosi is computed against an averaged azimuth. To do: typical sun from nominal-time OLI scenes; evening OLI as its
+  own sensor class (offset from the shared OLI years). Local Svalbard offsets were not affected (ETM-OLI share only
+  2013; evening scenes from 2014). (b) ETM+ / TM log band ratios by period (vs 1999-2001; area FE, dsun held): red
+  -1.1 / -4.9 / -3.5 %, NIR -1.4 / -4.1 / -2.2 %, SWIR1 -2.2 / -5.9 / -4.5 % in 2002-04 / 2005-08 / 2009-11: a hump, not
+  a linear drift, in all bands, SWIR1 more than NIR (hence NDMI). Not overpass timing (ETM-TM dsun within +-3 deg and
+  in the model): residual of USGS's Landsat 5 lifetime gain model (Chander 2007 revision changed 1984-91 gains by up
+  to 15 %; absolute accuracy 7-10 %, Chander 2004). Pre-1999 TM cannot be checked with pairs.
