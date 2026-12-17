@@ -39,7 +39,7 @@ sensor_pairs <- function(cube, vars = c("ndvi", "nirv"), max_days = 1, min_pixel
   if (!length(pr)) stop("No scene pairs of different sensors within ", max_days, " d", call. = FALSE)
   pr <- do.call(rbind, pr)
   # order each pair so that the reference sensor (or the newer sensor) comes second
-  rank <- c(TM = 1, ETM = 2, ETMd = 3, OLI = 4)
+  rank <- c(TM0 = 0, TM = 1, ETM = 2, ETMd = 3, OLIe = 3.5, OLI = 4)
   swap <- rank[sens[pr[, 1]]] > rank[sens[pr[, 2]]]
   pr[swap, ] <- pr[swap, 2:1]
   cols <- sort(unique(as.vector(pr)))

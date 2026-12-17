@@ -1682,3 +1682,36 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   scenes.csv is newer than screen.rds; geometry_check() rewrites scenes.csv only when geom_ok or the shifts change;
   cluster_priors() warns when sensors.rds is older than the screening (not rerun automatically: sensor_offsets()
   may have been run with its own settings, e.g. max_obs).
+- Sensor classes, Landsat 5 periods, sub-pixel geometry (2026-12-17; maintainer: evening scenes as their own class, implement
+  the suggestions, geometry correction on by default):
+  - Are the systematic position offsets a sensor or a time effect? Per site x class x era medians (geometry.csv remaining
+    shifts vs OLI): mostly stable within a sensor over its eras (a property of the processing), with exceptions: late
+    ETM+ (Pizol 2020-26 +6 m east), Bylot ETM+ drifting (3.0, 5.1) -> (1.8, 0.6) m, some TM eras (Cairngorms, Kosciuszko);
+    OLI 2013-19 vs 2020-26 within 0.6 m. So one vector per class, with classes that split the eras that differ.
+  - `sensor_class(scenes, split_tm = TRUE, split_oli = TRUE)`: "TM0" = TM before 1999 (no pairs; Landsat 5 calibration
+    least certain), "OLIe" = OLI scenes > 3 h of local solar time from the median of the site's OLI scenes (>= 10 such;
+    scenes$solar_hour from `open_cube()`: UTC time + centre longitude / 15). Svalbard: 237 OLIe of 772 OLI scenes (solar
+    ~19.6 h vs 13.2), none at Bylot (73 N) or further south. `sensor_family()` maps classes to instruments.
+    `sun_typical()` now fits the typical sun on the "OLI" class only (evening scenes had mixed two overpass times into it).
+    relchange uses split_tm = FALSE (TM0 shares no years, its level function would absorb real change). fit_era_trends()
+    eras: TM = TM0 + TM, OLI = OLI + OLIe.
+  - Landsat 5 by period: `sensor_periods()` (inst/extdata/sensor_period_global.csv, inst/scripts/pairs/fit_tm_periods.R on
+    the 994-area pair cells, ETM+ - TM, area fixed effects, level, haze, dsun held, area-clustered SEs). TM delta per period
+    1999-2001 / 2002-04 / 2005-08 / 2009-11 (minus the pair-weighted mean, so TM's offset stays their centre): NDVI -0.0006
+    / +0.0022 / +0.0014 / -0.0021, NIRv -0.0025 / -0.0003 / +0.0016 / -0.0005, NDMI +0.0091 / +0.0042 / -0.0021 / -0.0031
+    (SEs 0.0002-0.0009). TM0: the 1999-2001 value, extra sd = range of the period effects (NDVI 0.0042, NIRv 0.0041, NDMI
+    0.0122). Removed from TM departures (step 1) and pair differences, added in sensor_correction() by scene year
+    (so$scene_year, so$periods). `early_tm_offsets()`: TM0 = local TM row + delta, offset_sd = sqrt(TM sd^2 + extra^2),
+    offset_parent "TM"; sensor_trend_sensitivity() treats TM0's error as TM's plus its own (h_TM += h_TM0, sd_TM0 = extra).
+    Priors: `add_class_priors()` (TM0 from TM's prior row; OLIe offset 0 +- 0.03, no level / season / terrain terms a
+    priori). The table still includes the ~4 % Tier 2 pairs: refit after the Tier 1 pair-cell rebuild on Roihu.
+  - Geometry: `geometry_vectors(cube)`: per class the median remaining shift (estimate - applied whole-pixel shift) of
+    accepted Tier 1 scenes with >= 2000 clear sampled px, minus the OLI class median, shrunk by max(0, 1 - se^2 / m^2),
+    0 for < 10 scenes. Metres east / south: Kilpisjarvi ETM 0.9 / -2.4, ETMd -0.4 / -1.3, TM 0.5 / -0.6, TM0 1.5 / -0.7;
+    Pizol ETMd 5.4 / -2.0, TM 1.2 / 1.1; Bylot ETM 1.8 / 2.0, TM0 2.1 / 4.5; Cairngorms TM0 -1.1 / -3.9; Svalbard OLIe
+    8.7 / 12.2 (!), TM0 0 / 10.6. `geometry_correction()` in pm_block_data(): off = -(grad baseline . v) from central
+    differences of the neighbours' stage-1 baselines (halo rows; one-sided at edges and NA neighbours), added to the
+    sensor correction; `sensor_offsets(geometry = TRUE)` stores so$geom (default). Not applied in the sensor-offset
+    estimation itself (the gradient averages out over a landscape).
+  - sensors.rds version 7; older versions: sensor_table() adds TM0 as a copy of TM and shade_lookup() falls back to TM,
+    so old runs keep their correction for early TM. Tests: test-sensorclasses.R.

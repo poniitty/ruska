@@ -4,7 +4,12 @@
 \alias{sensor_priors}
 \title{Prior distributions of the Landsat sensor terms}
 \usage{
-sensor_priors(cube = NULL, source = c("global", "literature"), file = NULL)
+sensor_priors(
+  cube = NULL,
+  source = c("global", "literature"),
+  file = NULL,
+  periods = sensor_periods()
+)
 }
 \arguments{
 \item{cube}{A cube (see \code{\link[=open_cube]{open_cube()}}) or its directory, after \code{\link[=screen_cube]{screen_cube()}}; NULL gives the prior at
@@ -13,6 +18,9 @@ greenness 0.5 and latitude 60 degrees.}
 \item{source}{"global" (default) or "literature".}
 
 \item{file}{The global prior table (default the package's).}
+
+\item{periods}{The Landsat 5 period table (\code{\link[=sensor_periods]{sensor_periods()}}); its early-TM row sets the prior of class TM0
+(TM's prior + the 1999-2001 value, sd widened by the period range). Evening OLI (OLIe) gets offset 0 +- 0.03.}
 }
 \value{
 A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd, shape1,

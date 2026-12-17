@@ -261,3 +261,109 @@ shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1) {
   }
   invisible(TRUE)
 }
+
+#' Systematic sub-pixel position offsets of the sensor classes
+#'
+#' From the per-scene shift estimates of [geometry_check()] (geometry.csv), the median remaining offset of each
+#' sensor class (see the classes of [sensor_offsets()]) relative to the nominal-time OLI class: estimate minus
+#' the whole-pixel shift already applied, minus the OLI class's median, over accepted Tier 1 scenes with at least `min_px` clear sampled pixels.
+#' Over the nine test sites these offsets are about 1-5 m, mostly stable over the eras of one sensor (so a
+#' property of the sensor's processing, not of time), with exceptions that the classes catch (late Landsat 7,
+#' early TM). Each median is shrunk towards 0 by max(0, 1 - se^2 / v^2) (se = 1.2533 MAD / sqrt(n) per axis),
+#' classes with fewer than `min_scenes` scenes get none, and the reference class (OLI) none by definition.
+#'
+#' A scene whose content lies v pixels east / south of where it belongs shows at pixel c the ground of c - v, so
+#' an index reads y(c) - grad(y) . v: at a sharp edge (snowbed, shore, treeline; NDVI changing 0.3 over one
+#' 30 m pixel) a 4 m offset is ~0.04 NDVI, and as the shares of the sensors change over the decades it becomes
+#' a false trend along edges. The pixel models add grad(baseline) . v back to each observation (no resampling;
+#' [sensor_offsets()] `geometry`).
+#'
+#' @param cube A cube directory or object.
+#' @param min_px Least clear sampled pixels of a scene (default 2000).
+#' @param min_scenes Least scenes of a class (default 10).
+#' @return A data frame (sensor, n, dx, dy, dx_se, dy_se, dx_raw, dy_raw; pixels, east and south), or NULL when
+#'   geometry.csv has no shift estimates.
+#' @export
+geometry_vectors <- function(cube, min_px = 2000, min_scenes = 10) {
+  cube <- open_cube(cube)
+  f <- file.path(cube$dir, "geometry.csv")
+  if (!file.exists(f)) return(NULL)
+  g <- utils::read.csv(f, stringsAsFactors = FALSE)
+  if (is.null(g$shift_est_x) || is.null(g$shift_est_y)) return(NULL)
+  sc <- cube$scenes
+  cls <- sensor_class(sc)
+  g$cls <- cls[match(g$layer, sc$layer)]
+  for (nm in c("shift_x", "shift_y")) if (is.null(g[[nm]])) g[[nm]] <- 0
+  g$shift_x[is.na(g$shift_x)] <- 0
+  g$shift_y[is.na(g$shift_y)] <- 0
+  use <- (is.null(g$tier) | g$tier %in% "T1") & g$ok %in% TRUE & is.finite(g$shift_est_x) & is.finite(g$shift_est_y) &
+    is.finite(g$n) & g$n >= min_px & !is.na(g$cls)
+  g <- g[use, , drop = FALSE]
+  if (!nrow(g)) return(NULL)
+  g$rx <- g$shift_est_x - g$shift_x
+  g$ry <- g$shift_est_y - g$shift_y
+  # relative to the reference class: its own median is not exactly 0 (the reference scenes are OLI Tier 1
+  # within +-15 d, including off-nominal ones, and each scene is left out of its own reference)
+  oli <- g$cls == "OLI"
+  if (sum(oli) >= min_scenes) {
+    g$rx <- g$rx - stats::median(g$rx[oli])
+    g$ry <- g$ry - stats::median(g$ry[oli])
+  }
+  out <- lapply(split(g, g$cls), function(q) {
+    n <- nrow(q)
+    mx <- stats::median(q$rx); my <- stats::median(q$ry)
+    sx <- 1.2533 * stats::mad(q$rx) / sqrt(n); sy <- 1.2533 * stats::mad(q$ry) / sqrt(n)
+    shr <- function(m, s) if (!is.finite(m) || m == 0) 0 else m * max(0, 1 - s^2 / m^2)
+    data.frame(sensor = q$cls[1], n = n, dx = shr(mx, sx), dy = shr(my, sy), dx_se = sx, dy_se = sy,
+               dx_raw = mx, dy_raw = my, stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, out)
+  rownames(out) <- NULL
+  out[out$n < min_scenes | out$sensor == "OLI", c("dx", "dy")] <- 0
+  out
+}
+
+# Internal: the misregistration correction of the pixels of rows row..row+nrows-1 at the given scenes
+# (pixel x scene): -(grad(baseline of v) . v_s), with v_s the sensor class's offset (pixels east / south) and
+# the gradient from central differences of the stage-1 baselines of neighbouring pixels (one-sided at the
+# image edges and next to pixels without a baseline, 0 where neither neighbour has one). NULL when no class of
+# these scenes has an offset.
+geometry_correction <- function(cube, geom, v, sens, Xb, row, nrows, k) {
+  if (is.null(geom) || !nrow(geom)) return(NULL)
+  vx <- geom$dx[match(sens, geom$sensor)]; vy <- geom$dy[match(sens, geom$sensor)]
+  vx[!is.finite(vx)] <- 0; vy[!is.finite(vy)] <- 0
+  if (all(vx == 0 & vy == 0)) return(NULL)
+  r <- terra::rast(file.path(cube$dir, "baseline.tif"))
+  nr <- terra::nrow(r); nc <- terra::ncol(r)
+  r0 <- max(1, row - 1); r1 <- min(nr, row + nrows)
+  nm <- paste0(v, sprintf("_c%02d", seq_len(k)))
+  cf <- terra::values(r[[nm]], row = r0, nrows = r1 - r0 + 1, mat = TRUE)
+  nh <- r1 - r0 + 1
+  idx <- function(i, j) (i - 1) * nc + j
+  ii <- rep(row:(row + nrows - 1) - r0 + 1, each = nc)
+  jj <- rep(seq_len(nc), nrows)
+  ok <- is.finite(rowSums(cf))
+  cf[!ok, ] <- 0
+  diff1 <- function(ia, ja, ib, jb) {
+    # derivative from a (minus side) to b (plus side) over d pixels, falling back to one side
+    a_ok <- ia >= 1 & ia <= nh & ja >= 1 & ja <= nc
+    b_ok <- ib >= 1 & ib <= nh & jb >= 1 & jb <= nc
+    ia2 <- pmin(pmax(ia, 1), nh); ja2 <- pmin(pmax(ja, 1), nc)
+    ib2 <- pmin(pmax(ib, 1), nh); jb2 <- pmin(pmax(jb, 1), nc)
+    a_ok <- a_ok & ok[idx(ia2, ja2)]; b_ok <- b_ok & ok[idx(ib2, jb2)]
+    c0 <- idx(ii, jj)
+    A <- cf[idx(ia2, ja2), , drop = FALSE]; B <- cf[idx(ib2, jb2), , drop = FALSE]; C <- cf[c0, , drop = FALSE]
+    out <- matrix(0, length(ii), k)
+    both <- a_ok & b_ok & ok[c0]
+    out[both, ] <- (B[both, ] - A[both, ]) / 2
+    ob <- !a_ok & b_ok & ok[c0]
+    out[ob, ] <- B[ob, ] - C[ob, ]
+    oa <- a_ok & !b_ok & ok[c0]
+    out[oa, ] <- C[oa, ] - A[oa, ]
+    out
+  }
+  gx <- diff1(ii, jj - 1, ii, jj + 1)
+  gy <- diff1(ii - 1, jj, ii + 1, jj)
+  -((gx %*% t(Xb)) * matrix(vx, length(ii), length(vx), byrow = TRUE) +
+      (gy %*% t(Xb)) * matrix(vy, length(ii), length(vy), byrow = TRUE))
+}

@@ -6,7 +6,7 @@
 \usage{
 fit_era_trends(
   cube,
-  eras = list(TM = "TM", ETM = c("ETM", "ETMd"), OLI = "OLI"),
+  eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
   min_years = 8,
   ...
 )

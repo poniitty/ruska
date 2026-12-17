@@ -19,6 +19,8 @@ sensor_offsets(
   min_pairs = 8,
   terrain_terms = NULL,
   shade = c("surface", "none"),
+  periods = c("global", "none"),
+  geometry = TRUE,
   max_obs = 8e+05,
   ...
 )
@@ -64,6 +66,17 @@ cdark), "none"; default "none" with the shade surface, "linear" without.}
 
 \item{shade}{"surface" (default): the global shade-darkness surface of NDVI (\code{\link[=shade_surface]{shade_surface()}}) is part of
 the correction; "none".}
+
+\item{periods}{"global" (default): the Landsat 5 TM calibration by period from the global ETM+ - TM pairs
+(\code{\link[=sensor_periods]{sensor_periods()}}): TM observations of 1999-2011 get a correction by period (the TM offset is their
+centre), and early TM (class TM0, before 1999) takes the TM offset plus the 1999-2001 value with an extra
+uncertainty; "none": no period terms (TM0 then takes TM's offset with the same extra uncertainty).}
+
+\item{geometry}{Correct the sensors' systematic sub-pixel position offsets (default TRUE; needs geometry.csv
+from \code{\link[=geometry_check]{geometry_check()}} with shift estimates): per sensor class the median remaining shift of its Tier 1
+scenes against the OLI reference (\code{\link[=geometry_vectors]{geometry_vectors()}}); the models then add the expected
+misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
+which matters at sharp edges (snowbeds, shores, treeline). No resampling.}
 
 \item{max_obs}{Most observations read for the estimation (memory: ~2 kB each; default 8e5).}
 

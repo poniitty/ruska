@@ -25,6 +25,8 @@ shade_surface <- function(file = NULL) {
   if (!nzchar(file) || !file.exists(file)) return(NULL)
   s <- utils::read.csv(file, stringsAsFactors = FALSE)
   s <- s[s$sensor %in% c("TM", "ETM", "ETMd"), c("sensor", "var", "ci", "nir", "value", "se", "version")]
+  # early TM (TM0) is the same instrument as TM; evening OLI (OLIe) has no surface (OLI is the reference)
+  if (any(s$sensor == "TM")) s <- rbind(s, transform(s[s$sensor == "TM", ], sensor = "TM0"))
   attr(s, "version") <- s$version[1]
   s
 }
@@ -34,6 +36,7 @@ shade_surface <- function(file = NULL) {
 shade_lookup <- function(sf, sensor, ci, nir) {
   if (length(unique(sf$var)) > 1) sf <- sf[sf$var == "ndvi", , drop = FALSE]   # one index's surface at a time
   z <- sf[sf$sensor == sensor, , drop = FALSE]
+  if (!nrow(z) && sensor == "TM0") z <- sf[sf$sensor == "TM", , drop = FALSE]   # surfaces made before TM0
   if (!nrow(z)) return(array(0, dim(as.matrix(nir))))
   cg <- sort(unique(z$ci))
   ng <- sort(unique(z$nir))

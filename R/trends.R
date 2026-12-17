@@ -460,6 +460,14 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL, sensor
       m2 <- if (any(j)) stats::weighted.mean(sh$x2[j], nk[j]) else 0
       sqrt(cc$offset_sd[i]^2 + (m1 * cc$shape1_sd[i])^2 + (m2 * cc$shape2_sd[i])^2)
     }, numeric(1))
+    # a class whose offset is its parent's plus its own part (early TM: TM + period prior) shares the parent's
+    # error: h_parent e_parent + h_child (e_parent + e_child) = (h_parent + h_child) e_parent + h_child e_child
+    if (!is.null(cc$offset_parent)) for (i in which(!is.na(cc$offset_parent))) {
+      ip <- match(cc$offset_parent[i], cc$sensor)
+      if (is.na(ip)) next
+      h[, ip] <- h[, ip] + h[, i]
+      sd[i] <- if (is.finite(cc$offset_extra_sd[i])) cc$offset_extra_sd[i] else 0
+    }
     out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
   }
   out
@@ -715,7 +723,8 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #' @param ... Passed to [fit_trends()] (e.g. pixels, workers, vars).
 #' @return Invisibly, the trend files per era.
 #' @export
-fit_era_trends <- function(cube, eras = list(TM = "TM", ETM = c("ETM", "ETMd"), OLI = "OLI"), min_years = 8, ...) {
+fit_era_trends <- function(cube, eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
+                           min_years = 8, ...) {
   cube <- open_cube(cube)
   pr <- readRDS(file.path(cube$dir, "priors.rds"))
   ax <- pr$axis

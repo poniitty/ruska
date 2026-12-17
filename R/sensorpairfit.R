@@ -43,7 +43,7 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
   dt <- as.numeric(as.Date(sc$date))
   idx <- which(inwin & sc$valid_fraction > 0)
-  rank <- c(TM = 1, ETM = 2, ETMd = 3, OLI = 4)
+  rank <- c(TM0 = 0, TM = 1, ETM = 2, ETMd = 3, OLIe = 3.5, OLI = 4)
   pr <- list()
   for (a in idx) for (b in idx) {
     if (b <= a || sens[a] == sens[b] || abs(dt[a] - dt[b]) > max_days) next

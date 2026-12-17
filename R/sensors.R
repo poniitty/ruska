@@ -63,6 +63,15 @@
 #'   cdark), "none"; default "none" with the shade surface, "linear" without.
 #' @param shade "surface" (default): the global shade-darkness surface of NDVI ([shade_surface()]) is part of
 #'   the correction; "none".
+#' @param periods "global" (default): the Landsat 5 TM calibration by period from the global ETM+ - TM pairs
+#'   ([sensor_periods()]): TM observations of 1999-2011 get a correction by period (the TM offset is their
+#'   centre), and early TM (class TM0, before 1999) takes the TM offset plus the 1999-2001 value with an extra
+#'   uncertainty; "none": no period terms (TM0 then takes TM's offset with the same extra uncertainty).
+#' @param geometry Correct the sensors' systematic sub-pixel position offsets (default TRUE; needs geometry.csv
+#'   from [geometry_check()] with shift estimates): per sensor class the median remaining shift of its Tier 1
+#'   scenes against the OLI reference ([geometry_vectors()]); the models then add the expected
+#'   misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
+#'   which matters at sharp edges (snowbeds, shores, treeline). No resampling.
 #' @param max_obs Most observations read for the estimation (memory: ~2 kB each; default 8e5).
 #' @param pair_days,min_pairs Largest days between the scenes of a pair (default 3) and fewest pairs per
 #'   sensor combination (default 8).
@@ -75,13 +84,23 @@
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
                            pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = NULL,
-                           shade = c("surface", "none"), max_obs = 8e5, ...) {
+                           shade = c("surface", "none"), periods = c("global", "none"), geometry = TRUE,
+                           max_obs = 8e5, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   shade <- match.arg(shade)
+  periods <- match.arg(periods)
   cube <- open_cube(cube)
-  if (is.null(priors)) priors <- sensor_priors(cube)
+  per <- if (periods == "global") sensor_periods() else NULL
+  if (is.null(priors)) priors <- sensor_priors(cube, periods = per)
   dd <- sensor_data(cube, vars, n_rows, illumination, dem, max_obs = max_obs)
+  # Landsat 5 calibration by period (global table): removed from the TM departures before estimation, so that
+  # the TM offset is the centre of its periods, and added back in sensor_correction()
+  sc_year <- as.numeric(format(as.Date(cube$scenes$date), "%Y"))
+  if (!is.null(per)) for (v in intersect(dd$vars, unique(per$var))) {
+    j <- dd$d$sensor == "TM"
+    dd$d[[v]][j] <- dd$d[[v]][j] - period_delta(per, v, "TM", sc_year[dd$d$scene[j]])
+  }
   # shade-darkness surface (R/shade.R): removed from the NDVI departures before estimation, so that the
   # offsets describe sunlit, bright-enough pixels and the surface carries the rest
   sf <- if (shade == "surface") shade_surface() else NULL
@@ -114,9 +133,13 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
                                                                         paste(priors$var, priors$sensor))]
   so <- window_drift(cube, so, priors)
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
-                                                                     pair_days, min_pairs, shade = sf)
+                                                                     pair_days, min_pairs, shade = sf, periods = per)
   so$shade <- sf
   so$priors <- priors
+  so$periods <- per
+  so <- early_tm_offsets(so, per)
+  so$scene_year <- sc_year
+  so$geom <- if (isTRUE(geometry)) geometry_vectors(cube) else NULL
   # sensor-specific terrain terms (cillum, cdark) are kept as estimates but not applied unless asked: at Pizol
   # they made ETMd and OLI disagree on the north-south contrast in the same years (z 1.7 -> 3.4), and in the
   # terrain simulator (no sensor-specific terrain effect) the pairs gave ETMd / TM cdark +0.03 / +0.04: the terms
@@ -199,9 +222,18 @@ window_drift <- function(cube, so, priors) {
 
 # Internal: replaces the window estimates of the sensors that near-simultaneous scene pairs tie to the
 # reference (pair_offsets()) by the pair estimates; the window values are kept as window_offset etc.
-apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8, shade = NULL) {
+apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8, shade = NULL,
+                               periods = NULL) {
   pd <- sensor_pair_data(cube, vars, max_days = pair_days)
   if (is.null(pd)) return(so)
+  # Landsat 5 calibration by period (TM side of a pair)
+  if (!is.null(periods) && !is.null(pd$date_a)) {
+    ya <- as.numeric(format(as.Date(pd$date_a), "%Y"))
+    for (v in intersect(vars, intersect(names(pd), unique(periods$var)))) {
+      pd[[v]] <- pd[[v]] - ifelse(pd$sensor_a == "TM", period_delta(periods, v, "TM", ya), 0) +
+        ifelse(pd$sensor_b == "TM", period_delta(periods, v, "TM", ya), 0)
+    }
+  }
   # acquisition timing: the global timing term (sensor-independent) removed from every index's differences
   # (the step-1 values, i.e. the global prior updated by the site's own observations, as in the correction)
   if (!is.null(pd$dsun) && !is.null(so$illum$dsun)) {
@@ -253,7 +285,7 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     cc$data_share[j] <- 1 - po$offset_sd[i]^2 / cc$prior_sd[j]^2
   }
   so$coef <- cc
-  so$version <- 6L
+  so$version <- 7L
   so
 }
 
@@ -613,17 +645,19 @@ print.ruska_sensors <- function(x, ...) {
 #'   greenness 0.5 and latitude 60 degrees.
 #' @param source "global" (default) or "literature".
 #' @param file The global prior table (default the package's).
+#' @param periods The Landsat 5 period table ([sensor_periods()]); its early-TM row sets the prior of class TM0
+#'   (TM's prior + the 1999-2001 value, sd widened by the period range). Evening OLI (OLIe) gets offset 0 +- 0.03.
 #' @return A data frame with var, sensor, offset, offset_sd, slope, slope_sd, curv, curv_sd, shape1,
 #'   shape1_sd, shape2, shape2_sd, and for the global prior haze, haze_sd, blue0, tau, version; attribute
 #'   `site` (greenness, latitude).
 #' @export
-sensor_priors <- function(cube = NULL, source = c("global", "literature"), file = NULL) {
+sensor_priors <- function(cube = NULL, source = c("global", "literature"), file = NULL, periods = sensor_periods()) {
   source <- match.arg(source)
   shp <- data.frame(shape1 = 0, shape1_sd = 0.03, shape2 = 0, shape2_sd = 0.03)
   dflt <- data.frame(var = "default", sensor = "default", offset = 0, offset_sd = 0.05, slope = 0, slope_sd = 0.1,
                      curv = 0, curv_sd = 0.3, shp, stringsAsFactors = FALSE)
   if (source == "literature") {
-    lit <- data.frame(var = "ndvi", sensor = c("ETM", "ETMd", "TM"), offset = c(-0.015, -0.015, -0.03),
+    lit <- data.frame(var = "ndvi", sensor = c("ETM", "ETMd", "TM", "TM0"), offset = c(-0.015, -0.015, -0.03, -0.03),
                       offset_sd = 0.05, slope = 0, slope_sd = 0.1, curv = 0, curv_sd = 0.3, shp,
                       stringsAsFactors = FALSE)
     return(rbind(lit, dflt))
@@ -662,9 +696,115 @@ sensor_priors <- function(cube = NULL, source = c("global", "literature"), file 
   dflt[c("drift", "drift_sd", "cillum", "cillum_sd", "cdark", "cdark_sd", "dci", "dci_sd", "ddark", "ddark_sd",
          "dsun", "dsun_sd", "dsun_lev", "dsun_lev_sd", "haze", "haze_sd", "blue0", "tau", "version")] <-
     list(0, 0, 0, 0, 0, 0, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, g$version[1])
+  out <- add_class_priors(out, periods)
   out <- rbind(out, dflt)
   attr(out, "site") <- site
   out
+}
+
+# Internal: priors of the classes that are not in the global table: early TM (TM0) = TM's prior plus the
+# 1999-2001 period value, with the extra calibration uncertainty of sensor_periods(); evening OLI (OLIe) =
+# offset 0 +- 0.03 (its timing part is in the sensor-independent timing term; what remains is estimated from
+# the site's OLIe - OLI pairs and shared years), no level, season or terrain terms of its own a priori
+add_class_priors <- function(out, periods = NULL) {
+  tm <- out[out$sensor == "TM", , drop = FALSE]
+  if (nrow(tm) && !any(out$sensor == "TM0")) {
+    t0 <- tm
+    t0$sensor <- "TM0"
+    if (!is.null(periods)) for (i in seq_len(nrow(t0))) {
+      p <- periods[periods$var == t0$var[i] & periods$sensor == "TM0", , drop = FALSE]
+      if (!nrow(p)) next
+      t0$offset[i] <- t0$offset[i] + p$delta[1]
+      t0$offset_sd[i] <- sqrt(t0$offset_sd[i]^2 + p$delta_sd[1]^2 + p$extra_sd[1]^2)
+    }
+    out <- rbind(out, t0)
+  }
+  if (!any(out$sensor == "OLIe")) {
+    vs <- unique(out$var[out$sensor != "default"])
+    if (length(vs)) {
+      oe <- out[match(vs, out$var), , drop = FALSE]
+      oe$sensor <- "OLIe"
+      num0 <- c("offset", "slope", "curv", "shape1", "shape2", "drift", "drift_sd", "cillum", "cillum_sd", "cdark",
+                "cdark_sd", "lowsun")
+      for (nm in intersect(num0, names(oe))) oe[[nm]] <- 0
+      oe$offset_sd <- 0.03
+      if (!is.null(oe$slope_sd)) oe$slope_sd <- 0.05
+      if (!is.null(oe$curv_sd)) oe$curv_sd <- 0.1
+      if (!is.null(oe$shape1_sd)) oe$shape1_sd <- 0.03
+      if (!is.null(oe$shape2_sd)) oe$shape2_sd <- 0.03
+      if (!is.null(oe$blue0)) oe$blue0 <- 0
+      out <- rbind(out, oe)
+    }
+  }
+  out
+}
+
+#' Landsat 5 TM calibration by period
+#'
+#' Reads the global table of the TM correction by period (inst/extdata/sensor_period_global.csv, made by
+#' inst/scripts/pairs/fit_tm_periods.R from near-simultaneous ETM+ - TM pairs of 1999-2011): per index the
+#' change of TM's offset in 1999-2001, 2002-04, 2005-08 and 2009-11 relative to its mean over the pairs (NDVI
+#' -0.0006 / +0.0022 / +0.0014 / -0.0021; NDMI +0.009 / +0.004 / -0.002 / -0.003: a hump in all bands, SWIR1 most,
+#' with the overpass time held, i.e. what the USGS lifetime gain model of Landsat 5 leaves), and for early TM (TM0,
+#' before 1999; no pairs) the 1999-2001 value with an extra standard deviation equal to the range of the period
+#' values (`extra_sd`; NDVI 0.004, NIRv 0.004, NDMI 0.012).
+#'
+#' @param file The table (default the package's).
+#' @return A data frame (var, sensor, from_year, to_year, delta, delta_sd, extra_sd, n_pairs, version), or NULL.
+#' @export
+sensor_periods <- function(file = NULL) {
+  if (is.null(file)) file <- system.file("extdata", "sensor_period_global.csv", package = "ruska")
+  if (!nzchar(file) || !file.exists(file)) return(NULL)
+  utils::read.csv(file, stringsAsFactors = FALSE)
+}
+
+# Internal: the period correction of one index and sensor at the given calendar years (0 outside the table)
+period_delta <- function(per, v, sensor, year) {
+  out <- numeric(length(year))
+  if (is.null(per)) return(out)
+  p <- per[per$var == v & per$sensor == sensor, , drop = FALSE]
+  for (i in seq_len(nrow(p))) {
+    j <- !is.na(year) & year >= p$from_year[i] & year <= p$to_year[i]
+    out[j] <- p$delta[i]
+  }
+  out
+}
+
+# Internal: early TM (TM0) takes the site's TM offset function (estimated from TM - ETM+ pairs and shared years
+# of 1999-2011) plus the 1999-2001 period value, with the extra calibration uncertainty; where the site has no
+# TM of 1999-2011, TM0 keeps its own estimate (the prior). offset_parent / offset_extra_sd tell fit_trends()
+# that TM0's error is TM's plus its own.
+early_tm_offsets <- function(so, per = NULL) {
+  cc <- so$coef
+  if (!any(cc$sensor == "TM0") || !any(cc$sensor == "TM")) return(so)
+  cc$offset_parent <- NA_character_
+  cc$offset_extra_sd <- NA_real_
+  for (v in unique(cc$var)) {
+    i0 <- which(cc$var == v & cc$sensor == "TM0")
+    i1 <- which(cc$var == v & cc$sensor == "TM")
+    if (length(i0) != 1 || length(i1) != 1) next
+    p <- if (is.null(per)) NULL else per[per$var == v & per$sensor == "TM0", , drop = FALSE]
+    d0 <- if (length(p) && nrow(p)) p$delta[1] else 0
+    ex <- if (length(p) && nrow(p)) sqrt(p$delta_sd[1]^2 + p$extra_sd[1]^2) else 0
+    if (!length(p) || !nrow(p)) {
+      pe <- if (is.null(per)) NULL else per[per$sensor == "TM0", , drop = FALSE]
+      ex <- if (length(pe) && nrow(pe)) max(pe$extra_sd) else 0.01
+    }
+    keep <- c("n", "scenes", "shared_scenes", "shared_years", "continuity_offset", "continuity_sd", "continuity_z",
+              "overlap_offset", "overlap_se", "prior_offset", "prior_sd")
+    old <- cc[i0, intersect(keep, names(cc)), drop = FALSE]
+    cc[i0, ] <- cc[i1, ]
+    cc$sensor[i0] <- "TM0"
+    cc[i0, names(old)] <- old
+    cc$offset[i0] <- cc$offset[i1] + d0
+    cc$offset_sd[i0] <- sqrt(cc$offset_sd[i1]^2 + ex^2)
+    cc$offset_source[i0] <- paste0(cc$offset_source[i1], "+period")
+    cc$offset_parent[i0] <- "TM"
+    cc$offset_extra_sd[i0] <- ex
+    if (!is.null(cc$prior_sd)) cc$data_share[i0] <- 1 - cc$offset_sd[i0]^2 / cc$prior_sd[i0]^2
+  }
+  so$coef <- cc
+  so
 }
 
 # Internal: the site covariates of the global sensor prior: greenness (median over land pixels of the mean
@@ -696,7 +836,7 @@ site_covariates <- function(cube) {
 }
 
 # Internal: clean-air blue excess over OLI (reflectance) per sensor class, when no prior table gives it
-landsat_blue0 <- c(TM = 0.010, ETM = 0.006, ETMd = 0.006, OLI = 0)
+landsat_blue0 <- c(TM0 = 0.010, TM = 0.010, ETM = 0.006, ETMd = 0.006, OLIe = 0, OLI = 0)
 
 # Internal: step 2 of sensor_offsets(): sensor offsets from scene x cluster means alpha (key: scene,
 # cluster, sensor, year) against per-cluster linear trends with random-walk (RW2) deviations, independent
@@ -901,6 +1041,12 @@ sensor_table <- function(cube) {
     cc$shape2 <- if (is.null(cc$sec2)) 0 else cc$sec2
     cc$shape2_sd <- if (is.null(cc$sec2_sd)) 0 else cc$sec2_sd
   }
+  # versions before 7 knew no early-TM class: TM0 scenes take TM's correction (as they did then)
+  if (any(cc$sensor == "TM") && !any(cc$sensor == "TM0")) {
+    t0 <- cc[cc$sensor == "TM", , drop = FALSE]
+    t0$sensor <- "TM0"
+    cc <- rbind(cc, t0)
+  }
   so$coef <- cc
   so
 }
@@ -942,6 +1088,9 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
     cv <- if (is.null(r$curv) || !is.finite(r$curv)) 0 else r$curv
     dr <- if (is.null(r$drift) || !is.finite(r$drift) || is.null(so$scene_time)) 0 else
       r$drift * (so$scene_time[cols][j] - 2021.5)
+    # Landsat 5 calibration by period (TM, 1999-2011)
+    if (!is.null(so$periods) && !is.null(so$scene_year) && s %in% so$periods$sensor[so$periods$extra_sd == 0])
+      dr <- dr + period_delta(so$periods, v, s, so$scene_year[cols][j])
     off[, j] <- r$offset + r$slope * lv[, j, drop = FALSE] + cv * lv[, j, drop = FALSE]^2 +
       matrix(r$shape1 * sh$x1[j] + r$shape2 * sh$x2[j] + dr, nrow(lev), length(j), byrow = TRUE)
     ls <- if (is.null(r$lowsun) || !is.finite(r$lowsun) || is.null(so$scene_sun)) 0 else r$lowsun
@@ -972,12 +1121,49 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
   off
 }
 
-# Internal: the sensor class of every scene for the harmonisation: the instrument, with Landsat 7 scenes
-# from 2020 on as a class of their own ("ETMd"), as its drifting orbit (earlier overpasses, higher sun
-# zenith) changed its reflectances noticeably from 2020 (Qiu et al. 2021)
-sensor_class <- function(scenes) {
+# Internal: the sensor class of every scene for the harmonisation: the instrument, with
+#  - Landsat 7 scenes from 2020 on as "ETMd": its drifting orbit (earlier overpasses, higher sun zenith)
+#    changed its reflectances noticeably from 2020 (Qiu et al. 2021);
+#  - TM scenes before 1999 as "TM0" (`split_tm`): no other sensor flew then, so their correction cannot be
+#    checked against pairs, and Landsat 5's calibration changed most in its first years (the 2007 revision
+#    changed 1984-1991 gains by up to 15 %, Chander et al. 2007); TM0 takes TM's offset plus a calibration
+#    prior with a wider uncertainty (sensor_offsets());
+#  - off-nominal OLI acquisitions as "OLIe" (`split_oli`): at high latitude (Svalbard, > ~74 N) Landsat 8-9
+#    also image in the evening from other paths (sun lower and from the west-northwest); in the same cluster,
+#    year and 20-day window they read NDVI +0.043 above the midday scenes at Svalbard, and they exist for no
+#    other sensor, so a growing share of them is a false trend. An OLI scene is off-nominal when its local
+#    solar time (scenes$solar_hour, from open_cube()) is more than 3 h from the median of the site's OLI
+#    scenes; at least 10 such scenes are needed, otherwise they stay OLI.
+sensor_class <- function(scenes, split_tm = TRUE, split_oli = TRUE) {
   s <- scenes$sensor
+  if (is.null(s)) return(s)
   drift <- !is.na(scenes$satid) & scenes$satid == "LE07" & as.Date(scenes$date) >= as.Date("2020-01-01")
   s[drift] <- "ETMd"
+  if (split_tm) {
+    early <- !is.na(s) & s == "TM" & as.Date(scenes$date) < as.Date("1999-01-01")
+    s[early] <- "TM0"
+  }
+  if (split_oli && !is.null(scenes$solar_hour)) {
+    oli <- which(!is.na(s) & s == "OLI" & is.finite(scenes$solar_hour))
+    if (length(oli) >= 30) {
+      h <- scenes$solar_hour[oli]
+      # circular median: the median of the departures from the circular mean
+      a <- h * pi / 12
+      m <- (atan2(mean(sin(a)), mean(cos(a))) * 12 / pi) %% 24
+      m <- (m + stats::median(((h - m + 12) %% 24) - 12)) %% 24
+      d <- abs(((h - m + 12) %% 24) - 12)
+      off <- oli[d > 3]
+      if (length(off) >= 10) s[off] <- "OLIe"
+    }
+  }
   s
+}
+
+# Internal: the classes that stand for one instrument (for era summaries and the shade surface)
+sensor_family <- function(cls) {
+  f <- cls
+  f[f %in% c("TM0")] <- "TM"
+  f[f %in% c("ETMd")] <- "ETM"
+  f[f %in% c("OLIe")] <- "OLI"
+  f
 }
