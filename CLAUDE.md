@@ -1618,6 +1618,22 @@ not global linear coefficients. Long-term change is the priority; browning episo
     from the cube): ETM+ -0.0227 vs -0.0238, TM -0.0387 vs -0.0401. MODIS C6/C6.1 lifetime calibration stability
     is within ~1 % (Terra and Aqua). At Svalbard_sub only ~5 ETM+ and 4 TM scenes pass strict cover (0.9); with
     real MODIS scene scatter of ~0.01-0.02 that is an SE of ~0.006, against the prior's 0.010.
+  - Landscape SE calibration, sampling replays (testdata/ls/replay/run_replay_land.R, results_land/; 20 x 20 px,
+    trends + band gains, truth = mean of the pixels' realised trends): Svalbard calendar, 6 seeds: season mean
+    RMS z 0.62 (bias -0.002 per decade), but spring RMS z 3.5 and peak 2.9: in 2 of 6 runs (seeds 2, 5) the
+    landscape spring trend had the wrong sign (+4.5 vs -4.25, +2.8 vs -2.2 d / decade, z 7.7 / 4.0) and the peak
+    trend with it (z 5.8 / 3.6); autumn 1.3. Those runs had 2 and 4 determined springs before 2013 (others 2-3), so
+    the full-period timing trend rests on a few early years that happened to be early springs; a leverage-robust
+    (HC3 / jackknife) SE of the cluster trend did not widen it. Bylot calendar (24 early determined springs): all
+    RMS z <= 0.5. Real sites, determined landscape springs / autumns in the first half of the record: Svalbard_sub
+    0 / 2, Togiak 4 / 7, Toolik 5 / 9, Mt Elgon 5 / 4, Kilpisjarvi 11 / 6, Pizol 12 / 17, Cairngorms 13 / 11, Bylot
+    and Kosciuszko 19 / 15-19.
+  - `fit_trends(min_early_years = 5)`: `timing_support()` counts them; the landscape table gets `early_years` and
+    `reliable` (timing metrics: their phase; peak, amplitude, amplitude_rel, peak_doy, season_length: the fewer of
+    the two; mean, median, integral, level: always reliable) and a warning names the first year from which >= 75 %
+    of the springs are determined (Svalbard_sub 2011) as a year_range for timing. trends.rds `timing_support`.
+    So at sparse high-Arctic sites: season-mean / integral level trends over the full record (SE incl. offsets),
+    timing trends only over the determined span.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

@@ -103,6 +103,12 @@
 #'   pixels of a site share these errors, so most pixels can pass |z| > 2 while the landscape trend does not.
 #'   `se_sensor` is the part of the SE from the sensor offsets alone. In trends.rds as `landscape`; printed.
 #'   Costs about two more trend-metric evaluations per draw.
+#' @param min_early_years Determined landscape springs / autumns (cluster_priors()) needed in the first half of the
+#'   trend period for the timing trends, and the peak and amplitude trends that move with them, to count as
+#'   reliable (default 5). The landscape table gets `early_years` and `reliable`, and fit_trends() warns when they
+#'   are too few. In sampling replays on the Svalbard calendar (2-4 determined springs before the middle) the
+#'   landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak trend with it, while the
+#'   season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.
 #' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
 #'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
 #' @export
@@ -112,7 +118,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
                        sensors = NULL, weak_mode = TRUE, sparse = c(peak = 0.25, amp = 0.08),
                        sparse_action = c("mask", "flag"), min_season = 40, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
-                       suffix = "", landscape = TRUE) {
+                       suffix = "", landscape = TRUE, min_early_years = 5) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, priors_file)
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
@@ -279,15 +285,26 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     }
   } else for (v in vars) terra::writeStop(outs[[v]])
   land_tab <- landscape_trend_table(land_acc)
+  tsup <- timing_support(priors, inyr)
   if (!is.null(land_tab)) {
+    land_tab <- add_timing_support(land_tab, tsup, min_early_years)
     message("Landscape trends (mean over pixels; SE with the shared errors: cluster years, landscape prior, ",
             "sensor offsets):")
     show <- land_tab[land_tab$metric %in% c("mean", "peak", "amplitude_rel", "spring_shift", "autumn_shift"), ]
-    for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px",
-      show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i]))
+    for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px%s",
+      show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i],
+      if (isFALSE(show$reliable[i])) "  (few early years: not reliable)" else ""))
   }
+  if (any(tsup$early < min_early_years))
+    warning(sprintf(paste0("Only %d spring / %d autumn season-years with determined landscape timing in the first half of ",
+                           "the trend period (%s): the timing trends (shifts, half-way and peak days, season length) and the ",
+                           "peak and amplitude trends rest on too few early years (sampling replays: wrong sign in 2 of 5 runs ",
+                           "with 2-4). The season-mean / integral trends are robust. For timing, fit the period with determined ",
+                           "years (year_range = c(%d, %d)) or treat these trends as such."),
+                    tsup$early[1], tsup$early[2], paste(tsup$period, collapse = "-"), tsup$first_det, tsup$period[2]),
+            call. = FALSE)
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
-               landscape = land_tab,
+               landscape = land_tab, timing_support = tsup,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
                sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
@@ -771,6 +788,42 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
     }
   }
   out
+}
+
+# Internal: season-years with determined landscape timing (cluster_priors()) in the first and second half of the
+# trend period, per phase (spring, autumn), and the first determined year of both phases
+timing_support <- function(priors, inyr = NULL) {
+  yrs <- priors$axis$years
+  tv <- timing_info_var(priors, if ("ndvi" %in% priors$vars) "ndvi" else priors$vars[1])
+  det <- priors$determined[[tv]]
+  if (is.null(inyr)) inyr <- rep(TRUE, length(yrs))
+  per <- range(yrs[inyr])
+  mid <- mean(per)
+  if (is.null(det)) return(list(early = c(spring = NA, autumn = NA), late = c(spring = NA, autumn = NA), period = per,
+                                first_det = per[1]))
+  e <- vapply(1:2, function(h) sum(det[1, inyr & yrs <= mid, h]), numeric(1))
+  l <- vapply(1:2, function(h) sum(det[1, inyr & yrs > mid, h]), numeric(1))
+  # the earliest year from which on at least 75 % of the season-years have a determined spring
+  ys <- yrs[inyr]
+  ds <- det[1, inyr, 1]
+  share <- vapply(seq_along(ys), function(i) mean(ds[i:length(ys)]), numeric(1))
+  ok <- which(share >= 0.75)
+  list(early = stats::setNames(e, c("spring", "autumn")), late = stats::setNames(l, c("spring", "autumn")),
+       period = per, first_det = if (length(ok)) ys[min(ok)] else per[1])
+}
+
+# Internal: determined early years behind each landscape metric (sampling replays on the Svalbard calendar,
+# 2-4 determined springs before the period's middle: landscape spring trend of the wrong sign in 2 of 5 runs,
+# with z 4-8, and the peak trend with it; the season mean stayed within its SE)
+add_timing_support <- function(tab, tsup, min_early) {
+  sp <- tsup$early[["spring"]]
+  au <- tsup$early[["autumn"]]
+  tab$early_years <- NA_real_
+  tab$early_years[tab$metric %in% c("spring_shift", "up_doy")] <- sp
+  tab$early_years[tab$metric %in% c("autumn_shift", "down_doy")] <- au
+  tab$early_years[tab$metric %in% c("peak_doy", "season_length", "peak", "amplitude", "amplitude_rel")] <- min(sp, au)
+  tab$reliable <- is.na(tab$early_years) | tab$early_years >= min_early
+  tab
 }
 
 # Internal: landscape trends from the summed draws of all blocks (fit_trends(landscape = TRUE))

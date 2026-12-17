@@ -42,6 +42,9 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_gt(pk$se, stats::median(v[, "peak_trend_se"], na.rm = TRUE) / sqrt(pk$n))
   expect_lt(pk$se, 1.5 * stats::median(v[, "peak_trend_se"], na.rm = TRUE))
   expect_true(all(lt$se_sensor <= lt$se * 1.5 + 1e-9))
+  expect_true(all(c("early_years", "reliable") %in% names(lt)))
+  expect_true(all(lt$reliable[lt$metric %in% c("mean", "integral")]))
+  expect_true(all(c("early", "late", "period") %in% names(tr_rds$timing_support)))
   # diagnostics against the single-sensor record
   dg <- suppressMessages(trend_diagnostics(cube, min_obs = 5))
   expect_s3_class(dg, "ruska_trend_diagnostics")

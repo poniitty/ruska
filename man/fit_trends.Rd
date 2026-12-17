@@ -36,7 +36,8 @@ fit_trends(
   pixels = NULL,
   priors_file = "priors.rds",
   suffix = "",
-  landscape = TRUE
+  landscape = TRUE,
+  min_early_years = 5
 )
 }
 \arguments{
@@ -131,6 +132,13 @@ standard error tells how well its trend is known, not whether the landscape tren
 pixels of a site share these errors, so most pixels can pass |z| > 2 while the landscape trend does not.
 \code{se_sensor} is the part of the SE from the sensor offsets alone. In trends.rds as \code{landscape}; printed.
 Costs about two more trend-metric evaluations per draw.}
+
+\item{min_early_years}{Determined landscape springs / autumns (cluster_priors()) needed in the first half of the
+trend period for the timing trends, and the peak and amplitude trends that move with them, to count as
+reliable (default 5). The landscape table gets \code{early_years} and \code{reliable}, and fit_trends() warns when they
+are too few. In sampling replays on the Svalbard calendar (2-4 determined springs before the middle) the
+landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak trend with it, while the
+season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.}
 }
 \value{
 Invisibly, the file names. Writes trend_\if{html}{\out{<var>}}.tif (layers named by metric_trend,
