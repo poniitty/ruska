@@ -422,6 +422,23 @@ sensor_class <- function(satid, date) {
   out
 }
 
+# Evening (off-nominal) Landsat 8 / 9 acquisitions (evening = TRUE in sample_point()): above ~74 N Landsat 8 and
+# 9 also image in the evening from other paths (sun lower, from the west-northwest); ruska treats them as their own
+# sensor class "OLIe" (sensor_class() in R/sensors.R). An OLI acquisition is off-nominal when its local mean solar
+# time (UTC + longitude / 15) is more than `min_off` hours from the circular median of the area's OLI acquisitions.
+# Same rule as ruska, but per area and with `min_n` evening acquisitions needed (default 5).
+evening_class <- function(d, lon, min_off = 3, min_n = 5) {
+  oli <- which(d$class %in% c("OLI8", "OLI9") & !is.na(d$time_utc))
+  d$solar_hour <- (as.numeric(format(d$time_utc, "%H")) + as.numeric(format(d$time_utc, "%M")) / 60 + lon / 15) %% 24
+  if (length(oli) < 10) return(d)
+  h <- d$solar_hour[oli]
+  m <- (atan2(mean(sin(h * pi / 12)), mean(cos(h * pi / 12))) * 12 / pi) %% 24
+  m <- (m + stats::median(((h - m + 12) %% 24) - 12)) %% 24
+  off <- oli[abs(((h - m + 12) %% 24) - 12) > min_off]
+  if (length(off) >= min_n) d$class[off] <- "OLIe"
+  d
+}
+
 # 30 m chip grid in the point's UTM zone, aligned with the Landsat Collection 2 pixel grid
 chip_template <- function(lon, lat, size = 5000, reso = 30, origin = c(15, 15)) {
   zone <- floor((lon + 180) / 6) + 1
@@ -464,10 +481,11 @@ feature_table <- function(features) {
 
 # acquisitions (satellite, path, date; rows of one overpass merged) and their pair candidates
 find_pair_candidates <- function(scenes, max_days = 3, max_pairs = 40, max_cloud = 80, min_sun = 10,
-                                 try_factor = 3, tiers = "T1") {
+                                 try_factor = 3, tiers = "T1", combos = NULL, months = NULL) {
   s <- scenes[!is.na(scenes$class) & (is.na(scenes$cloud) | scenes$cloud <= max_cloud) &
                 (is.na(scenes$sun_elev) | scenes$sun_elev >= min_sun) &
-                (is.null(tiers) | is.na(scenes$tier) | scenes$tier %in% tiers), ]
+                (is.null(tiers) | is.na(scenes$tier) | scenes$tier %in% tiers) &
+                (is.null(months) | as.integer(format(scenes$date, "%m")) %in% months), ]
   if (!nrow(s)) return(NULL)
   a <- do.call(rbind, lapply(split(s, s$acq), function(x)
     data.frame(acq = x$acq[1], class = x$class[1], date = x$date[1], cloud = min(x$cloud, na.rm = FALSE),
@@ -484,6 +502,9 @@ find_pair_candidates <- function(scenes, max_days = 3, max_pairs = 40, max_cloud
                   date_a = a$date[ia], date_b = a$date[ib], path_a = a$path[ia], path_b = a$path[ib],
                   q = pmin(a$q[ia], a$q[ib]), stringsAsFactors = FALSE)
   p$combo <- paste(p$class_a, p$class_b, sep = "-")
+  # only the wanted sensor combinations (either order)
+  if (!is.null(combos)) p <- p[p$combo %in% combos | paste(p$class_b, p$class_a, sep = "-") %in% combos, , drop = FALSE]
+  if (!nrow(p)) return(NULL)
   p$year <- as.integer(format(p$date_a, "%Y"))
   out <- lapply(split(p, p$combo), function(x) {
     x <- x[order(x$year, -x$q), ]
@@ -556,7 +577,8 @@ horizon_angle <- function(dem, cells, az) {
 sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3, max_pairs = 40,
                          max_placebo = 15, horizon_m = 0,
                          n_pix = 1000, min_pix = 200, max_cloud = 80, min_sun = 10, seed = 1,
-                         start = "1982-01-01", end = Sys.Date(), atm = TRUE, verbose = TRUE) {
+                         start = "1982-01-01", end = Sys.Date(), atm = TRUE, verbose = TRUE,
+                         evening = FALSE, combos = NULL, months = NULL) {
   f_out <- file.path(out_dir, paste0(point_id, ".rds"))
   if (file.exists(f_out)) return(data.frame(area = point_id, status = "exists"))
   t0 <- Sys.time()
@@ -566,7 +588,11 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
   feats <- ps_search("landsat-c2-l2", template_bbox_ll(tmpl), start, end)
   sc <- feature_table(feats)
   if (is.null(sc)) return(data.frame(area = point_id, status = "no scenes"))
-  p <- find_pair_candidates(sc, max_days, max_pairs, max_cloud, min_sun)
+  if (evening) {
+    sc <- evening_class(sc, lon)
+    if (!any(sc$class == "OLIe", na.rm = TRUE)) return(data.frame(area = point_id, status = "no evening scenes", n_scenes = nrow(sc)))
+  }
+  p <- find_pair_candidates(sc, max_days, max_pairs, max_cloud, min_sun, combos = combos, months = months)
   if (is.null(p)) return(data.frame(area = point_id, status = "no pairs", n_scenes = nrow(sc)))
 
   tv <- tryCatch(chip_terrain(tmpl, horizon_m = horizon_m), error = function(e) NULL)
@@ -658,7 +684,8 @@ sample_point <- function(point_id, lon, lat, out_dir, size = 5000, max_days = 3,
                               horizon_m = horizon_m,
                               n_pix = n_pix, read_cores = getOption("ps.read_cores", 4),
                               min_pix = min_pix, max_cloud = max_cloud, min_sun = min_sun,
-                              clear_codes = ps_clear_codes, seed = seed, source = "planetary-computer"),
+                              clear_codes = ps_clear_codes, seed = seed, source = "planetary-computer",
+                              evening = evening, combos = combos, months = months),
               made = Sys.time())
   saveRDS(out, f_out)
   tab <- table(p$combo[p$n_sampled > 0])
