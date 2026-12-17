@@ -1708,3 +1708,18 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   while 36-53 % of pixels pass |z| > 2; local departures from the landscape median |z| > 2 in 2-46 %. Report a landscape
   test (store the shared SE components). (9) 1991-93 (Pinatubo): no common landscape level anomaly across 5 sites with data
   (-0.067..+0.024 vs year SD 0.04-0.11): untestable with these data. Svalbard subset has no glacier pixels with trends.
+- Follow-up (2026-12-17): (a) Evening OLI scenes exist only for OLI / OLI-2 above ~74 N (pair set: 305 OLI8-OLI9 placebo
+  pairs at 73.7-80.8 N with |dsun| > 8 deg, 2 ETM-OLI8; none for TM / ETM+ at Svalbard). In those placebo pairs the
+  lower-sun scene reads NDVI +0.016..+0.021 (12 deg), slope -0.0117 per 10 deg vs the global timing term -0.0077
+  (NIRv -0.0030 vs -0.0006, NDMI -0.0077 vs -0.0152); they entered the joint estimate of the timing term (all
+  combinations), harmlessly. Svalbard time series (evening minus midday OLI, same cluster / year / 20-day window):
+  flat +0.047, gentle +0.040, steep W (lit in the evening) +0.033, steep S / N +0.050, steep E +0.10 (0.2 % of px);
+  by NIR < 0.1 +0.064 .. > 0.3 +0.033: landscape-wide, not a shading effect. sun_typical() is fitted on all OLI scenes,
+  so at Svalbard it mixes evening and midday (elevation and azimuth): the timing term then explains ~0.009 of it;
+  dcosi is computed against an averaged azimuth. To do: typical sun from nominal-time OLI scenes; evening OLI as its
+  own sensor class (offset from the shared OLI years). Local Svalbard offsets were not affected (ETM-OLI share only
+  2013; evening scenes from 2014). (b) ETM+ / TM log band ratios by period (vs 1999-2001; area FE, dsun held): red
+  -1.1 / -4.9 / -3.5 %, NIR -1.4 / -4.1 / -2.2 %, SWIR1 -2.2 / -5.9 / -4.5 % in 2002-04 / 2005-08 / 2009-11: a hump, not
+  a linear drift, in all bands, SWIR1 more than NIR (hence NDMI). Not overpass timing (ETM-TM dsun within +-3 deg and
+  in the model): residual of USGS's Landsat 5 lifetime gain model (Chander 2007 revision changed 1984-91 gains by up
+  to 15 %; absolute accuracy 7-10 %, Chander 2004). Pre-1999 TM cannot be checked with pairs.
