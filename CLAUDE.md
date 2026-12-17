@@ -1805,3 +1805,14 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   NIRv 0.013 observed vs 0.028 predicted with the local pairs, 0.003 with windows). The raw local pairs scatter by 0.05
   NDVI (median net of timing +0.017). Open: the combined local OLIe offset is more data-led than the reported pair-only
   SE implies; for a class that fully overlaps OLI a robust mean of many direct pairs may be the better local estimator.
+- Local evening offset as a pair mean (2026-12-17, maintainer agreed): `evening_offsets()` (R/sensorpairfit.R), called by
+  apply_pair_offsets() for OLIe - OLI pairs (other sensors still by pair_offsets()); sensor_pair_data(max_pairs_evening =
+  300). Per pixel d minus the prior's level shape and haze term, per pair the median (>= 100 px), over pairs a biweight
+  location with biweight-midvariance SE, combined with the global prior by precision; slope / curvature / haze stay at
+  the prior's, no season or terrain terms; offset_source "pair-mean". Svalbard_sub (129 pairs): NDVI pair mean +0.036
+  +- 0.0036 at 0.5 (prior +0.011 +- 0.017, z 1.5), combined +0.035 (was +0.044 from the 22-pair joint fit); NIRv +0.015
+  (was +0.024), NDMI +0.009. Direct check sensor_pairs(): NDVI observed +0.041 vs predicted +0.044 (z -0.7, 152 pairs
+  within 3 d) / +0.044 vs +0.043 (z 0.2, 76 pairs within 1 d) (was z -3.3..-4.5); NIRv +0.013 vs +0.010 (z 1.7 / 2.1).
+  Svalbard trends (3000 px, priors refitted): NDVI peak 0.027 -> 0.030, mean 0.027 -> 0.030 / decade (r 0.98-0.99), rel.
+  amplitude 0.16 -> 0.18, spring -8.1 -> -9.4 d; NIRv peak 0.021 -> 0.025. Svalbard level trends stay above the
+  within-era trends (ETM+ / TM offsets prior-only). Test in test-sensorclasses.R.

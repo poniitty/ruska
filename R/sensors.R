@@ -261,7 +261,18 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
       pd[[v]] <- pd[[v]] - la * pmax(0, 30 - pd$sun_a) / 10 + lb * pmax(0, 30 - pd$sun_b) / 10
     }
   }
-  po <- pair_offsets(pd, so, vars, reference, priors, min_pairs = min_pairs)
+  # evening Landsat 8 / 9: a robust mean over its many pairs with midday scenes (evening_offsets()); the other
+  # sensors by the joint pair model
+  ev <- pd$sensor_a == "OLIe" | pd$sensor_b == "OLIe"
+  pe <- if (any(ev)) evening_offsets(pd[ev, , drop = FALSE], vars, priors, min_pairs = min_pairs) else NULL
+  po <- if (any(!ev)) pair_offsets(pd[!ev, , drop = FALSE], so, vars, reference, priors, min_pairs = min_pairs) else NULL
+  if (!is.null(pe)) {
+    if (is.null(po)) po <- pe else {
+      for (nm in setdiff(names(po), names(pe))) pe[[nm]] <- NA
+      for (nm in setdiff(names(pe), names(po))) po[[nm]] <- NA
+      po <- rbind(po, pe[, names(po)])
+    }
+  }
   so$pairs <- list(n_pairs = length(unique(pd$pair)), max_days = pair_days, estimate = po)
   if (is.null(po)) return(so)
   cc <- so$coef
@@ -281,7 +292,7 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     cc$pair_offset_se[j] <- po$pair_offset_se[i]
     cc$prior_z[j] <- po$prior_z[i]
     cc$haze[j] <- po$haze[i]
-    cc$offset_source[j] <- "pairs"
+    cc$offset_source[j] <- if (po$sensor[i] == "OLIe") "pair-mean" else "pairs"
     cc$data_share[j] <- 1 - po$offset_sd[i]^2 / cc$prior_sd[j]^2
   }
   so$coef <- cc

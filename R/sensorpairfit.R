@@ -31,7 +31,7 @@
 # pair, sensors (older first), level (stage-1 NDVI baseline, mean of the two dates), season position of the
 # pair (u), and per index the difference after the baseline change. At most max_pixels pixels per pair.
 sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NULL, max_pixels = 3000, max_pairs = 60,
-                             seed = 1) {
+                             seed = 1, max_pairs_evening = 300) {
   cube <- open_cube(cube)
   # at least 300 pixels kept in both scenes (fewer on small sites: 30 % of the pixels)
   if (is.null(min_pixels)) min_pixels <- min(300, ceiling(0.3 * cube$meta$nrow * cube$meta$ncol))
@@ -54,10 +54,13 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
   # at most max_pairs per sensor combination, spread evenly over time (multi-path sites have hundreds;
   # each pair reads its bands from disk)
   combo <- paste(sens[pr[, 1]], sens[pr[, 2]])
+  # (evening - midday Landsat 8 / 9 pairs: many more, as their offset is a plain mean over pairs,
+  # evening_offsets())
   keep_pr <- unlist(lapply(split(seq_len(nrow(pr)), combo), function(ix) {
-    if (length(ix) <= max_pairs) return(ix)
+    mp <- if (grepl("OLIe", combo[ix[1]])) max_pairs_evening else max_pairs
+    if (length(ix) <= mp) return(ix)
     ix <- ix[order(dt[pr[ix, 1]])]
-    ix[unique(round(seq(1, length(ix), length.out = max_pairs)))]
+    ix[unique(round(seq(1, length(ix), length.out = mp)))]
   }))
   pr <- pr[sort(keep_pr), , drop = FALSE]
   bands <- union(index_bands(vars), c("B08", "B02"))
@@ -379,4 +382,56 @@ sensor_local_terms <- function() {
   f <- system.file("extdata", "sensor_local_terms.csv", package = "ruska")
   if (!nzchar(f) || !file.exists(f)) return(NULL)
   utils::read.csv(f, stringsAsFactors = FALSE)
+}
+
+
+# Internal: the local offset of the evening Landsat 8 / 9 class (OLIe) from its pairs with midday OLI scenes.
+# Evening and midday scenes share every year, so pairs within a few days are plentiful (Svalbard_sub: > 150), and
+# the offset is estimated as a robust mean over pairs instead of the full pair model of pair_offsets() (level,
+# season, terrain and haze terms from few pairs made the Svalbard estimate +0.054 where the pairs themselves
+# averaged +0.017 net of the timing term). Per pixel the difference OLIe - OLI (timing, low-sun and period
+# terms already removed by apply_pair_offsets()) minus the prior's level shape (slope, curvature at the pixel's
+# level) and haze term (blue difference beyond the prior's blue0) is the evidence for the offset at NDVI level
+# 0.5; per pair its median (pairs with >= min_px such pixels); over pairs a biweight location with the biweight
+# midvariance as its variance (pairs are the units); combined with the global prior (precision weights). Level
+# shape and haze stay at the prior's values; no season or terrain terms.
+evening_offsets <- function(pd, vars, priors, min_pairs = 8, min_px = 100, haze_abs = 0.05) {
+  z <- pd[pd$sensor_a == "OLIe" & pd$sensor_b == "OLI", , drop = FALSE]
+  if (!nrow(z)) return(NULL)
+  out <- list()
+  for (v in intersect(vars, names(z))) {
+    pr <- priors[priors$var == v & priors$sensor == "OLIe", , drop = FALSE]
+    if (!nrow(pr)) next
+    g <- function(k, d = 0) { x <- pr[[k]][1]; if (is.null(x) || !is.finite(x)) d else x }
+    lv <- pmin(pmax(z$level, 0), 0.9) - 0.5
+    dbx <- if (is.null(z$db)) 0 else z$db - g("blue0")
+    y <- z[[v]] - g("slope") * lv - g("curv") * lv^2 - g("haze") * dbx
+    ok <- is.finite(y) & abs(dbx) <= haze_abs
+    pm <- tapply(y[ok], z$pair[ok], stats::median)
+    pn <- tapply(y[ok], z$pair[ok], length)
+    pm <- pm[pn >= min_px]
+    n <- length(pm)
+    if (n < min_pairs) next
+    # biweight location and midvariance (c 6 / 9 as usual)
+    m <- stats::median(pm); s <- stats::mad(pm)
+    if (!is.finite(s) || s <= 0) s <- stats::sd(pm)
+    for (it in 1:10) {
+      u <- (pm - m) / (6 * s); w <- ifelse(abs(u) < 1, (1 - u^2)^2, 0)
+      m <- sum(w * pm) / sum(w)
+    }
+    u <- (pm - stats::median(pm)) / (9 * stats::mad(pm)); a <- abs(u) < 1
+    bv <- n * sum(((pm - stats::median(pm))^2 * (1 - u^2)^4)[a]) / sum(((1 - u^2) * (1 - 5 * u^2))[a])^2
+    se <- sqrt(bv / n)
+    m0 <- g("offset"); s0 <- g("offset_sd", 0.03)
+    wd <- 1 / se^2; w0 <- 1 / s0^2
+    out[[v]] <- data.frame(var = v, sensor = "OLIe", offset = (m * wd + m0 * w0) / (wd + w0), slope = g("slope"),
+                           curv = g("curv"), shape1 = 0, shape2 = 0, offset_sd = sqrt(1 / (wd + w0)),
+                           slope_sd = g("slope_sd"), curv_sd = g("curv_sd"), shape1_sd = 0, shape2_sd = 0,
+                           cillum = 0, cillum_sd = 0, cdark = 0, cdark_sd = 0, drift = 0, drift_sd = 0,
+                           pair_offset = m, pair_offset_se = se, prior_z = (m - m0) / sqrt(se^2 + s0^2),
+                           haze = g("haze"), haze_se = g("haze_sd"), n_pairs = n, shape_kept = FALSE,
+                           stringsAsFactors = FALSE)
+  }
+  if (!length(out)) return(NULL)
+  do.call(rbind, out)
 }
