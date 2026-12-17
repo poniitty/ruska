@@ -1723,3 +1723,65 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   a linear drift, in all bands, SWIR1 more than NIR (hence NDMI). Not overpass timing (ETM-TM dsun within +-3 deg and
   in the model): residual of USGS's Landsat 5 lifetime gain model (Chander 2007 revision changed 1984-91 gains by up
   to 15 %; absolute accuracy 7-10 %, Chander 2004). Pre-1999 TM cannot be checked with pairs.
+- Sensor classes, Landsat 5 periods, sub-pixel geometry (2026-12-17; maintainer: evening scenes as their own class, implement
+  the suggestions, geometry correction on by default):
+  - Are the systematic position offsets a sensor or a time effect? Per site x class x era medians (geometry.csv remaining
+    shifts vs OLI): mostly stable within a sensor over its eras (a property of the processing), with exceptions: late
+    ETM+ (Pizol 2020-26 +6 m east), Bylot ETM+ drifting (3.0, 5.1) -> (1.8, 0.6) m, some TM eras (Cairngorms, Kosciuszko);
+    OLI 2013-19 vs 2020-26 within 0.6 m. So one vector per class, with classes that split the eras that differ.
+  - `sensor_class(scenes, split_tm = TRUE, split_oli = TRUE)`: "TM0" = TM before 1999 (no pairs; Landsat 5 calibration
+    least certain), "OLIe" = OLI scenes > 3 h of local solar time from the median of the site's OLI scenes (>= 10 such;
+    scenes$solar_hour from `open_cube()`: UTC time + centre longitude / 15). Svalbard: 237 OLIe of 772 OLI scenes (solar
+    ~19.6 h vs 13.2), none at Bylot (73 N) or further south. `sensor_family()` maps classes to instruments.
+    `sun_typical()` now fits the typical sun on the "OLI" class only (evening scenes had mixed two overpass times into it).
+    relchange uses split_tm = FALSE (TM0 shares no years, its level function would absorb real change). fit_era_trends()
+    eras: TM = TM0 + TM, OLI = OLI + OLIe.
+  - Landsat 5 by period: `sensor_periods()` (inst/extdata/sensor_period_global.csv, inst/scripts/pairs/fit_tm_periods.R on
+    the 994-area pair cells, ETM+ - TM, area fixed effects, level, haze, dsun held, area-clustered SEs). TM delta per period
+    1999-2001 / 2002-04 / 2005-08 / 2009-11 (minus the pair-weighted mean, so TM's offset stays their centre): NDVI -0.0006
+    / +0.0022 / +0.0014 / -0.0021, NIRv -0.0025 / -0.0003 / +0.0016 / -0.0005, NDMI +0.0091 / +0.0042 / -0.0021 / -0.0031
+    (SEs 0.0002-0.0009). TM0: the 1999-2001 value, extra sd = range of the period effects (NDVI 0.0042, NIRv 0.0041, NDMI
+    0.0122). Removed from TM departures (step 1) and pair differences, added in sensor_correction() by scene year
+    (so$scene_year, so$periods). `early_tm_offsets()`: TM0 = local TM row + delta, offset_sd = sqrt(TM sd^2 + extra^2),
+    offset_parent "TM"; sensor_trend_sensitivity() treats TM0's error as TM's plus its own (h_TM += h_TM0, sd_TM0 = extra).
+    Priors: `add_class_priors()` (TM0 from TM's prior row; OLIe offset 0 +- 0.03, no level / season / terrain terms a
+    priori). The table still includes the ~4 % Tier 2 pairs: refit after the Tier 1 pair-cell rebuild on Roihu.
+  - Geometry: `geometry_vectors(cube)`: per class the median remaining shift (estimate - applied whole-pixel shift) of
+    accepted Tier 1 scenes with >= 2000 clear sampled px, minus the OLI class median, shrunk by max(0, 1 - se^2 / m^2),
+    0 for < 10 scenes. Metres east / south: Kilpisjarvi ETM 0.9 / -2.4, ETMd -0.4 / -1.3, TM 0.5 / -0.6, TM0 1.5 / -0.7;
+    Pizol ETMd 5.4 / -2.0, TM 1.2 / 1.1; Bylot ETM 1.8 / 2.0, TM0 2.1 / 4.5; Cairngorms TM0 -1.1 / -3.9; Svalbard OLIe
+    8.7 / 12.2 (!), TM0 0 / 10.6. `geometry_correction()` in pm_block_data(): off = -(grad baseline . v) from central
+    differences of the neighbours' stage-1 baselines (halo rows; one-sided at edges and NA neighbours), added to the
+    sensor correction; `sensor_offsets(geometry = TRUE)` stores so$geom (default). Not applied in the sensor-offset
+    estimation itself (the gradient averages out over a landscape).
+  - sensors.rds version 7; older versions: sensor_table() adds TM0 as a copy of TM and shade_lookup() falls back to TM,
+    so old runs keep their correction for early TM. Tests: test-sensorclasses.R.
+  - Reruns (testdata/ls/run_g3.R, compare_g3.R; trends on 3000 sampled px, suffix _s3k, vs the earlier full runs at the
+    same pixels). Svalbard (cube_g3: geometry rejection + all of the above, vs the step-6 run): OLIe - OLI from 22 pairs
+    NDVI +0.050 at 0.5 (NIRv +0.053, NDMI -0.002); ETM / TM still prior-only (-0.061 / -0.093); median pixel NDVI peak
+    trend 0.036 -> 0.027, mean 0.040 -> 0.027 / decade, rel. amplitude 0.21 -> 0.16, spring -11.4 -> -8.1 d (r 0.84 /
+    0.65), change landscape-wide, not at edges; still above the within-era trends (0.008-0.014). Kilpisjarvi (cube_g3,
+    screening reused, vs cube_g2): offsets ETM -0.042, TM -0.073 (as before), TM0 TM + delta; peak 0.0098 -> 0.0096, mean
+    0.0082 -> 0.0083 (r 0.997-0.998), autumn -3.0 -> -2.4 d; median |change| of the peak trend 0.0011 at the 10 % sharpest
+    edges vs 0.0004 elsewhere: the geometry term acts where it should and is small at this site.
+- Tier 1 refit of the global model (2026-12-17; release `pairs_without_T2` of ruska-testdata: pair cells, bins, terrain
+  coef / bins of the main set and the two extra runs, rebuilt on Roihu with tiers = "T1"; merged as before, 87 duplicate
+  areas dropped; testdata/pairsT1/merge.R, run_fit.sh): 988 areas (6 lost: only Tier 2 pairs). Every table barely moved:
+  offsets at NDVI 0.5 ETM -0.0484, ETMd -0.0442, TM -0.0773 (changes <= 0.0003 in all indices), tau, slopes, curvature,
+  shapes, timing (NDVI -0.0077 / 10 deg), low-sun and high-Arctic terms within 0.001; shade surface ETM / ETMd <= 0.001,
+  TM <= 0.007; held-out pair RMSE equal; local-term widths +-3-16 %. The Tier 2 pairs (~4 %) were too few and pooled
+  with equal pair weights to matter. Installed: sensor_prior_global.csv (pairs988T1-joint-5idx-2026-12-17),
+  sensor_shade_surface.csv (pairs988T1-bins-5idx-2026-12-17), sensor_local_terms.csv (pairs988T1-split-2026-12-17; TM
+  tau = sqrt(tau_ETM-OLI^2 + tau_ETM-TM^2), s from ETM-TM), sensor_period_global.csv (pairs988T1-tm-periods-2026-12-17:
+  NDVI -0.0004 / +0.0022 / +0.0012 / -0.0020, NDMI +0.0087 / +0.0047 / -0.0022 / -0.0029; TM0 extra sd NDVI 0.0042,
+  NDMI 0.0117).
+- Evening scenes in the high-Arctic raw pairs (Arctic_pairs_raw.zip, 9 areas 72-82 N; inst/scripts/pairs/
+  evening_pairs.R, evening_terrain.R): off-nominal OLI scenes are 14-32 % of OLI scenes at 74-80 N (Zackenberg,
+  Novaya Zemlya 2, Adventdalen, Ny-Alesund, North Svalbard, NE Greenland), none at 72-73 N (Bylot, Novaya Zemlya 1)
+  and none at Villum (81.5 N). They appear only in Landsat 8 - 9 pairs: 76 of 250 Tier 1 placebo pairs there. Tier 1
+  evening minus midday NDVI, 42 pairs in 5 areas, sun ~16 vs ~29 deg, azimuth ~283 vs ~197: median +0.022, flat ground
+  +0.027, steep slopes better lit in the evening +0.005, worse lit +0.020: a landscape-wide difference, not shading
+  (Svalbard time series: +0.05 incl. ~+0.01 from the global timing term). In the global set only 266 Landsat 8 - 9 pairs
+  have |sun difference| > 8 deg (vs ~15 600 late-ETM+ pairs), so they hardly move the shared timing term; the pair
+  scripts do not flag them. Within-pair NDVI correlation of evening pairs is low (median 0.24 vs 0.37 midday; many such
+  pairs have snow or cloud left in "clear" pixels), so OLIe offsets from few local pairs are noisy.
