@@ -1785,3 +1785,23 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   have |sun difference| > 8 deg (vs ~15 600 late-ETM+ pairs), so they hardly move the shared timing term; the pair
   scripts do not flag them. Within-pair NDVI correlation of evening pairs is low (median 0.24 vs 0.37 midday; many such
   pairs have snow or cloud left in "clear" pixels), so OLIe offsets from few local pairs are noisy.
+- Global prior for evening Landsat 8 / 9 (OLIe; 2026-12-17; release `pairs_evening`: 64 areas above 74 N sampled with
+  pair_sample.R(evening = TRUE), 54 with evening scenes (none above ~81 N: Melville, Lake Hazen, Villum, Komsomolets ...);
+  3009 evening - midday pairs, 805 Landsat 8 - 9 placebo pairs; inst/scripts/pairs/fit_evening_prior.R, outputs in
+  testdata/pairs_evening/fit). Evening sun 14-24 deg (median 16) vs midday ~35: dsun ~ -18 deg. Pixel filter NDSI < 0.2,
+  NIR > 0.03, NDVI > 0.02, blue < 0.15; pair filter within-pair NDVI r >= 0.5 (1068 evening pairs in 47 areas pass; half
+  of the evening pairs have r < 0.3: snow / cloud left in "clear" pixels; a first filter on the SD of the pair-mean NDVI
+  also threw out legitimately varied landscapes such as Adventdalen, r 0.88, and was dropped). Global timing term removed
+  first; joint fit (area intercepts, pooled level shape and haze, haze centred on the median evening blue difference
+  -0.004 = blue0 of OLIe), area offsets pooled by meta-regression on greenness and latitude (leave-one-area-out
+  weighted RMSE 0.017 constant mean, 0.013 with both, 0.024 for the old 0 prior). NDVI at level 0.5, greenness 0.25,
+  78 N: +0.022 (se 0.0024), greenness -0.048 per unit, +0.021 per 5 deg latitude, tau 0.015; level shape slope -0.049,
+  curvature -0.28 (net of the timing term about +0.006 at NDVI 0.2, +0.019 at 0.35); NIRv +0.0096 (tau 0.004), NDMI
+  +0.008 (tau 0.010). Placebo Landsat 8 - 9 through the same pipeline: NDVI +0.002, NIRv 0.000, NDMI 0.000. Table rows
+  OLIe in sensor_prior_global.csv (offset, offset_lv, offset_hlat, their covariances; version pairs54-evening-2026-12-17).
+  Svalbard_sub (greenness 0.49): prior NDVI +0.011 +- 0.017 at 0.5; the local estimates are higher (22 local pairs: pair-
+  only +0.054 +- 0.028, combined +0.044; windows over shared years: +0.104 +- 0.023, combined +0.043) while the direct
+  check (`sensor_pairs()`, 152 evening - midday pairs) observes +0.041 total vs +0.053..+0.057 predicted (z -3.3..-4.5;
+  NIRv 0.013 observed vs 0.028 predicted with the local pairs, 0.003 with windows). The raw local pairs scatter by 0.05
+  NDVI (median net of timing +0.017). Open: the combined local OLIe offset is more data-led than the reported pair-only
+  SE implies; for a class that fully overlaps OLI a robust mean of many direct pairs may be the better local estimator.
