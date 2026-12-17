@@ -99,3 +99,23 @@ moves the offset by ~85 % of its own estimate and the shape terms by ~40-65 %. T
 `inst/extdata/sensor_local_terms.csv`; `pair_offsets()` uses it. Predicting the other half of each area's pairs,
 this beat the global model, offset-only updating and the raw local fit for all five indices and three sensor
 combinations, and equalled the global model in the placebo. Haze and illumination terms stay global.
+
+## Evening Landsat 8 / 9 pairs (2026-12-17)
+
+Above ~74 N Landsat 8 and 9 also image in the evening (other paths, sun lower and from the west-northwest); ruska
+treats these as their own sensor class "OLIe". To build a global prior for its offset, `sample_point(evening = TRUE)`
+classes each area's off-nominal OLI acquisitions as "OLIe" (`evening_class()`: > 3 h of local solar time from the
+area's median OLI acquisition, >= 5 of them) and `combos` / `months` restrict the pairs. `evening_areas.csv` lists the
+64 areas of the global pair set above 74 N (44 Allas, 20 Planetary Computer; coordinates of the area centres). On Roihu:
+
+```r
+source("inst/scripts/pairs/pair_sample.R")
+pts <- read.csv("inst/scripts/pairs/evening_areas.csv")
+res <- run_pair_sampling(pts, out_dir = "pairs_evening", workers = 6,
+                         evening = TRUE, combos = c("OLI8-OLIe", "OLI9-OLIe", "OLI8-OLI9"), months = 6:9,
+                         max_pairs = 30, max_placebo = 15, max_days = 3)
+table(res$status)
+```
+
+Each area writes pairs_evening/<area>.rds (same structure as before; scenes have `solar_hour`, classes OLI8 / OLI9 /
+OLIe). Areas without evening scenes return "no evening scenes". Send the folder (or a zip of the .rds files).
