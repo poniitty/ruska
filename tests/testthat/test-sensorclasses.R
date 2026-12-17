@@ -80,3 +80,21 @@ test_that("geometry correction has the sign of the misregistration", {
   # no offsets: no correction
   expect_null(ruska:::geometry_correction(cube, geom[2, ], "ndvi", c("OLI", "OLI"), Xb, 2, 3, k))
 })
+
+test_that("evening offsets are a robust mean over pairs, shrunk to the prior", {
+  set.seed(3)
+  np <- 40; npx <- 200
+  pair_eff <- rnorm(np, 0, 0.02); pair_eff[1:4] <- 0.3       # 4 contaminated pairs
+  pd <- data.frame(pair = rep(seq_len(np), each = npx), sensor_a = "OLIe", sensor_b = "OLI",
+                   level = runif(np * npx, 0.2, 0.6), db = rnorm(np * npx, -0.004, 0.003))
+  lv <- pmin(pmax(pd$level, 0), 0.9) - 0.5
+  pd$ndvi <- 0.03 + (-0.05) * lv + (-0.28) * lv^2 + pair_eff[pd$pair] + rnorm(nrow(pd), 0, 0.02)
+  pri <- data.frame(var = "ndvi", sensor = "OLIe", offset = 0.01, offset_sd = 0.015, slope = -0.05, slope_sd = 0.02,
+                    curv = -0.28, curv_sd = 0.1, haze = -0.5, haze_sd = 0.3, blue0 = -0.004)
+  e <- ruska:::evening_offsets(pd, "ndvi", pri)
+  expect_equal(e$n_pairs, np)
+  expect_lt(abs(e$pair_offset - 0.03), 3 * e$pair_offset_se + 0.003)    # outlier pairs do not pull it
+  expect_true(e$offset > 0.01 && e$offset < e$pair_offset + 1e-9)       # between prior and data
+  expect_lt(e$offset_sd, pri$offset_sd)
+  expect_null(ruska:::evening_offsets(pd[pd$pair <= 5, ], "ndvi", pri))  # too few pairs
+})
