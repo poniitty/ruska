@@ -72,7 +72,26 @@ me_search <- function(collection, bbox, start, end, limit = 1000) {
   it$features
 }
 
-me_vsi <- function(href, collection) paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href)
+# Access: GDAL's own Planetary Computer signing ("gdal", as snowman) failed for the MODIS COGs on Roihu ("file does
+# not exist"), so by default the URL is signed here with a SAS token of the collection ("token": GET
+# .../api/sas/v1/token/<collection>, cached per process and renewed 5 min before it expires) and read as /vsicurl/.
+options(me.access = getOption("me.access", "token"))
+me_tokens <- new.env()
+me_token <- function(collection) {
+  tk <- me_tokens[[collection]]
+  if (!is.null(tk) && Sys.time() < tk$expiry - 300) return(tk$token)
+  j <- me_retry(function() jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", collection)),
+                label = paste("SAS token", collection))
+  ex <- as.POSIXct(sub("Z$", "", j[["msft:expiry"]]), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
+  if (is.na(ex)) ex <- Sys.time() + 1800
+  assign(collection, list(token = j$token, expiry = ex), envir = me_tokens)
+  j$token
+}
+me_vsi <- function(href, collection) {
+  if (identical(getOption("me.access"), "gdal"))
+    return(paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href))
+  paste0("/vsicurl/", href, if (grepl("\\?", href)) "&" else "?", me_token(collection))
+}
 
 # one asset of one item onto the target grid (exact 500 m sinusoidal cells; 1 km assets repeated 2 x 2)
 me_read_asset <- function(feature, asset, target, collection) {
@@ -261,6 +280,7 @@ run_modis_sites <- function(base, sites, out_dir = "modis_bridge", products = c(
 # the access can be checked before a long run
 diagnose_modis <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20")) {
   me_gdal_setup()
+  cat("GDAL", terra::gdal(), " terra", as.character(utils::packageVersion("terra")), "\n")
   for (pr in names(me_collections)) {
     f <- me_search(me_collections[[pr]], c(lon, lat, lon, lat) + c(-0.01, -0.01, 0.01, 0.01), date, date)
     cat("\n", pr, me_collections[[pr]], ":", length(f), "item(s) on", format(date), "\n")
@@ -269,8 +289,12 @@ diagnose_modis <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20")
     tmpl <- rast(ext(project(vect(cbind(lon, lat), crs = "EPSG:4326"), me_sin_crs)) + 1500, resolution = me_res,
                  crs = me_sin_crs)
     a <- if (pr == "nbar") me_nbar_assets(1)[1] else me_daily_band(1)
-    v <- try(me_read_asset(f[[1]], a, tmpl, me_collections[[pr]]), silent = TRUE)
-    cat(" read", a, ":", if (inherits(v, "try-error")) as.character(v) else paste(utils::head(v, 6), collapse = " "), "\n")
+    for (acc in c("token", "gdal")) {
+      old <- options(me.access = acc, me.read_retries = 1)
+      v <- try(me_read_asset(f[[1]], a, tmpl, me_collections[[pr]]), silent = TRUE)
+      options(old)
+      cat(" read", a, "(access", acc, "):", if (inherits(v, "try-error")) as.character(v) else paste(utils::head(v, 6), collapse = " "), "\n")
+    }
   }
   invisible(NULL)
 }
