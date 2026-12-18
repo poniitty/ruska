@@ -1665,6 +1665,12 @@ not global linear coefficients. Long-term change is the priority; browning episo
   version came from leaving out the NIRv shade surface). NIRv at Svalbard: OLIe +0.0085 (z 4.6), ETM -0.0075 (z -2.7), harmonised NIRv trend +0.0060 +-
   0.0014 / decade (the NIRv OLIe pair-mean offset is too small, or the NIRv shade surface misfits there; open). NDMI TM
   +0.044 (4 scenes, z 4.5). ~1 min per site.
+- `clean_ruska(cube, what, dry_run = TRUE, force = FALSE)` (R/clean.R, 2026-12-18; as kinos' clean_kinos()): removes named
+  parts only: "intermediate" (codes cache, modis_bridge.rds, priors_holdout.rds, tmp files), "models" (pixelfit.rds,
+  fit_<var>.tif), "sensitivity" (suffix runs of fit_trends / relative_change, trend_sensitivity tables), "cube" (per-scene
+  stacks + screen.tif / tblue.tif; only while snowman's imagery exists), "imagery" (snowman images with a classification;
+  only while the cube's stacks exist, never together with "cube"), "predictors" (Landsat: only once terrain.tif exists).
+  Results, baselines, priors, sensors, scene tables are never removed. Kilpisjarvi Landsat subset: cube 238 of 364 MB.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
