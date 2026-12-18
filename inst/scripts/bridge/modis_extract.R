@@ -49,6 +49,9 @@ me_y0 <- 10007554.677
 me_gdal_setup <- function() {
   Sys.unsetenv(c("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", "GDAL_DISABLE_READDIR_ON_OPEN", "VSI_CACHE"))
   Sys.setenv(GDAL_HTTP_MAX_RETRY = "10", GDAL_HTTP_RETRY_DELAY = "5")
+  # with plain signed /vsicurl/ URLs (token access) GDAL need not list the folder or probe side-car files (they
+  # return 403 and cost a request each)
+  if (!identical(getOption("me.access"), "gdal")) Sys.setenv(GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR")
 }
 
 me_retry <- function(fun, max_retries = getOption("me.retries", 6), label = "request") {
@@ -72,14 +75,41 @@ me_search <- function(collection, bbox, start, end, limit = 1000) {
   it$features
 }
 
-me_vsi <- function(href, collection) paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href)
+# Access: GDAL's own Planetary Computer signing ("gdal", as snowman) failed for the MODIS COGs on Roihu ("file does
+# not exist"), so by default the URL is signed here with a SAS token of the collection ("token": GET
+# .../api/sas/v1/token/<collection>, cached per process and renewed 5 min before it expires) and read as /vsicurl/.
+options(me.access = getOption("me.access", "token"))
+me_tokens <- new.env()
+# SAS token for the storage account and container of an asset URL (https://<account>.blob.core.windows.net/
+# <container>/...): GET .../api/sas/v1/token/<account>/<container>. The collection-level token
+# (.../token/<collection>) was rejected for the MODIS COGs (403 AuthenticationFailed).
+me_token <- function(href) {
+  m <- regmatches(href, regexec("^https://([^.]+)\\.blob\\.core\\.windows\\.net/([^/]+)/", href))[[1]]
+  if (length(m) < 3) stop("Not a blob URL: ", href)
+  key <- paste(m[2], m[3], sep = "/")
+  tk <- me_tokens[[key]]
+  if (!is.null(tk) && Sys.time() < tk$expiry - 300) return(tk$token)
+  j <- me_retry(function() jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", key)),
+                label = paste("SAS token", key))
+  ex <- as.POSIXct(sub("Z$", "", j[["msft:expiry"]]), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
+  if (is.na(ex)) ex <- Sys.time() + 1800
+  assign(key, list(token = j$token, expiry = ex), envir = me_tokens)
+  j$token
+}
+me_vsi <- function(href, collection) {
+  if (identical(getOption("me.access"), "gdal"))
+    return(paste0("/vsicurl?pc_url_signing=yes&pc_collection=", collection, "&url=", href))
+  paste0("/vsicurl/", href, if (grepl("\\?", href)) "&" else "?", me_token(href))
+}
 
-# one asset of one item onto the target grid (exact 500 m sinusoidal cells; 1 km assets repeated 2 x 2)
 me_read_asset <- function(feature, asset, target, collection) {
   if (!asset %in% names(feature$assets)) return(rep(NA_real_, ncell(target)))
   u <- me_vsi(feature$assets[[asset]]$href, collection)
   me_retry(function() {
     r <- rast(u)
+    # raw digital numbers (reflectance x 10000): the COGs carry scale 0.0001, which terra applies, and the values are
+    # stored as integers (a first run stored all reflectances as 0)
+    terra::scoff(r) <- cbind(1, 0)
     if (!same.crs(r, target)) crs(r) <- me_sin_crs   # HDF-derived COGs can carry a slightly different spheroid string
     e <- intersect(ext(r), ext(target) + 2 * me_res)
     if (is.null(e)) return(rep(NA_real_, ncell(target)))
@@ -230,6 +260,10 @@ modis_site <- function(site_dir, out_file, products = c("nbar", "daily"), months
     arr <- simplify2array(P$done[keys])             # cell x layer x key
     arr <- aperm(arr, c(3, 1, 2))
     dimnames(arr) <- list(keys, NULL, colnames(P$done[[keys[1]]]))
+    if (pr == "nbar") {
+      rl <- arr[, , grep("^nbar_", dimnames(arr)[[3]]), drop = FALSE]
+      if (max(rl, na.rm = TRUE) <= 1) stop("Reflectances are scaled to 0-1, not digital numbers: check terra::scoff()")
+    }
     storage.mode(arr) <- "integer"
     out[[pr]] <- list(values = arr, keys = keys, errors = unlist(errs))
   }
@@ -261,6 +295,7 @@ run_modis_sites <- function(base, sites, out_dir = "modis_bridge", products = c(
 # the access can be checked before a long run
 diagnose_modis <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20")) {
   me_gdal_setup()
+  cat("GDAL", terra::gdal(), " terra", as.character(utils::packageVersion("terra")), "\n")
   for (pr in names(me_collections)) {
     f <- me_search(me_collections[[pr]], c(lon, lat, lon, lat) + c(-0.01, -0.01, 0.01, 0.01), date, date)
     cat("\n", pr, me_collections[[pr]], ":", length(f), "item(s) on", format(date), "\n")
@@ -269,8 +304,42 @@ diagnose_modis <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20")
     tmpl <- rast(ext(project(vect(cbind(lon, lat), crs = "EPSG:4326"), me_sin_crs)) + 1500, resolution = me_res,
                  crs = me_sin_crs)
     a <- if (pr == "nbar") me_nbar_assets(1)[1] else me_daily_band(1)
-    v <- try(me_read_asset(f[[1]], a, tmpl, me_collections[[pr]]), silent = TRUE)
-    cat(" read", a, ":", if (inherits(v, "try-error")) as.character(v) else paste(utils::head(v, 6), collapse = " "), "\n")
+    for (acc in c("token", "gdal")) {
+      old <- options(me.access = acc, me.read_retries = 1)
+      v <- try(me_read_asset(f[[1]], a, tmpl, me_collections[[pr]]), silent = TRUE)
+      options(old)
+      cat(" read", a, "(access", acc, "):", if (inherits(v, "try-error")) as.character(v) else paste(utils::head(v, 6), collapse = " "), "\n")
+    }
   }
   invisible(NULL)
+}
+
+# HTTP-level check of one asset: status code and headers of a 1 kB range request, signed and unsigned, and GDAL's
+# own error with CPL_DEBUG on (for when rast() says "file does not exist")
+diagnose_http <- function(lon = 15.6, lat = 78.17, date = as.Date("2016-07-20"), collection = me_collections[["nbar"]],
+                          asset = "Nadir_Reflectance_Band1") {
+  f <- me_search(collection, c(lon, lat, lon, lat) + c(-0.01, -0.01, 0.01, 0.01), date, date)
+  href <- f[[1]]$assets[[asset]]$href
+  cat("href:", href, "\n")
+  get <- function(u) {
+    h <- curl::new_handle(range = "0-1023", followlocation = TRUE)
+    r <- try(curl::curl_fetch_memory(u, handle = h), silent = TRUE)
+    if (inherits(r, "try-error")) return(paste("curl error:", as.character(r)))
+    paste0("status ", r$status_code, ", ", length(r$content), " bytes, type ",
+           curl::parse_headers_list(r$headers)[["content-type"]] %||% "?",
+           if (r$status_code >= 400) paste0("\n  body: ", substr(rawToChar(r$content), 1, 300)) else "")
+  }
+  tk <- me_token(href)
+  tkc <- try(jsonlite::fromJSON(paste0("https://planetarycomputer.microsoft.com/api/sas/v1/token/", collection))$token,
+             silent = TRUE)
+  cat("unsigned:", get(href), "\n")
+  cat("signed (account/container token):", get(paste0(href, "?", tk)), "\n")
+  if (!inherits(tkc, "try-error")) cat("signed (collection token):       ", get(paste0(href, "?", tkc)), "\n")
+  cat("proxy env:", paste(Sys.getenv(c("https_proxy", "HTTPS_PROXY", "no_proxy")), collapse = " | "), "\n")
+  old <- Sys.getenv("CPL_DEBUG")
+  Sys.setenv(CPL_DEBUG = "ON", CPL_CURL_VERBOSE = "NO")
+  r <- try(terra::describe(paste0("/vsicurl/", href, "?", tk)), silent = TRUE)
+  Sys.setenv(CPL_DEBUG = old)
+  cat("gdalinfo:", if (inherits(r, "try-error")) as.character(r) else paste(utils::head(r, 8), collapse = "\n"), "\n")
+  invisible(href)
 }
