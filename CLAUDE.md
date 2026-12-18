@@ -1650,7 +1650,20 @@ not global linear coefficients. Long-term change is the priority; browning episo
   harmonised Landsat level trend agrees with MODIS within ~0.003 / decade at all three sites, including Svalbard whose
   ETM / TM offsets come from the global prior alone; pre-1999 (TM0) cannot be checked. MODIS-only landscape NDVI trend
   2000-2026 (middle third of the season window): Svalbard +0.020 +- 0.006, Bylot +0.008, Kilpisjarvi +0.010 / decade
-  (other cells, sampling and period than the Landsat landscape trends). Not yet used as evidence in sensor_offsets().
+  (other cells, sampling and period than the Landsat landscape trends).
+- MODIS check in the package (2026-12-18, maintainer: ruska side now, extraction into snowman later together with MODIS
+  snow cover): R/modis.R `modis_check(cube, modis)` (bridge table modis_bridge.rds with the full harmonisation of the
+  same pixels as pm_block_data() applies it, averaged per cell: c_<var>; residual offsets by robust regression of the
+  per-scene harmonised Landsat - MODIS on sensor, with and without a common drift; trends raw / harmonised / within /
+  reference; MODIS-only series; modis_check.rds, print method), `apply_modis_offsets()` (optional, off by default:
+  precision combination of the offset with the residual, TM0 moves with TM, max_z guard, sensors_premodis.rds kept,
+  refuses twice), site_report() warnings (|z| > 2.5, harmonised drift > 2 SE and > 0.003 / decade, stale check). Test:
+  test-modis.R (synthetic ETM+ NIR gain, MODIS from the cube). Real runs (full harmonisation incl. shade surface and
+  geometry), NDVI residuals: Svalbard ETM +0.005 +- 0.006, TM +0.006 +- 0.009, OLIe +0.004 +- 0.004; Kilpisjarvi ETM
+  +0.002, ETMd +0.002, TM +0.006 (all |z| <= 1.3); harmonised trend Svalbard +0.0010 +- 0.0027, Kilpisjarvi -0.0005 +-
+  0.0020 / decade. NIRv at Svalbard: OLIe +0.0085 (z 4.6), ETM -0.0075 (z -2.7), harmonised NIRv trend +0.0060 +-
+  0.0014 / decade (the NIRv OLIe pair-mean offset is too small, or the NIRv shade surface misfits there; open). NDMI TM
+  +0.044 (4 scenes, z 4.5). ~1 min per site.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
