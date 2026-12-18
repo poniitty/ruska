@@ -32,7 +32,8 @@ suppressPackageStartupMessages({
 me_stac_url <- "https://planetarycomputer.microsoft.com/api/stac/v1/"
 me_collections <- c(nbar = "modis-43A4-061", daily = "modis-09GA-061")
 # asset name patterns (checked by diagnose_modis()); MODIS bands 1 red, 2 NIR, 3 blue, 4 green, 6 SWIR1, 7 SWIR2
-me_bands <- c(red = 1, nir = 2, blue = 3, green = 4, swir1 = 6, swir2 = 7)
+me_bands <- c(red = 1, nir = 2, blue = 3, green = 4, swir1 = 6)   # SWIR2 not used by the bridge
+me_quality_bands <- c("red", "nir")                                 # the bridge uses the quality of red and NIR
 me_nbar_assets <- function(b) c(paste0("Nadir_Reflectance_Band", b), paste0("BRDF_Albedo_Band_Mandatory_Quality_Band", b))
 me_daily_band <- function(b) sprintf("sur_refl_b%02d_1", b)
 me_daily_extra <- c(state = "state_1km_1", vza = "SensorZenith_1", sza = "SolarZenith_1",
@@ -52,6 +53,9 @@ me_gdal_setup <- function() {
   # with plain signed /vsicurl/ URLs (token access) GDAL need not list the folder or probe side-car files (they
   # return 403 and cost a request each)
   if (!identical(getOption("me.access"), "gdal")) Sys.setenv(GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR")
+  # fewer requests per file: no HEAD request for the size, merged ranges, HTTP/2 multiplexing, a block cache
+  Sys.setenv(CPL_VSIL_CURL_USE_HEAD = "NO", GDAL_HTTP_MERGE_CONSECUTIVE_RANGES = "YES", GDAL_HTTP_MULTIPLEX = "YES",
+             GDAL_HTTP_VERSION = "2", VSI_CACHE = "TRUE", GDAL_INGESTED_BYTES_AT_OPEN = "32768")
 }
 
 me_retry <- function(fun, max_retries = getOption("me.retries", 6), label = "request") {
@@ -219,8 +223,10 @@ modis_site <- function(site_dir, out_file, products = c("nbar", "daily"), months
     }
     P <- res$products[[pr]]
     if (pr == "nbar") {
-      assets <- unlist(lapply(me_bands, function(b) me_nbar_assets(b)))
-      names(assets) <- c(rbind(paste0("nbar_", names(me_bands)), paste0("q_", names(me_bands))))
+      # 5 bands + 2 quality layers = 7 files per date (was 12)
+      assets <- c(stats::setNames(paste0("Nadir_Reflectance_Band", me_bands), paste0("nbar_", names(me_bands))),
+                  stats::setNames(paste0("BRDF_Albedo_Band_Mandatory_Quality_Band", me_bands[me_quality_bands]),
+                                  paste0("q_", me_quality_bands)))
       keys <- format(sort(unique(P$fdate)))
       groups <- lapply(keys, function(k) which(format(P$fdate) == k))
     } else {
@@ -272,8 +278,8 @@ modis_site <- function(site_dir, out_file, products = c("nbar", "daily"), months
   invisible(out)
 }
 
-run_modis_sites <- function(base, sites, out_dir = "modis_bridge", products = c("nbar", "daily"), months = NULL,
-                            workers = 4, step = 8, regular_months = 6:9) {
+run_modis_sites <- function(base, sites, out_dir = "modis_bridge", products = c("nbar", "daily"), months = 5:10,
+                            workers = 16, step = 8, regular_months = 6:9) {
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
   if (workers > 1) {
     envs <- c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", OMP_PROC_BIND = "false", KMP_AFFINITY = "disabled")

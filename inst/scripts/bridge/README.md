@@ -24,6 +24,11 @@ run_modis_sites(base = "/path/to/snowman/sites", sites = c("Svalbard", "Bylot", 
                 out_dir = "modis_bridge", products = "nbar", workers = 8)
 ```
 
+About 1 h per site in the first run (12 files per date, 1000-1500 dates, 8 workers, all months). Now 7 files per
+date (5 bands, quality of red and NIR), May-October only (`months`; southern sites: change it and
+`regular_months`), fewer HTTP requests per file and 16 workers by default (the reads wait on the network, not the
+CPU): expected roughly 10-20 min per site.
+
 Resumable (a finished site is skipped, a site in progress continues from its .part.rds). If
 `diagnose_modis()` shows other asset names than `Nadir_Reflectance_Band1` / `BRDF_Albedo_Band_Mandatory_Quality_Band1`
 (NBAR) or `sur_refl_b01_1`, `state_1km_1`, `SensorZenith_1` (daily), change `me_nbar_assets()` /
