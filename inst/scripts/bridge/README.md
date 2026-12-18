@@ -10,10 +10,13 @@ too for 2000-2011.
 * `modis_extract.R` (Roihu, needs the network): MCD43A4 NBAR (and optionally MOD09GA / MYD09GA) chips over
   a snowman site on its Landsat dates plus every 8th day of June-September (for a MODIS-only trend of the
   site). One `<site>_modis.rds` per site, a few MB.
-* `modis_bridge.R` (where the ruska cube is): `bridge_table()` averages the kept 30 m Landsat pixels of each
-  scene over each 500 m MODIS cell, `bridge_offsets()` gives the offsets vs OLI (scenes as units, biweight)
-  with the era drifts of "Landsat - MODIS" (MODIS stability check), `bridge_compare()` sets them against the
-  cube's sensors.rds, `modis_series()` gives the MODIS-only landscape series and trend.
+* In ruska (package functions, since 2026-12-18): `modis_check(cube, "<site>_modis.rds")` compares every Landsat
+  scene with MODIS of the same day over the 500 m cells, with the cube's full harmonisation averaged over the same
+  pixels, and gives residual offsets per sensor (bridge - harmonisation), the trend of harmonised Landsat - MODIS
+  and the MODIS-only landscape trend (modis_check.rds; `site_report()` shows it). `apply_modis_offsets(cube)`
+  optionally adds the residuals to sensors.rds as evidence (by precision; then rerun the priors and trends).
+* `modis_bridge.R`, `bridge_check.R`, `run_bridge.R`: the first script versions of the same (kept for reference).
+  Extraction will move to snowman.
 
 ## Roihu
 
@@ -23,6 +26,11 @@ diagnose_modis()        # prints the asset names of one item of each collection 
 run_modis_sites(base = "/path/to/snowman/sites", sites = c("Svalbard", "Bylot", "Toolik", "Kilpisjarvi"),
                 out_dir = "modis_bridge", products = "nbar", workers = 8)
 ```
+
+About 1 h per site in the first run (12 files per date, 1000-1500 dates, 8 workers, all months). Now 7 files per
+date (5 bands, quality of red and NIR), May-October only (`months`; southern sites: change it and
+`regular_months`), fewer HTTP requests per file and 16 workers by default (the reads wait on the network, not the
+CPU): expected roughly 10-20 min per site.
 
 Resumable (a finished site is skipped, a site in progress continues from its .part.rds). If
 `diagnose_modis()` shows other asset names than `Nadir_Reflectance_Band1` / `BRDF_Albedo_Band_Mandatory_Quality_Band1`

@@ -1634,6 +1634,37 @@ not global linear coefficients. Long-term change is the priority; browning episo
     of the springs are determined (Svalbard_sub 2011) as a year_range for timing. trends.rds `timing_support`.
     So at sparse high-Arctic sites: season-mean / integral level trends over the full record (SE incl. offsets),
     timing trends only over the determined span.
+- MODIS bridge on real MCD43A4 (2026-12-18; maintainer's Roihu extraction, `<site>_modis_1.rds`; Toolik's file covers
+  the site only in 2025-26, so no bridge there; inst/scripts/bridge/run_bridge.R, bridge_check.R; min_cover 0.8, window
+  0.15-0.85): scenes in the bridge Svalbard ETM 17 / TM 5 (2006) / OLIe 52, Bylot ETM 76 / TM 22, Kilpisjarvi ETM 62 /
+  TM 21 / ETMd 18 (OLI 84-116). Raw bridge offsets vs OLI (NDVI): Svalbard ETM -0.057 +- 0.010, TM -0.086 +- 0.007,
+  OLIe +0.045; Bylot ETM -0.047, TM -0.089; Kilpisjarvi ETM -0.036, ETMd -0.034, TM -0.062. Against the cube's
+  harmonisation (offset function + low-sun + timing term at the bridge's cells and scenes; scene medians, biweight,
+  site x sensor effects), residual offset bridge - harmonisation, NDVI: Svalbard ETM +0.0004 +- 0.0072, TM -0.005 +-
+  0.013 (both prior-only), OLIe +0.003; Bylot ETM +0.004, TM -0.009; Kilpisjarvi ETM +0.001, TM +0.006, ETMd -0.001 (all
+  |z| <= 1.4). NIRv: Bylot ETM / TM +0.007 / +0.011 (z 4: pair NIRv offsets under-correct there), others |z| < 2;
+  NDMI: Kilpisjarvi ETMd +0.023 (z 3.2), others |z| <= 2.2. Trend of Landsat - MODIS on the same cells and dates per
+  decade (NDVI): raw Svalbard +0.043, Bylot +0.035, Kilpisjarvi +0.023 (the uncorrected sensor steps); harmonised +0.0028
+  +- 0.0031, +0.0023 +- 0.0028, -0.0002 +- 0.0022; within sensors +0.004..+0.009 (n.s. per site; pooled +0.0065 +-
+  0.0027, i.e. MODIS (Terra/Aqua, C6.1) or OLI drifting by <= 0.01 / decade, cause open). So over 2000-2026 the
+  harmonised Landsat level trend agrees with MODIS within ~0.003 / decade at all three sites, including Svalbard whose
+  ETM / TM offsets come from the global prior alone; pre-1999 (TM0) cannot be checked. MODIS-only landscape NDVI trend
+  2000-2026 (middle third of the season window): Svalbard +0.020 +- 0.006, Bylot +0.008, Kilpisjarvi +0.010 / decade
+  (other cells, sampling and period than the Landsat landscape trends).
+- MODIS check in the package (2026-12-18, maintainer: ruska side now, extraction into snowman later together with MODIS
+  snow cover): R/modis.R `modis_check(cube, modis)` (bridge table modis_bridge.rds with the full harmonisation of the
+  same pixels as pm_block_data() applies it, averaged per cell: c_<var>; residual offsets by robust regression of the
+  per-scene harmonised Landsat - MODIS on sensor, with and without a common drift; trends raw / harmonised / within /
+  reference; MODIS-only series; modis_check.rds, print method), `apply_modis_offsets()` (optional, off by default:
+  precision combination of the offset with the residual, TM0 moves with TM, max_z guard, sensors_premodis.rds kept,
+  refuses twice), site_report() warnings (|z| > 2.5, harmonised drift > 2 SE and > 0.003 / decade, stale check). Test:
+  test-modis.R (synthetic ETM+ NIR gain, MODIS from the cube). Real runs (full harmonisation incl. shade surface and
+  geometry), NDVI residuals: Svalbard ETM +0.005 +- 0.006, TM +0.006 +- 0.009, OLIe +0.004 +- 0.004; Kilpisjarvi ETM
+  +0.002, ETMd +0.002, TM +0.006; Bylot ETM +0.001, TM -0.007 (all |z| <= 1.3); harmonised trend Svalbard +0.0010 +- 0.0027,
+  Bylot +0.0025 +- 0.0025, Kilpisjarvi -0.0005 +- 0.0020 / decade. Bylot NIRv now |z| <= 1.3 (the z 4 of the script
+  version came from leaving out the NIRv shade surface). NIRv at Svalbard: OLIe +0.0085 (z 4.6), ETM -0.0075 (z -2.7), harmonised NIRv trend +0.0060 +-
+  0.0014 / decade (the NIRv OLIe pair-mean offset is too small, or the NIRv shade surface misfits there; open). NDMI TM
+  +0.044 (4 scenes, z 4.5). ~1 min per site.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

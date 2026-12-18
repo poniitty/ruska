@@ -376,6 +376,23 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
                "anomalies of season-year ", e$season_year, " around these dates may be biased low")
     }
   }
+  # --- MODIS check of the Landsat harmonisation (modis_check()) ------------------------------------
+  if (has("modis_check.rds")) {
+    mchk <- readRDS(file.path(fdir, "modis_check.rds"))
+    out$modis <- mchk[c("offsets", "trends")]
+    out$modis$series <- lapply(mchk$series, function(s) c(trend = s$trend, se = s$trend_se))
+    sf <- file.path(fdir, "sensors.rds")
+    if (file.exists(sf) && file.mtime(sf) > mchk$settings$sensors_time + 1)
+      add_warn("modis_check.rds is older than sensors.rds: rerun modis_check()")
+    o <- mchk$offsets
+    for (i in which(is.finite(o$z) & abs(o$z) > 2.5))
+      add_warn("MODIS check: ", o$var[i], " ", o$sensor[i], " offset differs from the harmonisation by ",
+               round(o$residual[i], 4), " (z ", round(o$z[i], 1), ", ", o$n_scenes[i], " scenes)")
+    tr <- mchk$trends
+    for (i in which(is.finite(tr$harmonised) & abs(tr$harmonised) > 2 * tr$harmonised_se & abs(tr$harmonised) > 0.003))
+      add_warn("MODIS check: harmonised Landsat - MODIS ", tr$var[i], " drifts by ", round(tr$harmonised[i], 4),
+               " per decade (", tr$years[i], "): level trends of that period carry this error")
+  }
   out$years <- years
   out$warnings <- warn
   class(out) <- "ruska_report"
