@@ -107,6 +107,9 @@ me_read_asset <- function(feature, asset, target, collection) {
   u <- me_vsi(feature$assets[[asset]]$href, collection)
   me_retry(function() {
     r <- rast(u)
+    # raw digital numbers (reflectance x 10000): the COGs carry scale 0.0001, which terra applies, and the values are
+    # stored as integers (a first run stored all reflectances as 0)
+    terra::scoff(r) <- cbind(1, 0)
     if (!same.crs(r, target)) crs(r) <- me_sin_crs   # HDF-derived COGs can carry a slightly different spheroid string
     e <- intersect(ext(r), ext(target) + 2 * me_res)
     if (is.null(e)) return(rep(NA_real_, ncell(target)))
@@ -257,6 +260,10 @@ modis_site <- function(site_dir, out_file, products = c("nbar", "daily"), months
     arr <- simplify2array(P$done[keys])             # cell x layer x key
     arr <- aperm(arr, c(3, 1, 2))
     dimnames(arr) <- list(keys, NULL, colnames(P$done[[keys[1]]]))
+    if (pr == "nbar") {
+      rl <- arr[, , grep("^nbar_", dimnames(arr)[[3]]), drop = FALSE]
+      if (max(rl, na.rm = TRUE) <= 1) stop("Reflectances are scaled to 0-1, not digital numbers: check terra::scoff()")
+    }
     storage.mode(arr) <- "integer"
     out[[pr]] <- list(values = arr, keys = keys, errors = unlist(errs))
   }
