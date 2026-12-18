@@ -1660,8 +1660,9 @@ not global linear coefficients. Long-term change is the priority; browning episo
   refuses twice), site_report() warnings (|z| > 2.5, harmonised drift > 2 SE and > 0.003 / decade, stale check). Test:
   test-modis.R (synthetic ETM+ NIR gain, MODIS from the cube). Real runs (full harmonisation incl. shade surface and
   geometry), NDVI residuals: Svalbard ETM +0.005 +- 0.006, TM +0.006 +- 0.009, OLIe +0.004 +- 0.004; Kilpisjarvi ETM
-  +0.002, ETMd +0.002, TM +0.006 (all |z| <= 1.3); harmonised trend Svalbard +0.0010 +- 0.0027, Kilpisjarvi -0.0005 +-
-  0.0020 / decade. NIRv at Svalbard: OLIe +0.0085 (z 4.6), ETM -0.0075 (z -2.7), harmonised NIRv trend +0.0060 +-
+  +0.002, ETMd +0.002, TM +0.006; Bylot ETM +0.001, TM -0.007 (all |z| <= 1.3); harmonised trend Svalbard +0.0010 +- 0.0027,
+  Bylot +0.0025 +- 0.0025, Kilpisjarvi -0.0005 +- 0.0020 / decade. Bylot NIRv now |z| <= 1.3 (the z 4 of the script
+  version came from leaving out the NIRv shade surface). NIRv at Svalbard: OLIe +0.0085 (z 4.6), ETM -0.0075 (z -2.7), harmonised NIRv trend +0.0060 +-
   0.0014 / decade (the NIRv OLIe pair-mean offset is too small, or the NIRv shade surface misfits there; open). NDMI TM
   +0.044 (4 scenes, z 4.5). ~1 min per site.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
