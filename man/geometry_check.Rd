@@ -14,7 +14,7 @@ geometry_check(
   ref_days = 15,
   untested = c("tier", "keep"),
   tier2 = c("test", "drop"),
-  max_shift = 2,
+  max_shift = 3,
   min_shift = 0.75,
   min_gain = 0.01,
   min_shift_px = 2000,
@@ -45,10 +45,10 @@ reference scenes fall in it).}
 tested Tier 2 scenes fail); untested Tier 2 scenes fail with \code{untested = "tier"}. "drop": every Tier 2
 scene fails.}
 
-\item{max_shift}{Whole-pixel shift search (pixels, each axis; default 2, at most 5; 0 = no shift estimate
-and no correction). The search compares (2 \code{max_shift} + 1)^2 positions per scene (25 at 2, 121 at 5); a
-scene several pixels off is not a local geometry error, and the zero-shift test (4 px) already rejects
-most of those.}
+\item{max_shift}{Whole-pixel shift search (pixels, each axis; default 3, at most 5; 0 = no shift estimate
+and no correction). The search compares (2 \code{max_shift} + 1)^2 positions per scene (49 at 3, 121 at 5); a
+scene farther off is not a local geometry error (snowman's \code{locate_landsat()} relocates TM scenes from
+more than 3 pixels), and the zero-shift test (4 px) already rejects most of those.}
 
 \item{min_shift, min_gain, min_shift_px}{An accepted scene is moved by whole pixels where its estimated shift
 (parabola-refined) is at least \code{min_shift} pixels on an axis (rounded to whole pixels), the correlation
@@ -90,6 +90,15 @@ Kilpisjarvi Landsat subset: Tier 1 peaks 0.16-0.42 (5-95 \%), failing TM Tier 2 
 correlation threshold also failed 69 Tier 1 scenes in May-June and September-October). Scenes with too few
 clear sampled pixels (\code{min_px}) cannot be tested; with \code{untested = "tier"} (default) untested Tier 2 scenes
 fail, others pass.
+
+snowman's \code{locate_landsat()} (run before the classification) checks every TM scene over a wide search
+(terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloads displaced scenes again at their true place and
+drops Tier 2 scenes that match nowhere; its status is in the cube's scene table (\code{geo_status}). The coarse
+errors are then gone, and this check is ruska's fine-tuning on the snow-free pixels it models: the
+zero-shift test, whole-pixel shifts up to \code{max_shift} (snowman counts offsets up to 3 pixels as in place) and
+the sub-pixel vectors of \code{\link[=geometry_vectors]{geometry_vectors()}}. A Tier 2 scene that snowman verified ("in place",
+"relocated") is not failed for being untested here (too few clear snow-free pixels); one it found no match
+for ("no match, Tier 1 kept") fails when untested, as unchecked Tier 2 scenes do.
 
 Failed scenes get \code{geom_ok = FALSE} in scenes.csv, and \code{\link[=qa_classes]{qa_classes()}} rejects all their pixels, so they
 drop out of the screening and everything after it. Results are in geometry.csv. Run by \code{\link[=build_cube]{build_cube()}};

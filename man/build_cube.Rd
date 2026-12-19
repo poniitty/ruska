@@ -50,7 +50,10 @@ with SCL and the spectral snow test only.}
 \item{force}{Rebuild even if a cube with the same scenes exists.}
 
 \item{geometry}{Run \code{\link[=geometry_check]{geometry_check()}} on the cube (default TRUE; also on an existing up-to-date cube that
-has not been checked). Scenes that fail it are rejected in \code{\link[=qa_classes]{qa_classes()}}.}
+has not been checked, or whose snowman geolocation status has changed). The cube keeps snowman's
+geolocation columns (\code{geo_status}, \code{geo_dx}, \code{geo_dy}, \code{geo_z} from \code{snowman::locate_landsat()}) and the
+file times of the images and classifications it was built from; a cube whose files changed (a scene
+relocated and downloaded again, a classification redone) is rebuilt. Scenes that fail it are rejected in \code{\link[=qa_classes]{qa_classes()}}.}
 
 \item{geometry_args}{Arguments passed to \code{\link[=geometry_check]{geometry_check()}}.}
 }

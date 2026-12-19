@@ -11,7 +11,7 @@ A. Global sensor model (once; update when new pairs come)
    A5 joint model (fit_global_model.R)  ->  inst/extdata/sensor_prior_global.csv
                                             inst/extdata/sensor_shade_surface.csv
 B. Per landscape (run_landsat_trends.R)
-   B0 snowman: extract_landsat, calc_predictors, classify_landsat
+   B0 snowman: extract_landsat, calc_static_predictors, locate_landsat, calc_predictors, classify_landsat
    B1 build_cube, screen_cube, terrain_layers, cluster_pixels
    B2 sensor_offsets  (global prior + shade surface + the landscape's own pairs)
    B3 cluster_priors  B4 fit_trends  B5 diagnostics and sensitivity  B6 report
@@ -69,7 +69,11 @@ arrives; the package then picks the tables up on reinstall.
 `inst/scripts/run_landsat_trends.R`, section by section.
 
 **B0. Imagery (snowman).** `extract_landsat()` (1984-2026, all months, LT04/LT05/LE07/LC08/LC09),
-`calc_predictors()` (COPDEM, Copernicus GLO-30, for the terrain), `classify_landsat()` (cloud, snow, water probabilities).
+`calc_static_predictors()` (COPDEM, Copernicus GLO-30, slope, ESA WorldCover), `locate_landsat()` (geolocation of the TM
+scenes: displaced ones downloaded again at their true place, Tier 2 scenes without a match dropped; status in
+lss_final.csv `geo_status`), `calc_predictors()` (median images), `classify_landsat()` (cloud, snow, water
+probabilities). ruska's `geometry_check()` then only fine-tunes (up to 3 px and the sub-pixel vectors, on
+snow-free NDVI).
 
 **B1. Cube and screening.** `build_cube()` (Landsat bands under Sentinel-2 names and scale, QA as
 SCL-like classes), `screen_cube()` (robust seasonal baseline per pixel, transient contamination tests in

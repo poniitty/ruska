@@ -70,7 +70,10 @@ scl_snow_classes <- 11L
 #' @param memmax Approximate memory (GB) used for the blocks of rows written at a time (default 2).
 #' @param force Rebuild even if a cube with the same scenes exists.
 #' @param geometry Run [geometry_check()] on the cube (default TRUE; also on an existing up-to-date cube that
-#'   has not been checked). Scenes that fail it are rejected in [qa_classes()].
+#'   has not been checked, or whose snowman geolocation status has changed). The cube keeps snowman's
+#'   geolocation columns (`geo_status`, `geo_dx`, `geo_dy`, `geo_z` from `snowman::locate_landsat()`) and the
+#'   file times of the images and classifications it was built from; a cube whose files changed (a scene
+#'   relocated and downloaded again, a classification redone) is rebuilt. Scenes that fail it are rejected in [qa_classes()].
 #' @param geometry_args Arguments passed to [geometry_check()].
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @export
@@ -138,17 +141,25 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
   if (platform == "landsat") settings[c("platform", "landsat_qa")] <- list(platform, landsat_qa_version)
   if (!force && file.exists(file.path(out_dir, "cube.rds"))) {
     old <- open_cube(out_dir)
+    changed <- cube_files_changed(old, file.path(img_dir, st$file),
+                                  ifelse(st$has_class, file.path(cls_dir, st$file), NA_character_))
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
-        identical(old$meta$settings, settings)) {
+        identical(old$meta$settings, settings) && !any(changed)) {
       message("Cube is up to date: ", out_dir)
       restripe_cube(old)
-      if (geometry && is.null(old$scenes$geom_ok)) {
-        do.call(geometry_check, c(list(cube = old), geometry_args))
-        old <- open_cube(out_dir)
+      # snowman's geolocation status (locate_landsat()) may have been added or changed without new images
+      geo_new <- update_geo_columns(old, st)
+      if (geometry && (is.null(old$scenes$geom_ok) || geo_new)) {
+        do.call(geometry_check, c(list(cube = open_cube(out_dir)), geometry_args))
       }
-      return(invisible(old))
+      return(invisible(open_cube(out_dir)))
     }
-    message("Scenes or settings changed: the cube is rebuilt")
+    if (identical(old$scenes$key, st$key) && any(changed)) {
+      message(sum(changed), " image(s) or classification(s) changed since the cube was built (e.g. scenes ",
+              "relocated by snowman::locate_landsat() and classified again): the cube is rebuilt")
+    } else {
+      message("Scenes or settings changed: the cube is rebuilt")
+    }
   }
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   img_files <- file.path(img_dir, st$file)
@@ -209,6 +220,11 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
     snow_fraction = stats$n_snow / pmax(stats$n_valid, 1),
     stringsAsFactors = FALSE
   )
+  # snowman's geolocation of the scene (locate_landsat(); NA where not checked) and the times of the files
+  # the cube was built from (a relocated scene is downloaded again under the same name)
+  scenes <- cbind(scenes, geo_columns(st))
+  scenes$img_mtime <- as.numeric(file.mtime(img_files))
+  scenes$cls_mtime <- ifelse(has_cls, as.numeric(file.mtime(cls_files)), NA_real_)
   utils::write.csv(scenes, file.path(out_dir, "scenes.csv"), row.names = FALSE)
   meta <- list(
     ruska_version = as.character(utils::packageVersion("ruska")), created = Sys.time(), platform = platform,
@@ -850,4 +866,49 @@ scene_solar_hour <- function(time, meta) {
   if (!is.finite(lon)) return(rep(NA_real_, length(tt)))
   h <- (tt %/% 10000) + ((tt %/% 100) %% 100) / 60 + (tt %% 100) / 3600
   (h + lon / 15) %% 24
+}
+
+# Internal: snowman's geolocation columns of a scene table (lss_final.csv of snowman's locate_landsat():
+# geo_status "in place", "relocated", "unverified", "no match, Tier 1 kept", ...; geo_dx / geo_dy: pixels east /
+# south of its place that a relocated scene's content was found; geo_z: peak height). NA where absent.
+geo_columns <- function(st) {
+  g <- function(v, f) if (v %in% names(st)) f(st[[v]]) else f(rep(NA, nrow(st)))
+  data.frame(geo_status = g("geo_status", as.character), geo_dx = g("geo_dx", as.numeric),
+             geo_dy = g("geo_dy", as.numeric), geo_z = g("geo_z", as.numeric), stringsAsFactors = FALSE)
+}
+
+# Internal: refresh the geolocation columns of an up-to-date cube's scenes.csv from snowman's scene table; TRUE
+# when they changed (the geometry check then runs again, as its rules depend on them)
+update_geo_columns <- function(cube, st) {
+  gn <- geo_columns(st)
+  s <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
+  m <- match(s$key, st$key)
+  if (anyNA(m)) return(FALSE)
+  gn <- gn[m, , drop = FALSE]
+  same <- function(a, b) length(a) == length(b) && all((is.na(a) & is.na(b)) | (!is.na(a) & !is.na(b) & a == b))
+  if (all(names(gn) %in% names(s)) && all(vapply(names(gn), function(v) same(s[[v]], gn[[v]]), logical(1))))
+    return(FALSE)
+  if (all(is.na(gn$geo_status)) && is.null(s$geo_status)) return(FALSE)
+  for (v in names(gn)) s[[v]] <- gn[[v]]
+  utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+  message("snowman's geolocation status (locate_landsat()) updated in the cube's scene table: ",
+          paste(sprintf("%s %d", names(table(gn$geo_status)), as.integer(table(gn$geo_status))), collapse = ", "))
+  TRUE
+}
+
+# Internal: which images or classifications differ from those a cube was built from: by the file times kept in
+# scenes.csv, or, for cubes built before they were kept, files newer than the cube (snowman's locate_landsat()
+# downloads a relocated scene again under the same name and deletes its classification, which is redone)
+cube_files_changed <- function(cube, img_files, cls_files) {
+  s <- cube$scenes
+  if (length(img_files) != nrow(s)) return(rep(TRUE, length(img_files)))
+  it <- as.numeric(file.mtime(img_files))
+  ct <- ifelse(is.na(cls_files), NA_real_, as.numeric(file.mtime(cls_files)))
+  if (!is.null(s$img_mtime)) {
+    d <- function(a, b) (is.na(a) != is.na(b)) | (!is.na(a) & !is.na(b) & abs(a - b) > 1)
+    return(d(it, s$img_mtime) | d(ct, s$cls_mtime))
+  }
+  built <- as.numeric(cube$meta$created)
+  if (!length(built) || is.na(built)) return(rep(FALSE, length(img_files)))
+  (!is.na(it) & it > built) | (!is.na(ct) & ct > built)
 }

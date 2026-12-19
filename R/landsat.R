@@ -3,7 +3,7 @@
 #
 #   <base_dir>/<site>/imagery/<file>.tif          SR_B*, ST_B*, QA_PIXEL, QA_RADSAT (Collection 2
 #                                                 Level-2 digital numbers, INT2U, 0 = no data)
-#   <base_dir>/<site>/imagery/lss_final.csv       scene table
+#   <base_dir>/<site>/imagery/lss_final.csv       scene table (geo_status, geo_dx, geo_dy, geo_z of locate_landsat())
 #   <base_dir>/<site>/classifications/<file>.tif  class, land, water, snow, cloud, artif (%), INT1U
 #   <base_dir>/<site>/predictors/COPDEM.tif ...   DEM (ALOSDEM.tif in older snowman versions), slope and land cover of the classifier
 #
