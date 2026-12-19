@@ -1912,3 +1912,38 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   Svalbard trends (3000 px, priors refitted): NDVI peak 0.027 -> 0.030, mean 0.027 -> 0.030 / decade (r 0.98-0.99), rel.
   amplitude 0.16 -> 0.18, spring -8.1 -> -9.4 d; NIRv peak 0.021 -> 0.025. Svalbard level trends stay above the
   within-era trends (ETM+ / TM offsets prior-only). Test in test-sensorclasses.R.
+- Target-area checks and sensor sharpness (2026-12-19; maintainer's polygons snowbed / roadside / riverbed of the
+  Kilpisjarvi 20 km run, release `kilpisjarvi_targets` of ruska-testdata: crops of the full cube made with
+  inst/scripts/crop_ruska_cube.R (identical model inputs, checked); scripts /home/claude/checks/targets, /sharp):
+  - Band-to-band registration (edges of each band vs NIR, same scene; Kilpisjarvi 10 km subset, 300 scenes): median
+    offsets 0.06-0.16 px for every sensor class and band; the few apparent shifts (visible bands together vs NIR, SWIR
+    on NIR, May-June, flat correlation surfaces) were snow-edge vs vegetation-edge physics, not misregistration.
+  - Sharpness: TM and ETM+ blur the landscape more than OLI. Same years 2013-2019: ETM+ saw the road dip shallower
+    (-0.21 vs -0.28 NDVI against its surroundings) and the verges darker (-0.09 vs -0.06); per pixel ETM+ - OLI NDVI
+    = -0.03 + 0.10..0.14 x Laplacian of the OLI-era NDVI (t 44-55, all three areas, with level terms). As OLI replaces
+    ETM+ the verges / stream banks / snowbed margins (next to dark narrow features) appear to green and the narrow
+    features to brown. `sensor_sharpness()` (R/sharpness.R; run by sensor_offsets(sharpness = TRUE), default): k per
+    sensor class and index = slope of the departure difference of two sensors in the same pixel, season-year and
+    20-day bin on the 4-neighbour Laplacian of the stage-1 baseline on the day (`baseline_laplacian()`), biweight,
+    SEs clustered by pixel, prior N(0.1, 0.1); ETM, ETMd, OLIe vs OLI, TM vs ETM chained, TM0 as TM; so$sharp;
+    pm_block_data() and the MODIS bridge remove k x Laplacian from every observation (`sharpness_correction()`;
+    pm_block_data(sharpness = FALSE) for the estimation). Kilpisjarvi 10 km subset: NDVI ETM 0.099, ETMd 0.104, TM
+    0.068 (TM - ETM -0.031); NIRv 0.112 / 0.097 / 0.074; NDMI 0.071 / 0.070 / 0.060 (SE ~0.001).
+  - Checks: (1) synthetic (simulate_landsat_site(sensor_blur =), TM / ETM+ sigma 0.6 px, OLI 0.4; 30 x 30,
+    1999-2022, 2 seeds, blurred vs unblurred run of the same surface): estimated k 0.165-0.18 (above sigma^2 / 2 =
+    0.10, the baseline's Laplacian is itself blurred; self-consistent), TM - ETM ~0, no blur |k| < 0.008; trend error
+    from the blur at the 20 % sharpest pixels: mean 0.0113 -> 0.0049, peak 0.0143 -> 0.0049, amplitude 0.044 ->
+    0.016 per decade, slope of the error on the Laplacian removed 83-86 %; timing: autumn 1.16 -> 0.72 d, spring 1.73
+    -> 1.63 d (blur mixes neighbours' timing, not first order). (2) Real, k from the 10 km subset applied to the
+    snowbed / riverbed crops (other pixels) and the roadside: ETM+ - OLI dependence on the Laplacian 0.107-0.122 ->
+    0.008-0.023 (85-90 % removed). (3) Crop trends (fit_trends, sharpness off / on): level trends move by -0.002..+0.003
+    per decade at the sharpest 20 %; their slope on the Laplacian snowbed -0.011 -> 0.000, roadside -0.020 -> -0.008;
+    riverbed +0.004 -> +0.012 (the channel greening is not a blur artefact; correcting strengthens it).
+  - Snowbeds: near-snow / early-after-melt mid-season obs read 0.06-0.075 NDVI below clean obs of the same pixel-year in
+    1984-98 (0.01-0.02 later), 40-60 % of early mid-season obs; leaving them out lowers the full-period trend 0.003-0.004
+    / decade. sen_trends() keeps years with >= 3 kept obs: in 1984-98 only 9 % of snowbed pixel-years, so the Sen maps
+    of sparse pixels are ~2000-2026 trends. Harmonised data: full period -0.002..-0.007, since 1999 +0.002..+0.006, OLI
+    era +0.016..+0.028 / decade. Within pixels a 10 d later melt-out goes with +0.003..+0.007 late-summer NDMI.
+  - Roadside: the Sen edge greening is mostly sharpness (OLI - ETM+ verge contrast +0.042 +- 0.006 in the same years);
+    the road dip deepened from -0.13 (1985-97) to -0.22..-0.25 from 2000 (TM in 2004-11 as ETM+: a real change).
+  - Not yet: sharpness uncertainty in the trend SEs (k SE ~0.001-0.004, small); a global prior from the pair set.

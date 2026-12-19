@@ -335,6 +335,8 @@ modis_bridge_table <- function(cube, modis, vars = c("ndvi", "nirv", "ndmi"), mi
       o <- sensor_correction(so, v, sens, lev, il, use)
       go <- geometry_correction(cube, so$geom, v, sens, Xb, r0, n, ss$k)
       if (!is.null(go)) o <- if (is.null(o)) go else o + go
+      sh <- sharpness_correction(cube, so$sharp, v, sens, Xb, r0, n, ss$k)
+      if (!is.null(sh)) o <- if (is.null(o)) sh else o + sh
       if (is.null(o)) matrix(0, nrow(lev), ncol(lev)) else o
     })
     for (j in seq_along(use)) {

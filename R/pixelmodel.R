@@ -329,7 +329,7 @@ rule_drop <- function(refl, sun, rules, vars) {
   drop
 }
 
-pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_args = list()) {
+pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_args = list(), sharpness = TRUE) {
   rules <- model_rules(screen_args)
   screen_args <- screen_args[setdiff(names(screen_args), model_rule_names)]
   codes <- do.call(read_screen, c(list(cube, row = row, nrows = nrows), screen_args))
@@ -390,6 +390,10 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
       # error -grad(baseline) . v of each observation, from the neighbours' baselines (no resampling)
       go <- geometry_correction(cube, so$geom, v, sens, Xb, row, nrows, ss$k)
       if (!is.null(go)) off <- if (is.null(off)) go else off + go
+      # sensor sharpness (sensor_sharpness()): the older sensors' wider point-spread function adds
+      # k x Laplacian(baseline) at sharp features
+      sh <- if (sharpness) sharpness_correction(cube, so$sharp, v, sens, Xb, row, nrows, ss$k) else NULL
+      if (!is.null(sh)) off <- if (is.null(off)) sh else off + sh
       if (!is.null(off)) z[[v]] <- z[[v]] - off / scale[, v]
     }
     # deep shade (sun incidence on the slope cos i < shade_ci): pair differences are ~40 % noisier there and
