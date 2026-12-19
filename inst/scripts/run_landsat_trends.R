@@ -25,7 +25,10 @@ n_clusters <- 8
 #                 sats = c("LT04", "LT05", "LE07", "LC08", "LC09"), minclouds = 80,
 #                 base_landsat_dir = base_dir, workers = workers)
 # image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)
-# calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir)   # COPDEM.tif for the terrain
+# calc_static_predictors(image_df, site_name = site, base_landsat_dir = base_dir)   # COPDEM, slope, WorldCover
+# image_df <- locate_landsat(image_df, site_name = site, base_landsat_dir = base_dir, workers = workers)
+#                            # TM geolocation: relocates displaced scenes, drops Tier 2 scenes without a match
+# calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir)   # median images
 # classify_landsat(image_df, site_name = site, base_landsat_dir = base_dir, workers = workers)
 
 # ---- 1. Cube, screening, terrain, classes and clusters ----------------------------------------------
@@ -33,6 +36,8 @@ n_clusters <- 8
 # become SCL-like classes. Screening is centred per sensor (sensor_centre), so that the sensors' level
 # differences do not decide which observations are flagged.
 
+# build_cube() carries snowman's geolocation status (geo_status) and rebuilds when locate_landsat() has
+# relocated scenes; its geometry_check() is the fine-tuning on the snow-free pixels (up to 3 px, sub-pixel vectors)
 cube <- build_cube(site, base_dir, classification = "auto", workers = workers, memmax = memmax)
 screen_cube(cube, workers = workers, memmax = memmax)
 terrain_layers(cube)                                   # slope / aspect from predictors/COPDEM.tif

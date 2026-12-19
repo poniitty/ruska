@@ -1953,3 +1953,15 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   deep-shade weights) and `terrain_features()` (cluster_pixels(terrain = TRUE)). terrain_layers() recomputes terrain.tif
   when the DEM file is newer than it (message: rerun sensor_offsets() and the later steps); sensor_offsets() calls it
   through sensor_data(). simulate_landsat_site(terrain = ) writes COPDEM.tif; pair_extract.R prefers COPDEM.tif.
+- snowman geolocation (2026-12-19; snowman main: `calc_static_predictors()` then `locate_landsat()` before
+  `calc_predictors()` / `classify_landsat()`): every TM scene checked against DEM shading, WorldCover lakes and Tier 1
+  ETM+ / OLI scenes (FFT search up to a third of the area); "in place" (within 3 px), "relocated" (downloaded again at
+  its true place, same file name, classification redone), "unverified" (kept), "no match" (Tier 2 moved to
+  imagery/geolocation_rejected/, listed in lss_rejected.csv, removed from lss_final.csv), "no match, Tier 1 kept".
+  Kilpisjarvi 387 TM: 196 / 38 / 116 / 36 / 1. ruska side: scenes.csv carries geo_status / geo_dx / geo_dy / geo_z
+  (`geo_columns()`) and the image / classification file times (img_mtime, cls_mtime); `build_cube()` rebuilds when a
+  file changed (`cube_files_changed()`; old cubes: files newer than meta$created) and refreshes the geo columns of an
+  up-to-date cube (`update_geo_columns()`, geometry check rerun). `geometry_check()` is now the fine-tuning on snow-free
+  NDVI: max_shift 2 -> 3 (snowman's in-place tolerance), verified Tier 2 scenes ("in place" / "relocated") are kept
+  when untested here, scenes snowman found no match for fail when untested; geometry.csv has geo_status and the message
+  cross-tabulates it. Test: test-geolocation.R.

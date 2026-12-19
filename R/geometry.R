@@ -21,6 +21,15 @@
 #' clear sampled pixels (`min_px`) cannot be tested; with `untested = "tier"` (default) untested Tier 2 scenes
 #' fail, others pass.
 #'
+#' snowman's `locate_landsat()` (run before the classification) checks every TM scene over a wide search
+#' (terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloads displaced scenes again at their true place and
+#' drops Tier 2 scenes that match nowhere; its status is in the cube's scene table (`geo_status`). The coarse
+#' errors are then gone, and this check is ruska's fine-tuning on the snow-free pixels it models: the
+#' zero-shift test, whole-pixel shifts up to `max_shift` (snowman counts offsets up to 3 pixels as in place) and
+#' the sub-pixel vectors of [geometry_vectors()]. A Tier 2 scene that snowman verified ("in place",
+#' "relocated") is not failed for being untested here (too few clear snow-free pixels); one it found no match
+#' for ("no match, Tier 1 kept") fails when untested, as unchecked Tier 2 scenes do.
+#'
 #' Failed scenes get `geom_ok = FALSE` in scenes.csv, and [qa_classes()] rejects all their pixels, so they
 #' drop out of the screening and everything after it. Results are in geometry.csv. Run by [build_cube()];
 #' for an existing cube run it once, then [screen_cube()] and the later steps again.
@@ -38,10 +47,10 @@
 #'   75 of 83 tested OLI Tier 2 scenes at Svalbard, 15 % of its kept observations; at Kilpisjarvi 205 of 208
 #'   tested Tier 2 scenes fail); untested Tier 2 scenes fail with `untested = "tier"`. "drop": every Tier 2
 #'   scene fails.
-#' @param max_shift Whole-pixel shift search (pixels, each axis; default 2, at most 5; 0 = no shift estimate
-#'   and no correction). The search compares (2 `max_shift` + 1)^2 positions per scene (25 at 2, 121 at 5); a
-#'   scene several pixels off is not a local geometry error, and the zero-shift test (4 px) already rejects
-#'   most of those.
+#' @param max_shift Whole-pixel shift search (pixels, each axis; default 3, at most 5; 0 = no shift estimate
+#'   and no correction). The search compares (2 `max_shift` + 1)^2 positions per scene (49 at 3, 121 at 5); a
+#'   scene farther off is not a local geometry error (snowman's `locate_landsat()` relocates TM scenes from
+#'   more than 3 pixels), and the zero-shift test (4 px) already rejects most of those.
 #' @param min_shift,min_gain,min_shift_px An accepted scene is moved by whole pixels where its estimated shift
 #'   (parabola-refined) is at least `min_shift` pixels on an axis (rounded to whole pixels), the correlation
 #'   gains at least `min_gain` over zero shift, the estimate is inside the search range and the scene has at
@@ -58,7 +67,7 @@
 #' @export
 geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 20000, block_rows = 24, shift_px = 4,
                            ref_days = 15, untested = c("tier", "keep"), tier2 = c("test", "drop"),
-                           max_shift = 2, min_shift = 0.75, min_gain = 0.01, min_shift_px = 2000,
+                           max_shift = 3, min_shift = 0.75, min_gain = 0.01, min_shift_px = 2000,
                            apply_shifts = TRUE, memmax = 1) {
   untested <- match.arg(untested)
   tier2 <- match.arg(tier2)
@@ -72,6 +81,11 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   nr <- cube$meta$nrow
   nc <- cube$meta$ncol
   tier <- ifelse(grepl("_T2_", sc$file), "T2", ifelse(grepl("_T1_", sc$file), "T1", NA))
+  # snowman's geolocation (locate_landsat()): verified scenes need no test here to be kept; scenes it found no
+  # match for are treated as unchecked Tier 2 scenes
+  geo <- if (is.null(sc$geo_status)) rep(NA_character_, ns) else as.character(sc$geo_status)
+  geo_ok <- geo %in% c("in place", "relocated")
+  geo_nomatch <- !is.na(geo) & grepl("^no match", geo)
   # sample: blocks of block_rows contiguous rows spread over the image, all columns (whole-pixel shifts in x)
   cs <- 1L
   cols <- seq(1L, nc, by = cs)
@@ -163,9 +177,12 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   bad <- !is.na(peak) & peak < min_peak
   unt <- is.na(peak)
   t2 <- tier %in% "T2"
-  ok <- !bad & !(unt & untested == "tier" & t2) & !(tier2 == "drop" & t2)
+  unchecked <- (t2 & !geo_ok) | geo_nomatch
+  ok <- !bad & !(unt & untested == "tier" & unchecked) & !(tier2 == "drop" & t2)
   reason <- ifelse(tier2 == "drop" & t2, "Tier 2", ifelse(bad, sprintf("no zero-shift peak (%.3f; r %.2f)", peak, r),
-                   ifelse(!ok, "untested Tier 2", ifelse(unt, "untested", ""))))
+                   ifelse(!ok, ifelse(geo_nomatch, "untested, no snowman match", "untested Tier 2"),
+                          ifelse(unt, if (any(geo_ok)) ifelse(geo_ok, "untested (snowman verified)", "untested") else
+                            "untested", ""))))
   # whole-pixel shifts: only for accepted scenes whose shift is clear (>= min_shift px on an axis, a real
   # gain in correlation, not at the edge of the search)
   sx <- ifelse(abs(est_x) >= min_shift, round(est_x), 0)
@@ -174,7 +191,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   move <- ok & is.finite(gain) & gain >= min_gain & !at_edge & (sx != 0 | sy != 0)
   move[is.na(move)] <- FALSE
   sx[!move] <- 0; sy[!move] <- 0
-  out <- data.frame(layer = sc$layer, date = sc$date, sensor = sc$sensor, tier = tier, n = n, r = round(r, 3),
+  out <- data.frame(layer = sc$layer, date = sc$date, sensor = sc$sensor, tier = tier, geo_status = geo, n = n, r = round(r, 3),
                     peak = round(peak, 3), ref = is_ref, ok = ok, reason = reason,
                     shift_est_x = round(est_x, 2), shift_est_y = round(est_y, 2), shift_gain = round(gain, 4),
                     shift_x = sx, shift_y = sy)
@@ -209,6 +226,10 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   if (any(!out$ok)) {
     tb <- table(paste(out$sensor, ifelse(is.na(out$tier), "", out$tier)), ifelse(out$ok, "pass", "fail"))
     message(paste(utils::capture.output(print(tb)), collapse = "\n"))
+  }
+  if (any(!is.na(geo))) {
+    tg <- table(ifelse(is.na(geo), "not checked by snowman", geo), ifelse(out$ok, "pass", "fail"))
+    message("By snowman's geolocation status (locate_landsat()):\n", paste(utils::capture.output(print(tg)), collapse = "\n"))
   }
   invisible(out)
 }
