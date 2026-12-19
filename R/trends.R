@@ -284,7 +284,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
     }
   } else for (v in vars) terra::writeStop(outs[[v]])
-  land_tab <- landscape_trend_table(land_acc)
+  land_tab <- landscape_trend_table(land_acc, amplitude = priors$amplitude)
   tsup <- timing_support(priors, inyr)
   if (!is.null(land_tab)) {
     land_tab <- add_timing_support(land_tab, tsup, min_early_years)
@@ -827,7 +827,10 @@ add_timing_support <- function(tab, tsup, min_early) {
 }
 
 # Internal: landscape trends from the summed draws of all blocks (fit_trends(landscape = TRUE))
-landscape_trend_table <- function(acc) {
+# For amplitude-form indices (`amplitude`) the level coefficient is a nuisance held near 0 by a narrow prior;
+# its trend reaches the site through mean, median and integral, so its own row (which carries none of the
+# shared errors and would show a spuriously large z) is left out.
+landscape_trend_table <- function(acc, amplitude = character(0)) {
   if (!length(acc)) return(NULL)
   met <- c("spring_shift", "autumn_shift", "amplitude_rel", "level", "mean", "median", "peak", "amplitude",
            "peak_doy", "up_doy", "down_doy", "season_length", "integral", "integral_small")
@@ -840,7 +843,7 @@ landscape_trend_table <- function(acc) {
     se <- apply(full, 1, stats::sd)
     se_s <- apply(sens, 1, stats::sd)
     d <- data.frame(var = v, metric = met, trend = est, se = se, se_sensor = se_s, z = est / se, n = n)
-    d[n > 0, , drop = FALSE]
+    d[n > 0 & !(v %in% amplitude & met == "level"), , drop = FALSE]
   })
   out <- do.call(rbind, out)
   rownames(out) <- NULL
