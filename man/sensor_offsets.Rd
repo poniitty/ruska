@@ -21,6 +21,7 @@ sensor_offsets(
   shade = c("surface", "none"),
   periods = c("global", "none"),
   geometry = TRUE,
+  sharpness = TRUE,
   max_obs = 8e+05,
   ...
 )
@@ -77,6 +78,10 @@ from \code{\link[=geometry_check]{geometry_check()}} with shift estimates): per 
 scenes against the OLI reference (\code{\link[=geometry_vectors]{geometry_vectors()}}); the models then add the expected
 misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
 which matters at sharp edges (snowbeds, shores, treeline). No resampling.}
+
+\item{sharpness}{Estimate and correct the sensors' sharpness differences (default TRUE; \code{\link[=sensor_sharpness]{sensor_sharpness()}}):
+TM and ETM+ blur the landscape more than OLI, which shows at narrow features (verges, stream banks,
+snowbed margins) as k x Laplacian of the local pattern; the models remove it from every observation.}
 
 \item{max_obs}{Most observations read for the estimation (memory: ~2 kB each; default 8e5).}
 

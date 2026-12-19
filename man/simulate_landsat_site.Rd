@@ -11,6 +11,7 @@ simulate_landsat_site(
   sensor_gain = NULL,
   keep = NULL,
   terrain = NULL,
+  sensor_blur = NULL,
   ...
 )
 }
@@ -44,6 +45,10 @@ the terrain multiplies each band by (1 - f_d) cos(i) / sin(sun) x lit + f_d x sk
 band's diffuse share; flat ground: 1), so that any north-south difference of the fitted trends is an
 artefact of illumination, acquisition times and sensor errors. predictors/ALOSDEM.tif and the scenes'
 sun azimuths are written for the cube.}
+
+\item{sensor_blur}{Optional named list or vector (by satellite) of Gaussian point-spread widths (standard
+deviation, pixels) applied to that satellite's reflectance, e.g. \code{c(LT05 = 0.6, LE07 = 0.6, LC08 = 0.4)}, to
+test the sharpness correction (\code{\link[=sensor_sharpness]{sensor_sharpness()}}).}
 
 \item{...}{Passed to \code{\link[=simulate_s2_site]{simulate_s2_site()}} (nrow, ncol, years, revisit, drought_year, trends, seed, ...).}
 }

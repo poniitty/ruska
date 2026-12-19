@@ -232,12 +232,15 @@ landsat_qa_from_scl <- function(scl) {
 #'   band's diffuse share; flat ground: 1), so that any north-south difference of the fitted trends is an
 #'   artefact of illumination, acquisition times and sensor errors. predictors/ALOSDEM.tif and the scenes'
 #'   sun azimuths are written for the cube.
+#' @param sensor_blur Optional named list or vector (by satellite) of Gaussian point-spread widths (standard
+#'   deviation, pixels) applied to that satellite's reflectance, e.g. `c(LT05 = 0.6, LE07 = 0.6, LC08 = 0.4)`, to
+#'   test the sharpness correction ([sensor_sharpness()]).
 #' @param ... Passed to [simulate_s2_site()] (nrow, ncol, years, revisit, drought_year, trends, seed, ...).
 #' @return The truth (as [simulate_s2_site()], with the Landsat scene table and, with `terrain`, the slopes,
 #'   aspects, cos(i), cast shadows and sun angles), invisibly.
 #' @export
 simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c("LE07", "LC08"),
-                                  sensor_gain = NULL, keep = NULL, terrain = NULL, ...) {
+                                  sensor_gain = NULL, keep = NULL, terrain = NULL, sensor_blur = NULL, ...) {
   tmp <- tempfile("s2sim")
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   truth <- suppressMessages(simulate_s2_site(tmp, site_name = "s2", ...))
@@ -285,6 +288,8 @@ simulate_landsat_site <- function(base_dir, site_name = "synthetic_ls", sats = c
     for (b in names(map)) {
       refl <- (v[, b] - off) / 10000
       if (!is.null(tf)) refl <- refl * tf[[b]]
+      sb <- sensor_blur[[satid[j]]]
+      if (!is.null(sb) && sb > 0) refl <- sim_blur(refl, terra::nrow(img), terra::ncol(img), sb)
       g <- sensor_gain[[satid[j]]]
       if (!is.null(g) && b %in% names(g)) refl <- refl * g[[b]]
       if (!is.null(tr)) {
@@ -418,4 +423,31 @@ sim_terrain_factor <- function(tr, j) {
     out[[bn]] <- (1 - fd) * ci / s * lit + fd * tr$svf
   }
   out
+}
+
+# Internal: a Gaussian blur (standard deviation sigma pixels, kernel radius ceiling(3 sigma)) of an image given
+# as a vector in cell order (rows of nc), NA-aware (weights renormalised), edges by renormalisation
+sim_blur <- function(x, nr, nc, sigma) {
+  rad <- max(1, ceiling(3 * sigma))
+  kk <- stats::dnorm(-rad:rad, sd = sigma)
+  M <- matrix(x, nr, nc, byrow = TRUE)
+  W <- matrix(as.numeric(is.finite(M)), nr, nc)
+  M[!is.finite(M)] <- 0
+  sm <- function(A, along_rows) {
+    out <- matrix(0, nrow(A), ncol(A))
+    for (o in -rad:rad) {
+      if (along_rows) {
+        src <- (1:nrow(A)) + o; ok <- src >= 1 & src <= nrow(A)
+        out[ok, ] <- out[ok, ] + kk[o + rad + 1] * A[src[ok], ]
+      } else {
+        src <- (1:ncol(A)) + o; ok <- src >= 1 & src <= ncol(A)
+        out[, ok] <- out[, ok] + kk[o + rad + 1] * A[, src[ok]]
+      }
+    }
+    out
+  }
+  num <- sm(sm(M * W, TRUE), FALSE); den <- sm(sm(W, TRUE), FALSE)
+  res <- num / den
+  res[W == 0] <- NA
+  as.vector(t(res))
 }

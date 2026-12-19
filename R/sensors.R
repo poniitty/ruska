@@ -72,6 +72,9 @@
 #'   scenes against the OLI reference ([geometry_vectors()]); the models then add the expected
 #'   misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
 #'   which matters at sharp edges (snowbeds, shores, treeline). No resampling.
+#' @param sharpness Estimate and correct the sensors' sharpness differences (default TRUE; [sensor_sharpness()]):
+#'   TM and ETM+ blur the landscape more than OLI, which shows at narrow features (verges, stream banks,
+#'   snowbed margins) as k x Laplacian of the local pattern; the models remove it from every observation.
 #' @param max_obs Most observations read for the estimation (memory: ~2 kB each; default 8e5).
 #' @param pair_days,min_pairs Largest days between the scenes of a pair (default 3) and fewest pairs per
 #'   sensor combination (default 8).
@@ -85,7 +88,7 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
                            pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = NULL,
                            shade = c("surface", "none"), periods = c("global", "none"), geometry = TRUE,
-                           max_obs = 8e5, ...) {
+                           sharpness = TRUE, max_obs = 8e5, ...) {
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   shade <- match.arg(shade)
@@ -160,6 +163,12 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   }
   so$terrain_terms <- terrain_terms
   saveRDS(so, file.path(cube$dir, "sensors.rds"))
+  # sensor sharpness (TM / ETM+ blur relative to OLI): estimated on the harmonised departures just saved
+  if (isTRUE(sharpness) && file.exists(file.path(cube$dir, "baseline.tif"))) {
+    sh <- tryCatch(sensor_sharpness(cube, vars = dd$vars), error = function(e) {
+      message("Sensor sharpness not estimated: ", conditionMessage(e)); NULL })
+    if (!is.null(sh)) so$sharp <- sh
+  }
   far <- if (is.null(so$coef$prior_z)) NULL else so$coef[is.finite(so$coef$prior_z) & abs(so$coef$prior_z) > 2.5, , drop = FALSE]
   if (length(far) && nrow(far)) {
     message("Local pair offsets far from the global prior (|z| > 2.5): ",
@@ -615,6 +624,12 @@ print.ruska_sensors <- function(x, ...) {
   il <- x$illum
   il[-1] <- lapply(il[-1], round, 4)
   print(il, row.names = FALSE)
+  if (!is.null(x$sharp) && nrow(x$sharp)) {
+    cat("Sharpness vs", x$reference, "(k per unit Laplacian of the baseline; TM through ETM+)\n")
+    sh <- x$sharp[c("var", "sensor", "k", "k_se", "k_data", "k_data_se", "groups", "source")]
+    sh[c("k", "k_se", "k_data", "k_data_se")] <- lapply(sh[c("k", "k_se", "k_data", "k_data_se")], round, 4)
+    print(sh, row.names = FALSE)
+  }
   invisible(x)
 }
 
