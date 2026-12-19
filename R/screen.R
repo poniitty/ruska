@@ -648,7 +648,7 @@ box_sum3 <- function(a, r, rows = NULL) {
 #'   clusters group pixels that share timing behaviour rather than greenness. For long-term trends the
 #'   clusters carry the year-to-year anomalies only (see [fit_trends()]); shape and terrain describe those
 #'   (snow regime, exposure) better than the greenness level.
-#' @param terrain Add elevation, slope and northness (from snowman's predictors/ALOSDEM.tif) as features
+#' @param terrain Add elevation, slope and northness (from snowman's DEM, [site_dem()]) as features
 #'   (default FALSE); together they weigh as much as one curve.
 #' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the cube
 #'   directory (the centres and the grid of days in `clusters.rds`).

@@ -69,7 +69,7 @@ arrives; the package then picks the tables up on reinstall.
 `inst/scripts/run_landsat_trends.R`, section by section.
 
 **B0. Imagery (snowman).** `extract_landsat()` (1984-2026, all months, LT04/LT05/LE07/LC08/LC09),
-`calc_predictors()` (ALOSDEM for the terrain), `classify_landsat()` (cloud, snow, water probabilities).
+`calc_predictors()` (COPDEM, Copernicus GLO-30, for the terrain), `classify_landsat()` (cloud, snow, water probabilities).
 
 **B1. Cube and screening.** `build_cube()` (Landsat bands under Sentinel-2 names and scale, QA as
 SCL-like classes), `screen_cube()` (robust seasonal baseline per pixel, transient contamination tests in

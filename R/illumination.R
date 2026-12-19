@@ -8,21 +8,29 @@
 #' Terrain layers of a cube (slope and aspect)
 #'
 #' Computes slope and aspect (radians) on the cube grid from a DEM and writes them as terrain.tif in the
-#' cube directory. By default the DEM is snowman's `predictors/ALOSDEM.tif` of the site.
+#' cube directory. By default the DEM is snowman's DEM of the site ([site_dem()]: `predictors/COPDEM.tif`,
+#' Copernicus GLO-30, or `predictors/ALOSDEM.tif` of older snowman versions). terrain.tif is recomputed when
+#' the DEM file is newer than it (e.g. a site moved from ALOS to Copernicus); the illumination terms of the
+#' harmonisation then change, so rerun [sensor_offsets()] and the later steps.
 #'
 #' @param cube A cube (see [open_cube()]) or its directory.
-#' @param dem DEM file or SpatRaster (default the site's predictors/ALOSDEM.tif).
+#' @param dem DEM file or SpatRaster (default [site_dem()]).
 #' @param force Recompute when terrain.tif exists.
 #' @return The terrain.tif file name (invisibly), or NULL when no DEM was found.
 #' @export
 terrain_layers <- function(cube, dem = NULL, force = FALSE) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "terrain.tif")
-  if (file.exists(f) && !force) return(invisible(f))
   if (is.null(dem)) {
-    dem <- file.path(cube$meta$base_dir, cube$meta$site_name, "predictors", "ALOSDEM.tif")
-    if (is.null(cube$meta$base_dir) || !file.exists(dem)) return(invisible(NULL))
+    dem <- site_dem(cube)
+    if (is.null(dem)) return(invisible(if (file.exists(f)) f else NULL))
+    if (file.exists(f) && !force && file.mtime(dem) > file.mtime(f)) {
+      message("terrain.tif is older than ", basename(dem), ": recomputed from it; rerun sensor_offsets() and the ",
+              "later steps so that the illumination terms use the new terrain")
+      force <- TRUE
+    }
   }
+  if (file.exists(f) && !force) return(invisible(f))
   if (is.character(dem)) dem <- terra::rast(dem)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
   if (!terra::compareGeom(dem, tmpl, stopOnError = FALSE)) {
@@ -46,12 +54,29 @@ terrain_layers <- function(cube, dem = NULL, force = FALSE) {
   invisible(f)
 }
 
+#' The DEM of a cube's site
+#'
+#' snowman's DEM in the site's predictors folder: `COPDEM.tif` (Copernicus GLO-30, snowman from December 2026)
+#' when it exists, else `ALOSDEM.tif` (ALOS World 3D, earlier snowman versions).
+#'
+#' @param cube A cube (see [open_cube()]) or its directory.
+#' @return The file name, or NULL when the site has neither.
+#' @export
+site_dem <- function(cube) {
+  cube <- open_cube(cube)
+  if (is.null(cube$meta$base_dir) || is.null(cube$meta$site_name)) return(NULL)
+  pd <- file.path(cube$meta$base_dir, cube$meta$site_name, "predictors")
+  for (f in file.path(pd, c("COPDEM.tif", "ALOSDEM.tif"))) if (file.exists(f)) return(f)
+  NULL
+}
+
 # Internal: terrain features of every cell (matrix: elevation in m, slope in radians, northness = sin(slope)
 # x cos(aspect)) from snowman's DEM, for the clusters; NULL without a DEM
 terrain_features <- function(cube, dem = NULL) {
   if (is.null(terrain_layers(cube, dem = dem))) return(NULL)
   tv <- terra::values(terra::rast(file.path(cube$dir, "terrain.tif")))
-  if (is.null(dem)) dem <- file.path(cube$meta$base_dir, cube$meta$site_name, "predictors", "ALOSDEM.tif")
+  if (is.null(dem)) dem <- site_dem(cube)
+  if (is.null(dem)) return(NULL)
   if (is.character(dem)) dem <- terra::rast(dem)
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
   el <- if (terra::compareGeom(dem, tmpl, stopOnError = FALSE)) dem else terra::project(dem, tmpl, method = "bilinear")

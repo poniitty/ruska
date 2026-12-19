@@ -31,7 +31,7 @@ aspect_diagnostics <- function(cube, var = "ndvi", n_rows = 75, min_slope = 20, 
   so <- sensor_table(cube)
   tf <- file.path(cube$dir, "terrain.tif")
   if (!file.exists(tf)) terrain_layers(cube)
-  if (!file.exists(tf)) stop("No terrain (terrain.tif / predictors/ALOSDEM.tif)", call. = FALSE)
+  if (!file.exists(tf)) stop("No terrain (terrain.tif / predictors/COPDEM.tif or ALOSDEM.tif)", call. = FALSE)
   sd <- sensor_data(cube, vars = var, n_rows = n_rows, illumination = TRUE)
   d <- sd$d
   y <- d[[var]]

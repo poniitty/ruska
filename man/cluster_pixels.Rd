@@ -47,7 +47,7 @@ clusters group pixels that share timing behaviour rather than greenness. For lon
 clusters carry the year-to-year anomalies only (see \code{\link[=fit_trends]{fit_trends()}}); shape and terrain describe those
 (snow regime, exposure) better than the greenness level.}
 
-\item{terrain}{Add elevation, slope and northness (from snowman's predictors/ALOSDEM.tif) as features
+\item{terrain}{Add elevation, slope and northness (from snowman's DEM, \code{\link[=site_dem]{site_dem()}}) as features
 (default FALSE); together they weigh as much as one curve.}
 
 \item{min_share}{Clusters holding a smaller share of the clustered pixels are merged into their nearest

@@ -43,7 +43,7 @@ satellite, reflectance step, e.g. list(LT05 = 0.003): the coarse radiometry of T
 default TRUE). The surface reflectance of the Sentinel-2 site (its trends) is the same on every slope;
 the terrain multiplies each band by (1 - f_d) cos(i) / sin(sun) x lit + f_d x sky view (f_d the
 band's diffuse share; flat ground: 1), so that any north-south difference of the fitted trends is an
-artefact of illumination, acquisition times and sensor errors. predictors/ALOSDEM.tif and the scenes'
+artefact of illumination, acquisition times and sensor errors. predictors/COPDEM.tif and the scenes'
 sun azimuths are written for the cube.}
 
 \item{sensor_blur}{Optional named list or vector (by satellite) of Gaussian point-spread widths (standard

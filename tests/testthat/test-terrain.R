@@ -9,7 +9,7 @@ test_that("the terrain simulator darkens shaded slopes, leaves flat ground alone
   pole <- sin(te$slope) * cos(te$aspect)
   expect_lt(stats::median(te$ci[pole > 0.3, ]), stats::median(te$ci[pole < -0.3, ]))
   expect_gt(mean(te$shadow[pole > 0.3, ]), mean(te$shadow[pole < -0.3, ]))
-  expect_true(file.exists(file.path(b, "synthetic_ls", "predictors", "ALOSDEM.tif")))
+  expect_true(file.exists(file.path(b, "synthetic_ls", "predictors", "COPDEM.tif")))
   lss <- utils::read.csv(file.path(b, "synthetic_ls", "imagery", "lss_final.csv"))
   expect_true(all(is.finite(lss$SUN_AZIMUTH)))
   # the factor is 1 on flat ground
@@ -22,6 +22,15 @@ test_that("the terrain simulator darkens shaded slopes, leaves flat ground alone
   suppressMessages(cluster_pixels(cb, n_clusters = 2, min_kept = 5))
   suppressMessages(sensor_offsets(cb, vars = "ndvi", priors = sensor_priors(source = "literature")))
   expect_true(file.exists(file.path(cb$dir, "terrain.tif")))
+  # site_dem(): COPDEM.tif first, ALOSDEM.tif of older snowman versions as the fallback; a newer DEM file
+  # makes terrain_layers() recompute terrain.tif
+  pd <- file.path(b, "synthetic_ls", "predictors")
+  expect_equal(basename(site_dem(cb)), "COPDEM.tif")
+  file.rename(file.path(pd, "COPDEM.tif"), file.path(pd, "ALOSDEM.tif"))
+  expect_equal(basename(site_dem(cb)), "ALOSDEM.tif")
+  file.copy(file.path(pd, "ALOSDEM.tif"), file.path(pd, "COPDEM.tif"))
+  Sys.setFileTime(file.path(pd, "COPDEM.tif"), Sys.time() + 60)
+  expect_message(terrain_layers(cb), "older than COPDEM.tif")
   ad <- suppressMessages(aspect_diagnostics(cb, n_rows = 12, min_slope = 15))
   expect_s3_class(ad, "ruska_aspect_diagnostics")
   expect_true(all(c("contrast", "sensor", "part", "mean") %in% names(ad$eras)))

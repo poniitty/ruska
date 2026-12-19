@@ -45,7 +45,7 @@
 #'   mid-summer (full canopy) and the air-mass terms predicted that wrongly; see [sensor_robustness()].
 #' @param illumination Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 #'   found, see [terrain_layers()]).
-#' @param dem DEM for [terrain_layers()] (default the site's predictors/ALOSDEM.tif).
+#' @param dem DEM for [terrain_layers()] (default [site_dem()]: predictors/COPDEM.tif, else ALOSDEM.tif).
 #' @param ... Passed to the estimation: `group` ("pixel", default: sensors compared within the same pixel,
 #'   season-year and 20-day window; "cluster": within the same cluster), `offset_source` ("auto", default: from
 #'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (3) season-years with

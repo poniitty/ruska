@@ -51,7 +51,7 @@ mid-summer (full canopy) and the air-mass terms predicted that wrongly; see \cod
 \item{illumination}{Estimate the illumination terms (default TRUE; terrain terms only where a DEM is
 found, see \code{\link[=terrain_layers]{terrain_layers()}}).}
 
-\item{dem}{DEM for \code{\link[=terrain_layers]{terrain_layers()}} (default the site's predictors/ALOSDEM.tif).}
+\item{dem}{DEM for \code{\link[=terrain_layers]{terrain_layers()}} (default \code{\link[=site_dem]{site_dem()}}: predictors/COPDEM.tif, else ALOSDEM.tif).}
 
 \item{pairs}{"auto" (default): where near-simultaneous scene pairs of two sensors (within \code{pair_days},
 at least \code{min_pairs} pairs per sensor combination) tie a sensor to the reference, its offset function
