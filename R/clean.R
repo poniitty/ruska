@@ -93,7 +93,7 @@ clean_ruska <- function(cube, what = "intermediate", dry_run = TRUE, force = FAL
   }
   if ("predictors" %in% what) {
     if (identical(cube$meta$platform, "landsat") && !file.exists(fp("terrain.tif")) && !force)
-      stop("terrain.tif is made from predictors/ALOSDEM.tif: run sensor_offsets() (or terrain_layers()) first ",
+      stop("terrain.tif is made from the DEM in predictors (COPDEM.tif / ALOSDEM.tif): run sensor_offsets() (or terrain_layers()) first ",
            "(or force = TRUE)", call. = FALSE)
     parts$predictors <- file.path(site_dir, "predictors")
   }

@@ -9,7 +9,7 @@ terrain_layers(cube, dem = NULL, force = FALSE)
 \arguments{
 \item{cube}{A cube (see \code{\link[=open_cube]{open_cube()}}) or its directory.}
 
-\item{dem}{DEM file or SpatRaster (default the site's predictors/ALOSDEM.tif).}
+\item{dem}{DEM file or SpatRaster (default \code{\link[=site_dem]{site_dem()}}).}
 
 \item{force}{Recompute when terrain.tif exists.}
 }
@@ -18,5 +18,8 @@ The terrain.tif file name (invisibly), or NULL when no DEM was found.
 }
 \description{
 Computes slope and aspect (radians) on the cube grid from a DEM and writes them as terrain.tif in the
-cube directory. By default the DEM is snowman's \code{predictors/ALOSDEM.tif} of the site.
+cube directory. By default the DEM is snowman's DEM of the site (\code{\link[=site_dem]{site_dem()}}: \code{predictors/COPDEM.tif},
+Copernicus GLO-30, or \code{predictors/ALOSDEM.tif} of older snowman versions). terrain.tif is recomputed when
+the DEM file is newer than it (e.g. a site moved from ALOS to Copernicus); the illumination terms of the
+harmonisation then change, so rerun \code{\link[=sensor_offsets]{sensor_offsets()}} and the later steps.
 }

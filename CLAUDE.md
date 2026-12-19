@@ -1947,3 +1947,9 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   - Roadside: the Sen edge greening is mostly sharpness (OLI - ETM+ verge contrast +0.042 +- 0.006 in the same years);
     the road dip deepened from -0.13 (1985-97) to -0.22..-0.25 from 2000 (TM in 2004-11 as ETM+: a real change).
   - Not yet: sharpness uncertainty in the trend SEs (k SE ~0.001-0.004, small); a global prior from the pair set.
+- Copernicus DEM (2026-12-19; snowman and kinos moved from ALOS World 3D to Copernicus GLO-30: predictors/COPDEM.tif,
+  ALOSDEM.tif still read by snowman when COPDEM.tif is missing): `site_dem(cube)` returns COPDEM.tif, else ALOSDEM.tif;
+  used by `terrain_layers()` (slope / aspect for the illumination terms: cos i, dcosi, ddark, shade surface lookup,
+  deep-shade weights) and `terrain_features()` (cluster_pixels(terrain = TRUE)). terrain_layers() recomputes terrain.tif
+  when the DEM file is newer than it (message: rerun sensor_offsets() and the later steps); sensor_offsets() calls it
+  through sensor_data(). simulate_landsat_site(terrain = ) writes COPDEM.tif; pair_extract.R prefers COPDEM.tif.

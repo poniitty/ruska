@@ -25,7 +25,7 @@ n_clusters <- 8
 #                 sats = c("LT04", "LT05", "LE07", "LC08", "LC09"), minclouds = 80,
 #                 base_landsat_dir = base_dir, workers = workers)
 # image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)
-# calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir)   # ALOSDEM.tif for the terrain
+# calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir)   # COPDEM.tif for the terrain
 # classify_landsat(image_df, site_name = site, base_landsat_dir = base_dir, workers = workers)
 
 # ---- 1. Cube, screening, terrain, classes and clusters ----------------------------------------------
@@ -35,7 +35,7 @@ n_clusters <- 8
 
 cube <- build_cube(site, base_dir, classification = "auto", workers = workers, memmax = memmax)
 screen_cube(cube, workers = workers, memmax = memmax)
-terrain_layers(cube)                                   # slope / aspect from predictors/ALOSDEM.tif
+terrain_layers(cube)                                   # slope / aspect from predictors/COPDEM.tif
 cluster_pixels(cube, n_clusters = n_clusters)          # greenness-curve clusters (features = "shape" for
                                                        # shape + terrain clusters; see CLAUDE.md)
 
