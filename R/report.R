@@ -109,8 +109,13 @@ site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", scre
   }
 
   if (has("water.tif")) {
-    wm <- terra::global(terra::rast(ruska_file(cube, "water.tif"), lyrs = 2), "mean", na.rm = TRUE)[1, 1]
+    wr <- terra::rast(ruska_file(cube, "water.tif"))
+    wm <- terra::global(wr[[2]], "mean", na.rm = TRUE)[1, 1]
     out$site$water_share <- round(wm, 3)
+    if (terra::nlyr(wr) >= 4) {
+      out$site$built_share <- round(terra::global(wr[[3]], "mean", na.rm = TRUE)[1, 1], 3)
+      out$site$field_share <- round(terra::global(wr[[4]], "mean", na.rm = TRUE)[1, 1], 3)
+    }
   }
 
   # --- clusters ------------------------------------------------------------------------------------
@@ -437,7 +442,8 @@ print.ruska_report <- function(x, ...) {
         s$window_doy[1], "-", s$window_doy[2], "\n")
   }
   if (!is.null(x$site$water_share) && x$site$water_share > 0) {
-    cat("  water pixels and shore mixels left out: ", round(100 * x$site$water_share, 1), " % of the pixels\n", sep = "")
+    cat("  masked (water and shore mixels", if (!is.null(x$site$built_share)) ", built-up land and fields with a ring", "): ",
+        round(100 * x$site$water_share, 1), " % of the pixels\n", sep = "")
   }
   if (!is.null(x$screening)) {
     cat("  screening: ", round(100 * x$screening[["pass_masks"]]), " % of pixel-dates pass the masks, of which ",

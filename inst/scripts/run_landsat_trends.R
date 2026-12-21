@@ -39,7 +39,9 @@ n_clusters <- 8
 # ---- 1. Cube, screening, terrain, classes and clusters ----------------------------------------------
 # Landsat bands are stored under the nearest Sentinel-2 names on the Sentinel-2 scale; QA_PIXEL / QA_RADSAT
 # become SCL-like classes. Screening is centred per sensor (sensor_centre), so that the sensors' level
-# differences do not decide which observations are flagged.
+# differences do not decide which observations are flagged. Water, built-up land and fields (ESA WorldCover
+# 50 / 40) with a 1-px ring are masked from here on (screen_cube(mask_built, mask_fields, landcover_buffer));
+# on an existing screening screen_cube() renews only the mask (then rerun cluster_pixels() and the rest).
 
 # build_cube() carries snowman's geolocation status (geo_status) and rebuilds when locate_landsat() has
 # relocated scenes; its geometry_check() is the fine-tuning on the snow-free pixels (up to 3 px, sub-pixel vectors)
@@ -126,7 +128,24 @@ rd$summary
 rc <- rast(ruska_file(cube, "relchange_ndvi.tif"))
 plot(rc[[c("change_total", "change_total_z", "break_year", "episode_year")]])
 
-# ---- 7. Summary and clean-up ---------------------------------------------------------------------------
+# ---- 7. Where greening happens: treeline and environmental drivers ------------------------------------
+# site_predictors(): topography (elevation, slope, aspect at pixel and hillside scale, topographic position,
+# wetness index, solar radiation), distance to streams and water, land cover and tree cover around, snow
+# (snowman's snow_variables.tif) and kinos' snow trends where they exist, elevation above the treeline:
+# results/predictors.tif. find_treeline(): the elevational treeline as in kinos (summary/treeline.csv).
+# treeline_greening(): greening profile across the treeline (25 m bands, spatial block bootstrap) and tests
+# (tundra above vs forest below, near zones, ecotone hump, peak elevation). greening_drivers(): a GAM per
+# response with precision weights (trend SEs), a broad location smooth and spatial block CV; importance,
+# response shapes, fit (summary/drivers/, figures). The same for typical values: response = "typical".
+
+site_predictors(cube)
+tl <- find_treeline(cube)
+tg <- treeline_greening(cube, vars = c("ndvi", "nirv"))
+gd <- greening_drivers(cube, vars = "ndvi")                       # trends (per decade)
+gt <- greening_drivers(cube, response = "typical", vars = "ndvi")  # typical values (predictors for SDMs)
+# Own layers (grazing, geology, soil ...): greening_drivers(cube, extra = list(grazing = "grazing.tif"))
+
+# ---- 8. Summary and clean-up ---------------------------------------------------------------------------
 # The report again, now with every product in place: it (re)writes summary/ (site.csv, years.csv,
 # landscape_trends.csv, sensor_offsets.csv, figures, provenance). Over many sites:
 #   s <- collect_summaries(Sys.glob(file.path(base_dir, "*", "ruska", "summary")), c("site", "landscape_trends"))

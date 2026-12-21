@@ -4,7 +4,15 @@
 \alias{water_mask}
 \title{Water pixels}
 \usage{
-water_mask(cube, water_max = 0.5, buffer = 1, max_cells = 20000)
+water_mask(
+  cube,
+  water_max = 0.5,
+  buffer = 1,
+  mask_built = TRUE,
+  mask_fields = TRUE,
+  landcover_buffer = 1,
+  max_cells = 20000
+)
 }
 \arguments{
 \item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory.}
@@ -12,6 +20,13 @@ water_mask(cube, water_max = 0.5, buffer = 1, max_cells = 20000)
 \item{water_max}{Share of clear observations classed as water from which a pixel is water (default 0.5).}
 
 \item{buffer}{Shore pixels left out around water pixels, in pixels (default 1).}
+
+\item{mask_built, mask_fields}{Also leave out built-up land (ESA WorldCover class 50: buildings, roads,
+quarries) and fields (class 40, cropland), from snowman's \code{predictors/ESALC.tif} (default TRUE): their
+change is not that of the vegetation.}
+
+\item{landcover_buffer}{Ring of pixels around built-up land and fields that is left out too (default 1:
+mixed pixels).}
 
 \item{max_cells}{Pixels read at a time (default 20000).}
 }

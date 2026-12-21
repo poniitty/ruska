@@ -109,6 +109,15 @@ incl. sensor-offset uncertainty). Outputs `results/trend_<index>.tif`, `results/
 **B6. Report per landscape.** Median trends and shares with |z| > 2 per index and metric, the correction
 (prior version, offsets, sources, prior_z), sensitivity differences, diagnostics flags.
 
+**B8. Where greening happens (2026-12-21).** `site_predictors(cube)` (results/predictors.tif: topography,
+wetness index, solar radiation, distance to streams and water, land cover and tree cover around, snowman's snow
+variables, kinos' snow trends where kinos ran in the same site folder, elevation above the treeline);
+`find_treeline(cube)` (kinos' model, tilt only on sites >= 10 km across); `treeline_greening(cube)` (profile across
+the treeline, block-bootstrap tests: tundra vs forest, near zones, ecotone hump, peak elevation);
+`greening_drivers(cube)` (GAM per response, precision weights from the trend SEs, broad location smooth, spatial
+block CV, importance, response shapes; `response = "typical"` for typical values). Over sites:
+`collect_summaries(..., c("treeline_tests_trend", "drivers/drivers_trend_importance"))`.
+
 **B7. What is kept (2026-12-21).** Per site, three folders under `<base>/<site>/ruska/` (`?ruska_dirs`):
 
 | Folder | Holds | Kept? |

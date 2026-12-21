@@ -88,6 +88,8 @@ signature_codes <- c(11L, 12L, 15L)
 #' @param passes Passes of the transient tests (default 2): flagged observations are left out of the
 #'   neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide
 #'   itself. 1 gives the single pass of earlier versions.
+#' @param mask_built,mask_fields,landcover_buffer Leave out built-up land and fields (ESA WorldCover) with a
+#'   ring of pixels around them; see [water_mask()].
 #' @param water_max,water_buffer Water pixels: pixels classed as water in at least `water_max` of their
 #'   clear snow-free observations, and the pixels within `water_buffer` pixels of them (shore mixels),
 #'   are left out of all later stages (see [water_mask()]).
@@ -101,7 +103,7 @@ signature_codes <- c(11L, 12L, 15L)
 screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
                         snow_edge = 3, scene_max_flag = 0.5, scene_blue = 1, qa_args = list(), water_max = 0.5,
-                        water_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, sensor_centre = TRUE, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
+                        water_buffer = 1, mask_built = TRUE, mask_fields = TRUE, landcover_buffer = 1, passes = 2, keep_steps = TRUE, step_window = 30, sensor_centre = TRUE, memmax = 2, max_cells = NULL, workers = 1, force = FALSE) {
   cube <- open_cube(cube)
   sf <- file.path(cube$dir, "screen.rds")
   if (!force && file.exists(sf)) {
@@ -109,6 +111,19 @@ screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 
     # screening of the old table would keep rejected scenes and describe unshifted pixels
     if (file.mtime(file.path(cube$dir, "scenes.csv")) <= file.mtime(sf)) {
       message("Screening exists (force = TRUE screens again): ", cube$dir)
+      # masks made before built-up land and fields were masked (or with other mask settings): only the mask
+      # is made again (seconds); the codes cache and every later step then see the new mask
+      wf <- ruska_file(cube, "water.tif")
+      old <- readRDS(sf)
+      same <- identical(old$mask_built, mask_built) && identical(old$mask_fields, mask_fields) &&
+        identical(old$landcover_buffer, landcover_buffer)
+      if (!file.exists(wf) || terra::nlyr(terra::rast(wf)) < 4 || !same) {
+        water_mask(cube, water_max = water_max, buffer = water_buffer, mask_built = mask_built,
+                   mask_fields = mask_fields, landcover_buffer = landcover_buffer)
+        old[c("mask_built", "mask_fields", "landcover_buffer")] <- list(mask_built, mask_fields, landcover_buffer)
+        saveRDS(old, sf)
+        message("Mask renewed: rerun cluster_pixels() and the later steps")
+      }
       return(invisible(cube))
     }
     message("The cube's scenes changed after the screening: screening again")
@@ -121,7 +136,8 @@ screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 
   settings <- list(indices = indices, fit_vars = fit_vars, k = k, lambda = lambda, kappa = kappa, window = window,
                    k_bright = k_bright, k_dark = k_dark, k_other = k_other,
                    uncertain_factor = uncertain_factor, min_blue = min_blue, snow_edge = snow_edge,
-                   scene_max_flag = scene_max_flag,
+                   scene_max_flag = scene_max_flag, mask_built = mask_built, mask_fields = mask_fields,
+                   landcover_buffer = landcover_buffer,
                    scene_blue = scene_blue, qa_args = qa_args, period = 365.25, passes = passes,
                    keep_steps = keep_steps, step_window = step_window, sensor_centre = sensor_centre)
 
@@ -188,7 +204,8 @@ screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 
   sc$scene_flag <- enough & ((!is.na(sc$flag_share) & sc$flag_share > scene_max_flag) |
                                (!is.na(sc$mean_tblue) & sc$mean_tblue > scene_blue))
   utils::write.csv(sc, file.path(cube$dir, "screen_scenes.csv"), row.names = FALSE)
-  water_mask(cube, water_max = water_max, buffer = water_buffer)
+  water_mask(cube, water_max = water_max, buffer = water_buffer, mask_built = mask_built, mask_fields = mask_fields,
+             landcover_buffer = landcover_buffer)
   saveRDS(c(settings, list(created = Sys.time())), file.path(cube$dir, "screen.rds"))
   message("Screening written: ", ns, " scenes")
   invisible(cube)
@@ -526,12 +543,18 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
 #'
 #' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
 #' @param water_max Share of clear observations classed as water from which a pixel is water (default 0.5).
+#' @param mask_built,mask_fields Also leave out built-up land (ESA WorldCover class 50: buildings, roads,
+#'   quarries) and fields (class 40, cropland), from snowman's `predictors/ESALC.tif` (default TRUE): their
+#'   change is not that of the vegetation.
+#' @param landcover_buffer Ring of pixels around built-up land and fields that is left out too (default 1:
+#'   mixed pixels).
 #' @param buffer Shore pixels left out around water pixels, in pixels (default 1).
 #' @param max_cells Pixels read at a time (default 20000).
 #' @return A two-layer SpatRaster (`water_share`, `water_mask`), also written to `water.tif` in the
 #'   results folder ([ruska_dirs()]).
 #' @export
-water_mask <- function(cube, water_max = 0.5, buffer = 1, max_cells = 20000) {
+water_mask <- function(cube, water_max = 0.5, buffer = 1, mask_built = TRUE, mask_fields = TRUE,
+                       landcover_buffer = 1, max_cells = 20000) {
   cube <- open_cube(cube)
   d <- cube$dir
   scl <- terra::rast(file.path(d, "SCL.tif"))
@@ -550,31 +573,66 @@ water_mask <- function(cube, water_max = 0.5, buffer = 1, max_cells = 20000) {
     cells <- blocks$first_cell[b] + seq_len(blocks$ncells[b]) - 1
     share[cells] <- rowSums(wat) / pmax(rowSums(valid), 1)
   }
-  out <- terra::rast(scl, nlyrs = 2)
-  names(out) <- c("water_share", "water_mask")
-  m <- matrix(share >= water_max, cube$meta$nrow, cube$meta$ncol, byrow = TRUE)
-  if (buffer > 0 && any(m)) {
-    # grow the mask by `buffer` pixels (queen neighbourhood)
-    g <- m
-    for (i in seq_len(buffer)) {
-      h <- g
-      nr <- nrow(g); nc <- ncol(g)
-      h[-1, ] <- h[-1, ] | g[-nr, ]
-      h[-nr, ] <- h[-nr, ] | g[-1, ]
-      h2 <- h
-      h2[, -1] <- h2[, -1] | h[, -nc]
-      h2[, -nc] <- h2[, -nc] | h[, -1]
-      g <- h2
-    }
-    m <- g
+  out <- terra::rast(scl, nlyrs = 4)
+  names(out) <- c("water_share", "water_mask", "built_mask", "field_mask")
+  nr <- cube$meta$nrow; nc <- cube$meta$ncol
+  mw <- grow_mask(matrix(share >= water_max, nr, nc, byrow = TRUE), buffer)
+  # built-up land and fields (ESA WorldCover 50 and 40, snowman's predictors/ESALC.tif) with a ring of
+  # `landcover_buffer` pixels: roads, buildings, gravel pits and cultivated land change for other reasons
+  # than the vegetation, and their edges are mixed pixels
+  lc <- if (mask_built || mask_fields) landcover_codes(cube) else NULL
+  mb <- mf <- matrix(FALSE, nr, nc)
+  if (!is.null(lc)) {
+    L <- matrix(lc, nr, nc, byrow = TRUE)
+    if (mask_built) mb <- grow_mask(!is.na(L) & L == 50, landcover_buffer)
+    if (mask_fields) mf <- grow_mask(!is.na(L) & L == 40, landcover_buffer)
+  } else if (mask_built || mask_fields) {
+    message("No ESA WorldCover land cover (predictors/ESALC.tif): built-up land and fields are not masked")
   }
-  terra::values(out) <- cbind(share, as.vector(t(m)) * 1)
+  m <- mw | mb | mf
+  terra::values(out) <- cbind(share, as.vector(t(m)) * 1, as.vector(t(mb)) * 1, as.vector(t(mf)) * 1)
   wf <- out_path(cube, "water.tif")
   terra::writeRaster(out, wf, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
-  n <- sum(m)
-  message("Water: ", sum(share >= water_max), " water pixels and ", n - sum(share >= water_max),
-          " shore pixels left out (", round(100 * n / length(share), 1), " % of the pixels)")
+  n <- length(share)
+  message(sprintf("Masked: water %d px and shores %d px%s%s; %.1f %% of the pixels left out", sum(share >= water_max),
+                  sum(mw) - sum(share >= water_max),
+                  if (mask_built && !is.null(lc)) sprintf(", built-up land %d px (with a %d-px ring)", sum(mb & !mw), landcover_buffer) else "",
+                  if (mask_fields && !is.null(lc)) sprintf(", fields %d px", sum(mf & !mw & !mb)) else "", 100 * sum(m) / n))
   invisible(terra::rast(wf))
+}
+
+# Internal: grow a logical matrix by `buffer` pixels (queen neighbourhood)
+grow_mask <- function(m, buffer = 1) {
+  if (buffer <= 0 || !any(m)) return(m)
+  nr <- nrow(m); nc <- ncol(m)
+  for (i in seq_len(buffer)) {
+    h <- m
+    if (nr > 1) {
+      h[-1, ] <- h[-1, ] | m[-nr, ]
+      h[-nr, ] <- h[-nr, ] | m[-1, ]
+    }
+    h2 <- h
+    if (nc > 1) {
+      h2[, -1] <- h2[, -1] | h[, -nc]
+      h2[, -nc] <- h2[, -nc] | h[, -1]
+    }
+    m <- h2
+  }
+  m
+}
+
+# Internal: ESA WorldCover codes (10 tree, 20 shrub, 30 grass, 40 cropland, 50 built-up, 60 bare, 70 snow
+# and ice, 80 water, 90 herbaceous wetland, 95 mangroves, 100 moss and lichen) on the cube grid, in cell
+# order, from snowman's predictors/ESALC.tif; NULL without it
+landcover_codes <- function(cube) {
+  f <- file.path(cube$meta$base_dir, cube$meta$site_name, "predictors", "ESALC.tif")
+  if (!file.exists(f)) return(NULL)
+  r <- terra::rast(f)[[1]]
+  tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
+  if (!terra::compareGeom(r, tmpl, stopOnError = FALSE)) r <- terra::project(r, tmpl, method = "near")
+  v <- terra::values(r, mat = FALSE)
+  v[!is.na(v) & v < 10] <- v[!is.na(v) & v < 10] * 10      # a layer stored as code / 10 (snow_variables.tif)
+  v
 }
 
 # Internal: water mask (TRUE = left out) of whole rows of the cube, NULL without water.tif
