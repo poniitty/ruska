@@ -13,7 +13,7 @@ greening_drivers(
   extra = NULL,
   n = 30000,
   k = 6,
-  spatial = TRUE,
+  spatial = FALSE,
   k_spatial = NULL,
   block_m = 1000,
   folds = 5,
@@ -47,7 +47,9 @@ the ones before them already describe are left out (\code{\link[=screen_predicto
 
 \item{k}{Basis size of each smooth.}
 
-\item{spatial}{Add the location smooth s(easting, northing).}
+\item{spatial}{Add the location smooth s(easting, northing) (default FALSE: in spatial block
+cross-validation it lowered the skill at Kilpisjarvi, and it takes over the predictors' broad patterns;
+the CV still reports the location smooth alone, so its share can be judged).}
 
 \item{k_spatial}{Basis size of the location smooth (default: about one per 4 km2 of the site, 10-60, so
 that it takes up broad patterns, not the local ones that the predictors describe).}
@@ -75,7 +77,7 @@ Post-hoc models of per-pixel greening (trends of \code{\link[=fit_trends]{fit_tr
 change, Sen slopes) against the environment of each pixel (\code{\link[=site_predictors]{site_predictors()}}; the default set
 \code{\link[=default_driver_predictors]{default_driver_predictors()}} has one predictor per aspect: elevation, distance to the treeline (log)
 where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
-distances to streams and water (log), snow-cover duration, tree cover around, land cover, the snow trend
+distance to water (log), snow-cover duration, tree cover around, land cover, the snow trend
 for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
 them already describe are left out first (\code{\link[=screen_predictors]{screen_predictors()}}), so that every effect in the model can
 be estimated from variation of its own. One generalised additive model per response (mgcv::bam):

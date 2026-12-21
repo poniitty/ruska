@@ -11,8 +11,8 @@
 #'   smoothed over `hill_m`), `tpi_small`, `tpi_large` (elevation minus the mean within `tpi_m` metres:
 #'   hollows negative, ridges positive), `twi` (topographic wetness index, ln(a / tan slope) with the D8
 #'   upslope area per unit contour width a), `solar` (clear-sky direct radiation on the slope over the
-#'   season window relative to flat ground, without cast shadows), `dist_stream` (m to the nearest cell
-#'   with an upslope area of at least `stream_km2`) and `log_dist_stream` (log10 of it plus one pixel).
+#'   season window relative to flat ground, without cast shadows). No distance to streams: a stream
+#'   threshold (upslope area) does not mean the same in every climate, so wetness is left to TWI.
 #'   Flow is routed by D8 (each cell to its steepest lower neighbour) on the DEM with its depressions filled
 #'   (Planchon & Darboux 2002), so that pits and flats of the 30 m DEM do not end the flow paths;
 #' * water and land cover: `dist_water` (m to water: ruska's water pixels or ESA WorldCover water) and
@@ -33,7 +33,6 @@
 #'
 #' @param cube A cube (or its directory).
 #' @param hill_m,tpi_m,share_m Scales (m): hillside aspect, topographic position (two scales), tree share.
-#' @param stream_km2 Upslope area from which a cell is a stream (km2).
 #' @param force Build again even if `results/predictors.tif` is newer than its sources.
 #' @return The SpatRaster (also `results/predictors.tif`), invisibly.
 #' @examples
@@ -42,7 +41,7 @@
 #' p <- site_predictors(cube)
 #' }
 #' @export
-site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 300, stream_km2 = 0.1,
+site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 300,
                             force = FALSE) {
   cube <- open_cube(cube)
   site_dir <- file.path(cube$meta$base_dir, cube$meta$site_name)
@@ -74,16 +73,12 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
     L$tpi_small <- dem - smooth_mean(dem, tpi_m[1])
     L$tpi_large <- dem - smooth_mean(dem, tpi_m[2])
     # flow routing on the depression-filled DEM (Planchon & Darboux 2002): without filling, every pit and
-    # flat of the 30 m DEM ends a flow path, so streams break up and TWI is low in valley bottoms
+    # flat of the 30 m DEM ends a flow path, so TWI is low in valley bottoms. No distance to streams: a stream
+    # threshold (upslope area) does not mean the same in every climate, so wetness is left to TWI
     demf <- fill_depressions(dem)
     acc <- d8_accumulation(demf)                        # upslope cells incl. the cell itself
     a <- acc * res                                      # upslope area per unit contour width (m)
     L$twi <- log(a / terra::clamp(tan(ter$slope), lower = 0.001))
-    st <- terra::ifel(acc * res^2 / 1e6 >= stream_km2, 1, NA)
-    if (terra::global(st, "notNA")[1, 1] > 0) {
-      L$dist_stream <- terra::distance(st)
-      L$log_dist_stream <- log10(L$dist_stream + res)
-    }
     L$solar <- solar_index(cube, ter$slope, ter$aspect)
   } else {
     message("No DEM in ", file.path(site_dir, "predictors"), ": no topographic predictors")

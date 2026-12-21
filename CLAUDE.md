@@ -1884,6 +1884,12 @@ not global linear coefficients. Long-term change is the priority; browning episo
   stays high for elevation / slope / tree_share (0.93-0.97) because the location smooth reproduces them; the
   screening R2 is the predictors-only measure. On sites with a tilted or aspect-dependent line treeline_dist can
   stay in.
+- Drivers defaults (2026-12-21, maintainer): `greening_drivers(spatial = FALSE)` default (the location smooth lowered
+  block-CV skill and took over the predictors' broad patterns); block CV still reports location alone (`block_cv(k_spatial)`).
+  No distance to streams at all (a stream threshold by upslope area does not mean the same across climates; TWI carries
+  wetness): dist_stream / log_dist_stream and `stream_km2` removed from site_predictors(). Kilpisjarvi subset (cube_g2 NDVI
+  trends): mean block-CV R2 0.45 (location alone 0.27), peak 0.43 (0.25), up_doy 0.26 (0.22); unique deviance of
+  elevation 0.016 -> 0.076 (rising), typical 0.067 (hump), land cover 0.022, tree share 0.014, TWI 0.001.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
