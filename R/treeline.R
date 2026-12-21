@@ -38,7 +38,8 @@ find_treeline <- function(cube, level = 0.5, margin_m = 25, smooth_m = 300, spat
   tl_f <- out_path_peek(cube, "treeline.tif")
   out <- list(detected = FALSE, reason = "", params = NULL, dz = NULL)
   fail <- function(reason, params = data.frame()) {
-    p <- cbind(data.frame(detected = FALSE, reason = reason), params)
+    p <- data.frame(detected = FALSE, reason = reason)
+    if (NROW(params)) p <- cbind(p, params)
     p <- treeline_kinos_columns(p, site_dir)
     write_summary_csv(cube, p, "treeline.csv")
     if (file.exists(tl_f)) unlink(tl_f)

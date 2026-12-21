@@ -1790,6 +1790,12 @@ not global linear coefficients. Long-term change is the priority; browning episo
     all terms with the location smooth, kept as concurvity_worst; on the 4.5 km subset dz_treeline 0.98, tree_share
     0.97, solar / northness / slope ~1). Driver tables are merged by response (`merge_rows_csv()`): a later call for
     other metrics had overwritten the earlier rows.
+- Full-site script (2026-12-21; maintainer's Roihu test script updated with all steps): inst/scripts/run_full_site.R
+  (timed, resumable via timing.csv; snowman static predictors -> locate_landsat -> predictors -> classify; ruska
+  build / screen (masks) / clusters / offsets / priors / fit_pixels / typical / snow / trends (+ 1999-2026 on 3000 px)
+  / sen / relchange / annual_drops / diagnostics / MODIS / predictors / treeline / drivers / site_report). Run end to
+  end on a synthetic 20 x 20 Landsat site: found that find_treeline() failed on its own "no treeline" path (cbind
+  with an empty parameter table); fixed, test added.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

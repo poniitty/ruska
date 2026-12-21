@@ -81,3 +81,18 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   s <- collect_summaries(ruska_dirs(cb)$summary)
   expect_true(all(c("drivers/drivers_trend_fit", "treeline", "treeline_tests_trend") %in% names(s)))
 })
+
+test_that("find_treeline() reports a missing treeline without failing", {
+  skip_on_cran()
+  b <- file.path(tempdir(), "ruska_test_notreeline")
+  unlink(b, recursive = TRUE)
+  suppressMessages(simulate_landsat_site(b, nrow = 12, ncol = 12, years = 2010:2012, revisit = 8, seed = 1))
+  cb <- suppressMessages(build_cube("synthetic_ls", b, geometry = FALSE))
+  # no land cover: no treeline, and so on a site without DEM or too few land pixels
+  tl <- suppressMessages(find_treeline(cb))
+  expect_false(tl$detected)
+  f <- file.path(ruska_dirs(cb)$summary, "treeline.csv")
+  expect_true(file.exists(f))
+  expect_false(as.logical(utils::read.csv(f)$detected[1]))
+  expect_null(suppressMessages(treeline_greening(cb)))
+})
