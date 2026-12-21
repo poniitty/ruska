@@ -161,3 +161,8 @@ NBR, BITM (visible brightness), SWM (water / bare), RGR (autumn red-green ratio,
 (spikes at sensor changes = artefact signature), association of the total change with level and slope orientation.
 Read beside the trend maps: landscape-wide change is invisible here by design. About 5 min for 22 500 px x 7 indices on
 one core (Kilpisjarvi Landsat); the 2004 birch event stands out as an episode there.
+
+`annual_drops()` after it: per season-year a map of significant drops (default the year's departure from the pixel's
+own path, z < -3 and >= 0.03; `source = "anomaly"` against the typical value after `fit_pixels(n_draws > 0)`,
+`"abrupt"` from drops.tif) and the drop area per year (summary/drop_area_*.csv). Kilpisjarvi Landsat subset: 2004
+187 ha (12 % of the tested pixels), 2005 128 ha (10 %), otherwise < 3 %.

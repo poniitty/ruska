@@ -442,6 +442,8 @@ rc_outputs <- function(sm, an, F, years, periods, min_n_episode = 3) {
     L[[paste0(years[j], "_se")]] <- se[, j]
     L[[paste0(years[j], "_n")]] <- an$n[, j]
     L[[paste0(years[j], "_anom")]] <- sm$anom[, j]
+    # the year's departure from the pixel's own smooth path in standard errors (annual_drops())
+    L[[paste0(years[j], "_anom_z")]] <- ifelse(an$n[, j] > 0, sm$anom_z[, j], NA_real_)
   }
   # periods: mean relative position, its standard error (conservative: the mean variance) and support
   pm <- pv <- matrix(NA_real_, np, length(periods$label))
@@ -560,7 +562,8 @@ rc_outputs <- function(sm, an, F, years, periods, min_n_episode = 3) {
 #'   between consecutive periods and in total with z values, `break_z` / `break_year` / `break_step` (the
 #'   largest step between consecutive years), `episode_*`, `typical_mean` and `n_total`; and
 #'   `relchange_<var><suffix>_years.tif` with the same per season-year (`<year>_rel`, `_se`, `_n`
-#'   (effective observations), `_anom`), about 90 % of the size.
+#'   (effective observations), `_anom` (the year's departure from the pixel's smooth path) and `_anom_z`
+#'   (that departure in standard errors; used by [annual_drops()])), about 90 % of the size.
 #' @export
 relative_change <- function(cube, vars = NULL, windows = NULL, periods = NULL, years = NULL,
                             terms = c("sensor", "level", "slope", "none"), k = 8, lambda = 1, nu = 4, tau = NULL,
@@ -746,7 +749,7 @@ write_relchange <- function(cube, tmpl, M, v, suffix = "") {
 }
 
 # Internal: names of the per season-year layers of relative change
-relchange_year_pattern <- function() "^[0-9]{4}_(rel|se|n|anom)$"
+relchange_year_pattern <- function() "^[0-9]{4}_(rel|se|n|anom|anom_z)$"
 
 #' Diagnostics of relative change
 #'

@@ -128,6 +128,15 @@ rd$summary
 rc <- rast(ruska_file(cube, "relchange_ndvi.tif"))
 plot(rc[[c("change_total", "change_total_z", "break_year", "episode_year")]])
 
+# Annual maps of significant drops: per season-year the pixels whose NDVI fell clearly below their own
+# multi-year path, relative to the landscape (z < -3 and >= 0.03 NDVI): outbreaks, browning, disturbance.
+# results/drops_relchange_ndvi.tif (drop size, 0 = tested and no drop, NA = no data), area per year in
+# summary/drop_area_relchange_ndvi.csv, figures/drop_area_* and drop_maps_*. source = "anomaly" (after
+# fit_pixels(n_draws > 0)) gives absolute drops against the typical value instead (landscape-wide dry
+# years count); source = "abrupt" the within-season drops of drops.tif (rare with Landsat).
+drops <- annual_drops(cube)
+drops[drops$share > 0.01, ]
+
 # ---- 7. Where greening happens: treeline and environmental drivers ------------------------------------
 # site_predictors(): topography (elevation, slope, aspect at pixel and hillside scale, topographic position,
 # wetness index, solar radiation), distance to streams and water, land cover and tree cover around, snow
