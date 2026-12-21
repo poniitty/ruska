@@ -65,6 +65,15 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   expect_equal(im$shape[im$term == "twi"], "rising")
   expect_gt(gd$fit$cv_r2, 0.5)
   expect_true(file.exists(file.path(ruska_dirs(cb)$summary, "drivers", "drivers_trend_importance.csv")))
+  # raw (marginal) pattern beside the partial effects: the planted TWI effect rises in both
+  mg <- gd$shapes[gd$shapes$kind == "marginal" & gd$shapes$term == "twi", ]
+  expect_gt(nrow(mg), 3)
+  expect_gt(stats::cor(mg$x, mg$effect), 0.8)
+  # a later call for another metric keeps the earlier rows in the tables
+  suppressMessages(greening_drivers(cb, metrics = "peak", n = 2000, folds = 3, block_m = 300, importance = FALSE,
+                                    plot = FALSE))
+  ft <- utils::read.csv(file.path(ruska_dirs(cb)$summary, "drivers", "drivers_trend_fit.csv"))
+  expect_true(all(c("ndvi_mean", "ndvi_peak") %in% ft$response))
   # typical values as the response: no `typical` predictor of itself
   gt <- suppressMessages(greening_drivers(cb, response = "typical", metrics = "peak", n = 2000, folds = 3,
                                           block_m = 300, importance = FALSE, plot = FALSE))

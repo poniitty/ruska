@@ -86,7 +86,16 @@ response_units <- function(v, m, response) {
 #' of the predictors without the location smooth and of the location smooth alone), variable importance
 #' (deviance explained lost when the term is dropped, i.e. its unique contribution, and that of the term
 #' alone), response shapes (partial effects with 95 % bands over the 2-98 % range of each predictor, and
-#' a short description: rising, falling, hump, valley) and concurvity (the worst of each term).
+#' a short description: rising, falling, hump, valley) and concurvity (mgcv's estimate, and the worst case).
+#'
+#' Partial effects are conditional on the other predictors. Where predictors overlap (land cover, tree
+#' cover around, elevation above the treeline and location often describe the same forest belt) a partial
+#' effect can even have the opposite sign of the raw pattern: at the Kilpisjarvi Landsat subset tree pixels
+#' had the lowest raw NDVI mean trend (median -0.001 per decade vs +0.008 for grass and moss / lichen), but
+#' a positive partial effect, because the treeline term already took the forest's lower trend. So the
+#' figures and the `shapes` table (`kind` "marginal") also give the raw pattern: weighted means of the
+#' response in bins of each predictor (per class for land cover). Read a partial effect as "with the
+#' others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
 #'
 #' @param cube A cube (or its directory).
 #' @param response `"trend"` (default), `"typical"`, `"relchange"` or `"sen"`.
@@ -107,8 +116,9 @@ response_units <- function(v, m, response) {
 #' @param min_share Land-cover classes with fewer pixels are pooled as "other".
 #' @param plot Write the response shapes to `summary/figures/`.
 #' @param seed Random seed.
-#' @return A list: `fit`, `importance`, `shapes`, `models` (the mgcv fits), invisibly; the tables also
-#'   in `summary/drivers/` (`drivers_<response>_fit.csv`, `_importance.csv`, `_shapes.csv`).
+#' @return A list: `fit`, `importance`, `shapes` (`kind` "partial" or "marginal"), `models` (the mgcv fits),
+#'   invisibly; the tables also in `summary/drivers/` (`drivers_<response>_fit.csv`, `_importance.csv`,
+#'   `_shapes.csv`; rows of other responses from earlier calls are kept).
 #' @export
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                              metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = TRUE,
@@ -219,10 +229,13 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     }
     st <- term_table(sm, labels, use_lc)
     imp <- merge(imp, st, by = "term", all.x = TRUE, sort = FALSE)
-    cc <- tryCatch(mgcv::concurvity(m, full = TRUE)["worst", ], error = function(e) NULL)
-    if (!is.null(cc)) {
-      cn <- sub("^s\\((.*)\\)$", "\\1", names(cc)); cn[cn == "east,north"] <- "location"
-      imp$concurvity <- unname(cc[match(imp$term, cn)])
+    # concurvity: mgcv's "estimate" (how much of the term the other terms can reproduce; the "worst"
+    # measure is near 1 for almost every term once the location smooth is in, kept as concurvity_worst)
+    cm <- tryCatch(mgcv::concurvity(m, full = TRUE), error = function(e) NULL)
+    if (!is.null(cm)) {
+      cn <- sub("^s\\((.*)\\)$", "\\1", colnames(cm)); cn[cn == "east,north"] <- "location"
+      imp$concurvity <- unname(cm["estimate", match(imp$term, cn)])
+      imp$concurvity_worst <- unname(cm["worst", match(imp$term, cn)])
     }
     imp$unique_share <- imp$unique_dev / sum(pmax(imp$unique_dev, 0), na.rm = TRUE)
     imp <- imp[order(-imp$unique_dev), ]
@@ -234,7 +247,11 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
                           weighted = has_se, tau = sqrt(tau2), mean_se = if (has_se) mean(D$se) else NA,
                           predictors = paste(c(if (use_lc) "landcover", cont), collapse = ";"), row.names = NULL)
     shapes <- response_shapes(m, D, cont, use_lc)
-    shapes <- cbind(response = rn, shapes)
+    shapes <- cbind(response = rn, kind = "partial", shapes)
+    # the raw (marginal) pattern beside each partial effect: with collinear predictors (land cover, tree cover,
+    # elevation above the treeline, location) a partial effect can have the opposite sign of the raw pattern
+    mg <- marginal_shapes(D, cont, use_lc)
+    if (!is.null(mg)) shapes <- rbind(shapes, cbind(response = rn, kind = "marginal", mg))
     out_fit[[rn]] <- fit_row; out_imp[[rn]] <- imp; out_sh[[rn]] <- shapes; models[[rn]] <- m
     top <- head(imp$term[imp$term != "location"], 3)
     message(sprintf("%s: n %d, deviance explained %.2f, block-CV R2 %.2f (without location %.2f); strongest: %s",
@@ -243,15 +260,15 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
   fit <- do.call(rbind, out_fit); imp <- do.call(rbind, out_imp); sh <- do.call(rbind, out_sh)
   if (is.null(fit)) return(invisible(NULL))
   rownames(fit) <- rownames(imp) <- rownames(sh) <- NULL
-  desc <- shape_description(sh)
+  desc <- shape_description(sh[sh$kind == "partial", ])
   imp <- merge(imp, desc, by = c("response", "term"), all.x = TRUE, sort = FALSE)
   imp <- imp[order(imp$response, -imp$unique_dev), ]
   dd <- file.path(ruska_dirs(cube)$summary, "drivers")
   dir.create(dd, recursive = TRUE, showWarnings = FALSE)
+  # tables are merged by response, so that a later call for other metrics or indices keeps the earlier rows
   for (x in list(list(fit, "fit"), list(imp, "importance"), list(sh, "shapes"))) {
     f <- file.path(dd, paste0("drivers_", response, "_", x[[2]], ".csv"))
-    site <- cube$meta$site_name
-    utils::write.csv(cbind(site = site, x[[1]]), f, row.names = FALSE)
+    merge_rows_csv(f, cbind(site = cube$meta$site_name, x[[1]]), key = "response")
   }
   if (plot) drivers_plot(cube, sh, imp, fit, response)
   invisible(list(fit = fit, importance = imp, shapes = sh, models = models))
@@ -369,6 +386,65 @@ response_shapes <- function(m, D, cont, use_lc) {
   do.call(rbind, out)
 }
 
+# Internal: raw pattern of the response along each predictor: weighted means in 10 quantile bins (classes for
+# land cover), centred as the partial effects are (smooths on the weighted mean, land cover on the reference
+# class), with 95 % bands from the weighted SD
+marginal_shapes <- function(D, cont, use_lc, bins = 10) {
+  wm <- function(y, w) sum(w * y) / sum(w)
+  mu <- wm(D$y, D$w)
+  one <- function(g) {
+    out <- lapply(split(seq_len(nrow(D)), g, drop = TRUE), function(i) {
+      m <- wm(D$y[i], D$w[i])
+      ne <- sum(D$w[i])^2 / sum(D$w[i]^2)
+      se <- sqrt(sum(D$w[i] * (D$y[i] - m)^2) / sum(D$w[i]) / max(ne - 1, 1))
+      c(m = m, se = se, n = length(i))
+    })
+    do.call(rbind, out)
+  }
+  res <- list()
+  for (v in cont) {
+    br <- unique(stats::quantile(D[[v]], seq(0, 1, length.out = bins + 1)))
+    if (length(br) < 3) next
+    g <- cut(D[[v]], br, include.lowest = TRUE)
+    st <- one(g)
+    xm <- tapply(D[[v]], g, stats::median)
+    res[[v]] <- data.frame(term = v, x = as.numeric(xm[rownames(st)]), effect = st[, "m"] - mu,
+                           lo = st[, "m"] - mu - 1.96 * st[, "se"], hi = st[, "m"] - mu + 1.96 * st[, "se"],
+                           level = NA_character_)
+  }
+  if (use_lc) {
+    st <- one(D$landcover)
+    ref <- st[levels(D$landcover)[1], "m"]
+    lv <- intersect(levels(D$landcover), rownames(st))
+    res$landcover <- data.frame(term = "landcover", x = NA, effect = st[lv, "m"] - ref,
+                                lo = st[lv, "m"] - ref - 1.96 * st[lv, "se"], hi = st[lv, "m"] - ref + 1.96 * st[lv, "se"],
+                                level = lv)
+  }
+  if (!length(res)) return(NULL)
+  out <- do.call(rbind, res)
+  rownames(out) <- NULL
+  out
+}
+
+# Internal: write a summary table, replacing only the rows of the keys it holds (other responses of earlier
+# calls stay); columns of either version are kept
+merge_rows_csv <- function(f, x, key = "response") {
+  if (file.exists(f)) {
+    old <- tryCatch(utils::read.csv(f, stringsAsFactors = FALSE), error = function(e) NULL)
+    if (!is.null(old) && key %in% names(old)) {
+      old <- old[!old[[key]] %in% x[[key]], , drop = FALSE]
+      if (nrow(old)) {
+        cols <- union(names(x), names(old))
+        for (cn in setdiff(cols, names(old))) old[[cn]] <- NA
+        for (cn in setdiff(cols, names(x))) x[[cn]] <- NA
+        x <- rbind(old[, cols], x[, cols])
+      }
+    }
+  }
+  utils::write.csv(x, f, row.names = FALSE)
+  invisible(f)
+}
+
 # Internal: shape of each smooth in words: flat (band includes 0 everywhere), rising, falling, hump,
 # valley, with the predictor value at the maximum
 shape_description <- function(sh) {
@@ -400,23 +476,39 @@ drivers_plot <- function(cube, sh, imp, fit, response) {
     nc <- min(4, length(terms)); nr <- ceiling(length(terms) / nc)
     f <- file.path(fd, paste0("drivers_", response, "_", rn, ".png"))
     grDevices::png(f, width = 3.2 * nc, height = 2.8 * nr + 0.4, units = "in", res = 150)
-    graphics::par(mfrow = c(nr, nc), mar = c(3.8, 3.8, 2.2, 0.8), mgp = c(2.2, 0.6, 0), oma = c(0, 0, 1.6, 0))
+    graphics::par(mfrow = c(nr, nc), mar = c(3.8, 3.8, 2.2, 0.8), mgp = c(2.2, 0.6, 0), oma = c(0.8, 0, 1.6, 0))
     s0 <- sh[sh$response == rn, ]
-    yl <- range(c(s0$lo, s0$hi), na.rm = TRUE)
+    if (is.null(s0$kind)) s0$kind <- "partial"
+    # axis range from the partial bands and the raw means (a raw interval of a small class would squash
+    # every panel; intervals beyond it are clipped)
+    yl <- range(c(s0$lo[s0$kind == "partial"], s0$hi[s0$kind == "partial"], s0$effect[s0$kind == "marginal"]),
+                na.rm = TRUE)
+    grey <- "grey45"
     for (t in terms) {
-      s <- s0[s0$term == t, ]
+      s <- s0[s0$term == t & s0$kind == "partial", ]
+      g <- s0[s0$term == t & s0$kind == "marginal", ]
       u <- im$unique_dev[im$term == t]
-      main <- sprintf("%s (%.1f %%)", t, 100 * u)
+      cc <- if ("concurvity" %in% names(im)) im$concurvity[im$term == t] else NA
+      main <- sprintf("%s (%.1f %%)%s", t, 100 * u, if (isTRUE(cc > 0.9)) sprintf(", concurvity %.2f", cc) else "")
       if (t == "landcover") {
         x <- seq_len(nrow(s))
-        graphics::plot(x, s$effect, ylim = yl, xaxt = "n", pch = 19, xlab = "", ylab = "partial effect", main = main,
-                       cex.main = 0.9, font.main = 1)
-        graphics::segments(x, s$lo, x, s$hi)
+        graphics::plot(x, s$effect, ylim = yl, xlim = c(0.6, length(x) + 0.4), xaxt = "n", pch = 19, xlab = "",
+                       ylab = "effect", main = main, cex.main = 0.9, font.main = 1, col = "#1565C0")
+        graphics::segments(x, s$lo, x, s$hi, col = "#1565C0")
+        if (nrow(g)) {
+          xg <- match(g$level, s$level) + 0.2
+          graphics::points(xg, g$effect, pch = 1, col = grey)
+          graphics::segments(xg, g$lo, xg, g$hi, col = grey)
+        }
         graphics::axis(1, at = x, labels = s$level, las = 2, cex.axis = 0.7)
       } else {
-        graphics::plot(s$x, s$effect, type = "n", ylim = yl, xlab = t, ylab = "partial effect", main = main,
+        graphics::plot(s$x, s$effect, type = "n", ylim = yl, xlab = t, ylab = "effect", main = main,
                        cex.main = 0.9, font.main = 1)
         graphics::polygon(c(s$x, rev(s$x)), c(s$lo, rev(s$hi)), col = grDevices::adjustcolor("#1565C0", 0.25), border = NA)
+        if (nrow(g)) {
+          graphics::segments(g$x, g$lo, g$x, g$hi, col = grey)
+          graphics::points(g$x, g$effect, pch = 1, col = grey, cex = 0.8)
+        }
         graphics::lines(s$x, s$effect, col = "#1565C0", lwd = 2)
       }
       graphics::abline(h = 0, col = "grey60")
@@ -424,6 +516,9 @@ drivers_plot <- function(cube, sh, imp, fit, response) {
     fr <- fit[fit$response == rn, ]
     graphics::mtext(sprintf("%s %s: deviance explained %.2f, block-CV R2 %.2f (%s)", rn, response, fr$dev_expl, fr$cv_r2,
                             fr$units), outer = TRUE, cex = 0.85)
+    graphics::mtext(paste("blue: partial effect (other predictors held fixed); grey circles: raw weighted means",
+                          "(bins of the predictor; land cover against the reference class)"),
+                    side = 1, outer = TRUE, cex = 0.6, line = -0.4, col = "grey30")
     grDevices::dev.off()
   }
   invisible(NULL)
