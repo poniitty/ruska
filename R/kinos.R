@@ -18,10 +18,16 @@
 #' @param hydro_start_month First month of kinos' hydrological year (named by the year it ends in).
 #'   Default from `kinos.rds`, else 9 (September).
 #' @param lapse_rate Temperature lapse rate (degC per m). Default from `kinos.rds`, else -0.0065.
+#' @param fill_gaps Fill the land pixels that kinos' snow maps leave out (forests, built-up land): each such
+#'   pixel gets a mean over the years from a regression on terrain (elevation, slope, northness, eastness,
+#'   topographic position) fitted on the open ground, plus the residuals of the nearby open ground, and each
+#'   year the anomaly of the nearby open ground (block means on a grid of up to ~150 cells across). The
+#'   filled values are the snow such a pixel would have on open ground nearby, not a measurement under the
+#'   canopy; `snow_imputed` marks them.
 #' @return A list of class `ruska_kinos`: `daily` (data frame: date, T (degC), P (mm), SW (W m-2), Td,
 #'   VPD (kPa), landscape means at `z_ref`), `z_ref`, `lapse_rate`, `hydro_start_month`, `snow` (a list of
 #'   matrices, pixels x hydrological years, of dates as numbers (days since 1970-01-01): `sdd`, and
-#'   `onset` where present), `snow_years`, `elev` (pixel elevation on the cube grid, m, from the site DEM)
+#'   `onset` where present), `snow_years`, `snow_imputed` (logical per pixel: filled by `fill_gaps`), `elev` (pixel elevation on the cube grid, m, from the site DEM)
 #'   and `dir`.
 #' @examples
 #' \dontrun{
@@ -30,7 +36,7 @@
 #' range(kn$daily$date); dim(kn$snow$sdd)
 #' }
 #' @export
-read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_rate = NULL) {
+read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_rate = NULL, fill_gaps = TRUE) {
   cube <- open_cube(cube)
   if (is.null(kinos_dir)) kinos_dir <- file.path(cube$meta$base_dir, cube$meta$site_name, "kinos")
   wf <- file.path(kinos_dir, "weather", c("cells.csv", "daily.csv.gz"))
@@ -85,10 +91,55 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
   }
   if (!length(snow)) warning("no kinos snow maps (results/maps/sdd_annual.tif): snow features will be NA")
   dem <- site_dem(cube)
-  elev <- if (!is.null(dem)) as.numeric(terra::values(on_grid(terra::rast(dem), tmpl, method = "bilinear"))) else
-    rep(z_ref, terra::ncell(tmpl))
+  demr <- if (!is.null(dem)) on_grid(terra::rast(dem)[[1]], tmpl, method = "bilinear") else NULL
+  elev <- if (!is.null(demr)) as.numeric(terra::values(demr)) else rep(z_ref, terra::ncell(tmpl))
+  # kinos leaves forests (and built-up land) out of its snow maps: fill those land pixels (fill_snow_gaps())
+  imputed <- rep(FALSE, terra::ncell(tmpl))
+  if (fill_gaps && length(snow) && !is.null(demr)) {
+    land <- snow_land(cube, tmpl)
+    topo <- topo_covariates(demr)
+    for (m in names(snow)) {
+      f <- fill_snow_gaps(snow[[m]], topo, terra::nrow(tmpl), terra::ncol(tmpl), land)
+      snow[[m]] <- f$values
+      imputed <- imputed | f$imputed
+    }
+    if (any(imputed)) message("kinos snow maps filled for ", sum(imputed), " land pixels without snow values (",
+                              round(100 * mean(imputed[land]), 1), " % of land; forests)")
+  }
   structure(list(daily = daily, z_ref = z_ref, lapse_rate = lapse_rate, hydro_start_month = hydro_start_month,
-                 snow = snow, snow_years = snow_years, elev = elev, dir = kinos_dir), class = "ruska_kinos")
+                 snow = snow, snow_years = snow_years, snow_imputed = imputed, elev = elev, dir = kinos_dir),
+            class = "ruska_kinos")
+}
+
+#' @export
+# Internal: land pixels for snow gap filling (not water, shore, built-up land or fields)
+snow_land <- function(cube, tmpl) {
+  m <- read_water_mask(cube, 1, terra::nrow(tmpl))
+  land <- if (is.null(m)) rep(TRUE, terra::ncell(tmpl)) else !m
+  lc <- landcover_codes(cube)
+  if (!is.null(lc)) land <- land & !(lc %in% c(40, 50, 80))
+  land
+}
+
+# Internal: fill the land pixels that have no value in any year of a yearly snow matrix (pixels x years,
+# dates as numbers): the pixel's mean over the years from a regression on terrain plus the nearby open
+# ground's residuals (impute_surface()), plus each year's anomaly of the nearby open ground
+# (spread_stack()). Pixels with values in some years keep their values (a missing year can mean no snow).
+fill_snow_gaps <- function(S, topo, nr, nc, land) {
+  has <- rowSums(is.finite(S)) > 0
+  gap <- land & !has
+  if (!any(gap) || sum(has) < 50) return(list(values = S, imputed = gap & FALSE))
+  # per year relative to its column (dates differ by year), so means and anomalies are in days
+  base <- apply(S, 2, stats::median, na.rm = TRUE)
+  base[!is.finite(base)] <- 0
+  D <- sweep(S, 2, base, "-")
+  mu <- rowMeans(D, na.rm = TRUE); mu[!has] <- NA
+  mfill <- impute_surface(mu, topo, nr, nc, land | has)
+  A <- D - mu
+  Af <- spread_stack(A, nr, nc, known = has, gap = gap)
+  S2 <- S
+  S2[gap, ] <- sweep(Af[gap, , drop = FALSE] + mfill[gap], 2, base, "+")
+  list(values = S2, imputed = gap)
 }
 
 #' @export

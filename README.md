@@ -528,17 +528,22 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
 ### Where greening happens
 
 - `site_predictors()`: elevation, slope, aspect at pixel and hillside scale, topographic position,
-  wetness, potential summer radiation, distance to streams and water, land cover and tree cover around,
-  snowman's snow variables and kinos' snow trends where they exist, and elevation above the treeline
-  (`results/predictors.tif`).
+  wetness and distance to streams (flow routed on the depression-filled DEM), potential summer radiation,
+  distance to streams and water (also log-scaled), land cover and tree cover around, kinos' mean snow-cover
+  duration (or melt-out day) and snow trends, with the forests that kinos leaves out filled from the terrain
+  and the nearby open ground (`snow_imputed`), snowman's snow variables, and the vertical distance to the
+  treeline (signed, and log10 of its absolute value) (`results/predictors.tif`).
 - `find_treeline()`: the elevational treeline, with the model of the sibling package kinos (forest share
   by elevation, with aspect and, on sites of 10 km or more, a tilted plane).
 - `treeline_greening()`: greening in 25 m bands of elevation above and below the line; tests whether
   greening differs above and below, just above and just below, peaks at the treeline, and where it
   peaks. Pixels are weighted by the precision of their trends; confidence intervals come from a block
   bootstrap over 1 km blocks.
-- `greening_drivers()`: per metric a GAM (mgcv) on a large pixel sample with all predictors and a smooth
-  of location, weighted by trend precision; reports model fit with spatial block cross-validation,
+- `greening_drivers()`: per metric a GAM (mgcv) on a large pixel sample with a planned predictor set
+  (`default_driver_predictors()`: one predictor per aspect of the environment, on its natural scale;
+  elevation always in, the treeline as a zone on top of it) and a smooth of location. Predictors that the
+  ones before them already describe (nonlinear spline R2 > 0.7 with one, or > 0.9 with all together) are
+  left out first (`screen_predictors()`, table `drivers_<response>_screening.csv`); weighted by trend precision; reports model fit with spatial block cross-validation,
   variable importance, response shapes in words and figures, and for trends also typical values as
   responses. Predictors in a landscape overlap (forest, tree cover, elevation below the treeline and one
   location), so a partial effect can even have the opposite sign of the raw pattern; the figures show the

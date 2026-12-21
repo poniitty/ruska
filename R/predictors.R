@@ -12,15 +12,24 @@
 #'   hollows negative, ridges positive), `twi` (topographic wetness index, ln(a / tan slope) with the D8
 #'   upslope area per unit contour width a), `solar` (clear-sky direct radiation on the slope over the
 #'   season window relative to flat ground, without cast shadows), `dist_stream` (m to the nearest cell
-#'   with an upslope area of at least `stream_km2`);
-#' * water and land cover: `dist_water` (m to water: ruska's water pixels or ESA WorldCover water),
+#'   with an upslope area of at least `stream_km2`) and `log_dist_stream` (log10 of it plus one pixel).
+#'   Flow is routed by D8 (each cell to its steepest lower neighbour) on the DEM with its depressions filled
+#'   (Planchon & Darboux 2002), so that pits and flats of the 30 m DEM do not end the flow paths;
+#' * water and land cover: `dist_water` (m to water: ruska's water pixels or ESA WorldCover water) and
+#'   `log_dist_water` (log10 of it plus one pixel: an effect of water fades within tens of metres),
 #'   `landcover` (WorldCover code: 10 tree, 20 shrub, 30 grass, 60 bare, 70 snow and ice, 90 wetland,
 #'   100 moss and lichen ...), `tree_share` (share of tree cover within `share_m` metres);
 #' * snow: `snow_scd`, `snow_melt`, `snow_onset` (multi-year snow-cover days, melt-out and onset day from
 #'   snowman's `snow_variables.tif`, where `snowman::calc_snow_variables()` has been run), and kinos' snow
 #'   trends per decade (`kinos_scd_trend`, `kinos_sdd_trend`, `kinos_onset_trend`, from the longest period
 #'   of `<site>/kinos/results/maps/trends_*.tif`) where kinos has been run in the same site folder;
-#' * `dz_treeline` (m above the elevational treeline) where [find_treeline()] found one.
+#'   `snow_scd` (kinos' mean snow-cover duration over the cube's years, days) or, without kinos' duration
+#'   maps, `snow_sdd` (mean melt-out day of the year). kinos leaves out forests (and built-up land, water),
+#'   so their snow values and kinos' SCD trend are filled from a regression on elevation, solar radiation
+#'   and topographic position plus the residuals of the nearby open ground (`snow_imputed` = 1 where filled):
+#'   the snow such a pixel would have without its canopy, not a measurement under it;
+#' * `dz_treeline` (m above the elevational treeline) and `treeline_dist` (log10 of its absolute value
+#'   plus 1 m: 0 at the line, 1 at 10 m, 2 at 100 m) where [find_treeline()] found one.
 #'
 #' @param cube A cube (or its directory).
 #' @param hill_m,tpi_m,share_m Scales (m): hillside aspect, topographic position (two scales), tree share.
@@ -64,11 +73,17 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
     L$eastness_hill <- sin(th$slope) * sin(th$aspect)
     L$tpi_small <- dem - smooth_mean(dem, tpi_m[1])
     L$tpi_large <- dem - smooth_mean(dem, tpi_m[2])
-    acc <- d8_accumulation(dem)                         # upslope cells incl. the cell itself
+    # flow routing on the depression-filled DEM (Planchon & Darboux 2002): without filling, every pit and
+    # flat of the 30 m DEM ends a flow path, so streams break up and TWI is low in valley bottoms
+    demf <- fill_depressions(dem)
+    acc <- d8_accumulation(demf)                        # upslope cells incl. the cell itself
     a <- acc * res                                      # upslope area per unit contour width (m)
     L$twi <- log(a / terra::clamp(tan(ter$slope), lower = 0.001))
     st <- terra::ifel(acc * res^2 / 1e6 >= stream_km2, 1, NA)
-    if (terra::global(st, "notNA")[1, 1] > 0) L$dist_stream <- terra::distance(st)
+    if (terra::global(st, "notNA")[1, 1] > 0) {
+      L$dist_stream <- terra::distance(st)
+      L$log_dist_stream <- log10(L$dist_stream + res)
+    }
     L$solar <- solar_index(cube, ter$slope, ter$aspect)
   } else {
     message("No DEM in ", file.path(site_dir, "predictors"), ": no topographic predictors")
@@ -80,6 +95,7 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
   if (any(wat %in% TRUE)) {
     w <- terra::rast(tmpl, vals = ifelse(wat %in% TRUE, 1, NA))
     L$dist_water <- terra::distance(w)
+    L$log_dist_water <- log10(L$dist_water + res)
   }
   if (!is.null(lc)) {
     L$landcover <- terra::rast(tmpl, vals = lc)
@@ -101,8 +117,32 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
       L[[paste0("kinos_", nm)]] <- on_grid(kr[[nm]], "bilinear")
     }
   }
+  # one snow variable for the models: kinos' mean snow-cover duration (or mean melt-out day) over the years,
+  # else snowman's; kinos leaves forests out, so its gaps on land are filled from the terrain and the
+  # nearby open ground (impute_surface()); `snow_imputed` marks the filled pixels
+  land <- !wat %in% TRUE
+  if (!is.null(lc)) land <- land & !(lc %in% c(50, 40))
+  topo <- if (!is.null(dem_f)) topo_covariates(dem) else NULL
+  ks <- kinos_snow_mean(cube, site_dir, tmpl)
+  if (!is.null(ks)) {
+    v <- terra::values(ks, mat = FALSE)
+    gap <- land & !is.finite(v)
+    if (any(gap) && !is.null(topo)) v <- impute_surface(v, topo, terra::nrow(tmpl), terra::ncol(tmpl), land)
+    L[[names(ks)]] <- terra::rast(tmpl, vals = ifelse(land, v, NA))
+    L$snow_imputed <- terra::rast(tmpl, vals = ifelse(land, as.numeric(gap), NA))
+  }
+  if (!is.null(L$kinos_scd_trend) && !is.null(topo)) {
+    v <- terra::values(L$kinos_scd_trend, mat = FALSE)
+    if (any(land & !is.finite(v))) L$kinos_scd_trend <- terra::rast(tmpl, vals = ifelse(land,
+      impute_surface(v, topo, terra::nrow(tmpl), terra::ncol(tmpl), land), NA))
+  }
   tl <- ruska_file(cube, "treeline.tif")
-  if (file.exists(tl)) L$dz_treeline <- terra::rast(tl)[["dz_treeline"]]
+  if (file.exists(tl)) {
+    L$dz_treeline <- terra::rast(tl)[["dz_treeline"]]
+    # vertical distance to the treeline, log-scaled: the treeline as a zone (0 at the line, 1 at 10 m,
+    # 2 at 100 m), with elevation itself a separate predictor
+    L$treeline_dist <- log10(abs(L$dz_treeline) + 1)
+  }
   if (!length(L)) stop("No predictors could be made for ", cube$meta$site_name, call. = FALSE)
   for (nm in names(L)) names(L[[nm]]) <- nm
   out <- terra::rast(unname(L))
@@ -119,7 +159,166 @@ out_path_peek <- function(cube, name) file.path(ruska_dirs(cube)$results, name)
 predictor_sources <- function(cube) {
   site_dir <- file.path(cube$meta$base_dir, cube$meta$site_name)
   c(site_dem(cube), file.path(site_dir, "predictors", "ESALC.tif"), file.path(site_dir, "snow_variables.tif"),
-    kinos_trend_file(site_dir), ruska_file(cube, "water.tif"), ruska_file(cube, "treeline.tif"))
+    kinos_trend_file(site_dir), ruska_file(cube, "water.tif"), ruska_file(cube, "treeline.tif"),
+    file.path(site_dir, "kinos", "results", "maps", c("scd_annual.tif", "sdd_annual.tif")))
+}
+
+# Internal: kinos' mean snow-cover duration (days; scd_annual.tif) or, without it, mean melt-out day of the
+# year (sdd_annual.tif, days of the hydrological year converted to day of the calendar year) over the years
+# of the cube, on the cube grid; NULL without kinos maps
+kinos_snow_mean <- function(cube, site_dir, tmpl) {
+  md <- file.path(site_dir, "kinos", "results", "maps")
+  yrs <- unique(as.integer(format(cube$scenes$date, "%Y")))
+  for (m in c("scd", "sdd")) {
+    f <- file.path(md, paste0(m, "_annual.tif"))
+    if (!file.exists(f)) next
+    r <- terra::rast(f)
+    k <- names(r) %in% as.character(yrs)
+    if (!any(k)) k <- rep(TRUE, terra::nlyr(r))
+    r <- on_grid(terra::mean(r[[which(k)]], na.rm = TRUE), tmpl, method = "bilinear")
+    if (m == "sdd") {
+      ks <- file.path(site_dir, "kinos", "kinos.rds")
+      hs <- 9L
+      if (file.exists(ks)) { x <- tryCatch(readRDS(ks)$detected$season$hydro_start_month, error = function(e) NULL); if (length(x) && !is.na(x)) hs <- x }
+      start_doy <- as.integer(format(as.Date(sprintf("2001-%02d-01", hs)), "%j"))
+      r <- ((r + start_doy - 2) %% 365) + 1
+    }
+    names(r) <- paste0("snow_", m)
+    return(r)
+  }
+  NULL
+}
+
+# Internal: terrain covariates for gap filling of snow (cells x 6): elevation, slope, northness, eastness,
+# topographic position at 150 m and 1 km
+topo_covariates <- function(dem) {
+  ter <- terra::terrain(dem, v = c("slope", "aspect"), unit = "radians")
+  cbind(elevation = terra::values(dem, mat = FALSE), slope = terra::values(ter$slope, mat = FALSE),
+        northness = terra::values(sin(ter$slope) * cos(ter$aspect), mat = FALSE),
+        eastness = terra::values(sin(ter$slope) * sin(ter$aspect), mat = FALSE),
+        tpi_small = terra::values(dem - smooth_mean(dem, 150), mat = FALSE),
+        tpi_large = terra::values(dem - smooth_mean(dem, 1000), mat = FALSE))
+}
+
+# Internal: spread values of the known cells of a stack (cells x layers) into the gap cells, on a grid
+# coarsened by `fact` (block means of the known cells, empty blocks filled by repeated means of their
+# filled neighbours, all layers at once); a gap cell takes its block's value. For yearly snow anomalies,
+# which are smooth in space.
+spread_stack <- function(A, nr, nc, known, gap, fact = NULL) {
+  A <- as.matrix(A)
+  if (is.null(fact)) fact <- max(1L, ceiling(max(nr, nc) / 150))
+  rr <- (seq_len(nr * nc) - 1L) %/% nc; cc <- (seq_len(nr * nc) - 1L) %% nc
+  br <- rr %/% fact; bc <- cc %/% fact
+  nbr <- max(br) + 1L; nbc <- max(bc) + 1L
+  blk <- br * nbc + bc + 1L
+  nb <- nbr * nbc
+  B <- matrix(NA_real_, nb, ncol(A))
+  for (j in seq_len(ncol(A))) {
+    ok <- known & is.finite(A[, j])
+    if (!any(ok)) next
+    s <- rowsum(A[ok, j], blk[ok]); m <- rowsum(rep(1, sum(ok)), blk[ok])
+    B[as.integer(rownames(s)), j] <- s / m
+  }
+  need <- unique(blk[gap])
+  rb <- (seq_len(nb) - 1L) %/% nbc; cb <- (seq_len(nb) - 1L) %% nbc
+  nbrs <- lapply(list(c(-1, -1), c(-1, 0), c(-1, 1), c(0, -1), c(0, 1), c(1, -1), c(1, 0), c(1, 1)), function(d) {
+    r2 <- rb + d[1]; c2 <- cb + d[2]
+    ifelse(r2 >= 0 & r2 < nbr & c2 >= 0 & c2 < nbc, r2 * nbc + c2 + 1L, NA_integer_)
+  })
+  for (it in seq_len(nbr + nbc)) {
+    todo <- need[rowSums(is.na(B[need, , drop = FALSE])) > 0]
+    if (!length(todo)) break
+    S <- matrix(0, length(todo), ncol(B)); N <- S
+    for (ix in nbrs) {
+      v <- B[ix[todo], , drop = FALSE]
+      ok <- !is.na(v)
+      S[ok] <- S[ok] + v[ok]; N[ok] <- N[ok] + 1
+    }
+    cur <- B[todo, , drop = FALSE]
+    fill <- is.na(cur) & N > 0
+    if (!any(fill)) break
+    cur[fill] <- S[fill] / N[fill]
+    B[todo, ] <- cur
+  }
+  out <- A
+  out[gap, ] <- B[blk[gap], , drop = FALSE]
+  out
+}
+
+# Internal: fill gaps of a surface on land: a regression on terrain covariates (natural splines of each),
+# fitted where the surface is known, plus the residuals of the known cells spread into the gaps by
+# repeated focal means (nearby open ground decides the local level). v: values (cells); X: covariates
+# (cells x k); land: cells to fill. Returns v with the gaps filled.
+impute_surface <- function(v, X, nr, nc, land, df = 3, max_iter = 200) {
+  known <- is.finite(v) & stats::complete.cases(X)
+  gap <- land & !is.finite(v) & stats::complete.cases(X)
+  if (!any(gap) || sum(known) < 50) return(v)
+  Xs <- as.data.frame(X); names(Xs) <- paste0("x", seq_len(ncol(Xs)))
+  ok_cols <- vapply(Xs, function(z) stats::sd(z[known]) > 0, TRUE)
+  Xs <- Xs[, ok_cols, drop = FALSE]
+  form <- stats::as.formula(paste("v ~", paste0("splines::ns(", names(Xs), ", ", df, ")", collapse = " + ")))
+  smp <- which(known); if (length(smp) > 50000) smp <- sample(smp, 50000)
+  fit <- stats::lm(form, data = cbind(v = v[smp], Xs[smp, , drop = FALSE]))
+  pr <- rep(NA_real_, length(v))
+  idx <- which(known | gap)
+  pr[idx] <- stats::predict(fit, newdata = Xs[idx, , drop = FALSE])
+  res <- ifelse(known, v - pr, NA)
+  # spread the residuals into the gaps: mean of the known 3 x 3 neighbours, repeated (rings grow inwards)
+  R <- matrix(res, nr, nc, byrow = TRUE)
+  todo <- matrix(gap, nr, nc, byrow = TRUE)
+  it <- 0
+  while (any(todo & is.na(R)) && it < max_iter) {
+    it <- it + 1
+    S <- matrix(0, nr, nc); N <- matrix(0, nr, nc)
+    for (dr in -1:1) for (dc in -1:1) {
+      if (dr == 0 && dc == 0) next
+      rs <- max(1, 1 + dr):min(nr, nr + dr); cs <- max(1, 1 + dc):min(nc, nc + dc)
+      sh <- R[rs - dr, cs - dc, drop = FALSE]
+      ok <- !is.na(sh)
+      S[rs, cs][ok] <- S[rs, cs][ok] + sh[ok]; N[rs, cs][ok] <- N[rs, cs][ok] + 1
+    }
+    newv <- todo & is.na(R) & N > 0
+    R[newv] <- S[newv] / N[newv]
+  }
+  r_fill <- as.vector(t(R))
+  out <- v
+  out[gap] <- pr[gap] + ifelse(is.na(r_fill[gap]), 0, r_fill[gap])
+  out
+}
+
+# Internal: depression filling (Planchon & Darboux 2002) with a small gradient across flats, vectorised
+# over the grid: W = max(z, min(W, min over the 8 neighbours of W + eps)), from W = z on the edge (and next
+# to NA cells, where water leaves) and W = Inf inside, until nothing changes. Every cell then drains to
+# the edge.
+fill_depressions <- function(dem, eps = 1e-3, max_iter = 5000) {
+  nr <- terra::nrow(dem); nc <- terra::ncol(dem)
+  Z <- matrix(terra::values(dem, mat = FALSE), nr, nc, byrow = TRUE)
+  na <- is.na(Z)
+  W <- matrix(Inf, nr, nc)
+  edge <- row(Z) == 1 | row(Z) == nr | col(Z) == 1 | col(Z) == nc
+  nbna <- matrix(FALSE, nr, nc)
+  for (dr in -1:1) for (dc in -1:1) {
+    rs <- max(1, 1 + dr):min(nr, nr + dr); cs <- max(1, 1 + dc):min(nc, nc + dc)
+    nbna[rs, cs] <- nbna[rs, cs] | na[rs - dr, cs - dc]
+  }
+  out <- (edge | nbna) & !na
+  W[out] <- Z[out]
+  W[na] <- NA
+  for (it in seq_len(max_iter)) {
+    M <- matrix(Inf, nr, nc)
+    for (dr in -1:1) for (dc in -1:1) {
+      if (dr == 0 && dc == 0) next
+      rs <- max(1, 1 + dr):min(nr, nr + dr); cs <- max(1, 1 + dc):min(nc, nc + dc)
+      sh <- W[rs - dr, cs - dc, drop = FALSE]
+      sh[is.na(sh)] <- Inf
+      M[rs, cs] <- pmin(M[rs, cs], sh + eps * sqrt(dr^2 + dc^2))
+    }
+    Wn <- pmax(Z, pmin(W, M))
+    Wn[na] <- NA
+    if (isTRUE(all.equal(Wn, W, tolerance = 0)) || identical(Wn, W)) break
+    W <- Wn
+  }
+  terra::rast(dem, vals = as.vector(t(W)))
 }
 
 # Internal: kinos' snow trend map of the longest period (<site>/kinos/results/maps/trends_<y1>_<y2>.tif)

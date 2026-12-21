@@ -28,7 +28,8 @@ climate_features(
 }
 \value{
 A list: \code{X} (array cells x years x features), \code{cells}, \code{years}, \code{features} (a data frame of the
-features with their windows and units).
+features with their windows and units), \code{typical} (up, peak, down days), \code{imputed} (logical per cell: snow
+filled by \code{\link[=read_kinos]{read_kinos()}}).
 }
 \description{
 Builds a small, fixed set of climate variables per pixel and season-year from kinos' daily weather and
@@ -57,7 +58,9 @@ snow and the phenology windows.
 }
 
 
-Where kinos has no melt-out for a pixel-year (water, snow-free year, outside kinos' maps), the pixel's
+kinos leaves forests out of its snow maps; \code{\link[=read_kinos]{read_kinos()}} fills them from the terrain and the nearby open
+ground (\code{imputed} in the result marks those pixels), so their melt-out is an estimate of the open ground's
+around them. Where kinos still has no melt-out for a pixel-year (water, a snow-free year), the pixel's
 median melt-out over the years is used for the windows and \code{melt} is NA.
 }
 \examples{

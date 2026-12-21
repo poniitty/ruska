@@ -1855,6 +1855,35 @@ not global linear coefficients. Long-term change is the priority; browning episo
   correction, drivers of sensitivity / recovery (greening_drivers responses), landscape table for collect_summaries
   beyond the CSVs, report figures, block-wise memory use at 20 km sites (kinos snow matrix ~270 MB at 450 000 px x 76
   years).
+- Predictor set for the drivers and snow gaps (2026-12-21; maintainer: perfectly concurvious predictors, one snow
+  variable, treeline as a zone with elevation in the model, log distances, kinos snow missing in forests, care in the
+  climate models too): `site_predictors()` routes flow on the depression-filled DEM (`fill_depressions()`: Planchon &
+  Darboux, vectorised, eps 1e-3 m per cell; the unfilled D8 ended paths at every pit and flat, so the stream network
+  broke up; Kilpisjarvi subset median distance to a stream 180 -> 153 m, all in 3 s), adds `log_dist_stream`,
+  `log_dist_water` (log10 of m + one pixel), `treeline_dist` (log10 |dz| + 1), kinos' mean snow duration `snow_scd`
+  (or melt-out day `snow_sdd` from sdd_annual.tif, converted to day of the year; `kinos_snow_mean()`) with forest
+  gaps filled by `impute_surface()` (natural splines of elevation, slope, northness, eastness, TPI 150 m / 1 km fitted
+  on the open ground, plus the open ground's residuals spread inwards by repeated 3 x 3 means; `topo_covariates()`),
+  `snow_imputed`, and fills kinos_scd_trend the same way. `read_kinos(fill_gaps = TRUE)` fills land pixels without
+  any snow value (not water / shore / built-up / fields: `snow_land()`) in every yearly map (`fill_snow_gaps()`: pixel
+  mean by impute_surface() + each year's anomaly of the nearby open ground by block means on a coarse grid of
+  <= 150 cells across, `spread_stack()`); `kinos$snow_imputed`, climate_features()$imputed, layer `snow_imputed` in
+  climate_<var>.tif. Kilpisjarvi subset: 1203 px (6.1 % of land, all trees) filled in 5 s; forest melt-out median
+  doy 142.5 vs 138.5 for open-ground tree pixels; yearly anomaly of the filled vs open pixels r 0.75. Climate
+  responses now cover them (before: no fit, melt NA): spring melt sensitivity 0.70 (open 0.77), summer-T on mean NDVI
+  0.0046 (open 0.0043), unexplained mean trend -0.0019 / decade (open +0.0030: the outbreak legacy); landscape models
+  unchanged. `greening_drivers()` uses `default_driver_predictors()` in priority order (elevation, [typical], treeline_
+  dist, slope, solar (replaces northness, r -0.99), eastness_hill, tpi_large, tpi_small, twi, log_dist_stream,
+  log_dist_water, snow_scd / snow_sdd (one), tree_share, kinos_scd_trend for trends, landcover) and
+  `screen_predictors()` before fitting: a predictor is left out when one kept predictor reproduces it (R2 of a natural
+  spline, df 4, > `max_r2_pair` 0.7) or all kept ones together with land cover do (additive splines, R2 > `max_r2`
+  0.9); summary/drivers/drivers_<response>_screening.csv. Kilpisjarvi subset (4.5 km, untilted line): treeline_dist
+  dropped as described by elevation (spline R2 0.82), everything else kept (largest pair R2 tpi_large ~ elevation
+  0.61-0.65, typical / tree_share joint 0.80). NDVI mean trend: deviance explained 0.61, block-CV R2 0.36 (0.45
+  without location); elevation alone 0.39, unique 0.016, rising; typical peak NDVI: CV 0.74. Concurvity "estimate"
+  stays high for elevation / slope / tree_share (0.93-0.97) because the location smooth reproduces them; the
+  screening R2 is the predictors-only measure. On sites with a tilted or aspect-dependent line treeline_dist can
+  stay in.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

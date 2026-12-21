@@ -87,7 +87,9 @@ default_climate_models <- function() {
 #'   `<response>_<feature>` (shrunk sensitivity per unit of the feature), `_se`, `_z` (raw), `_std` (effect
 #'   of a one-standard-deviation year), `<response>_trend_obs`, `_trend_climate`, `_trend_unexplained`
 #'   (per decade) and `_trend_unexplained_se`, `_climate_sd`, `_resid_sd`, `_climate_share`, `_resid_ac1`,
-#'   `_n_years`; for terms of groups not selected `<response>_<feature>_added` and `_added_z`. Tables
+#'   `_n_years`; for terms of groups not selected `<response>_<feature>_added` and `_added_z`; `snow_imputed`
+#'   (1 where kinos had no snow and [read_kinos()] filled it: melt-out there is the open ground's nearby, so
+#'   read their snow sensitivities with that in mind). Tables
 #'   `summary/climate_landscape_<var>.csv` (all candidates, `selected`), `summary/climate_terms_<var>.csv`
 #'   (pixel medians and shares with |z| > 2, `in_model` FALSE for added terms) and
 #'   `summary/climate_pixels_<var>.csv` (pixel medians of the trend split and stability).
@@ -244,6 +246,8 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
     }
   }
   tmpl <- cube_template(cube)
+  # pixels whose snow kinos left out (forests) and read_kinos() filled from the open ground nearby
+  if (length(kinos$snow_imputed) == nr * nc) lay[["snow_imputed"]] <- ifelse(is.na(lay[[1]]), NA, as.numeric(kinos$snow_imputed))
   R <- terra::rast(tmpl, nlyrs = length(lay)); names(R) <- names(lay)
   terra::values(R) <- do.call(cbind, lay)
   terra::writeRaster(R, out_path(cube, paste0("climate_", var, suffix, ".tif"), rf), overwrite = TRUE,

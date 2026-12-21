@@ -65,10 +65,13 @@ response_units <- function(v, m, response) {
 #' Which environmental factors explain where greening happens
 #'
 #' Post-hoc models of per-pixel greening (trends of [fit_trends()], or their typical values, relative
-#' change, Sen slopes) against the environment of each pixel ([site_predictors()]: topography, wetness,
-#' streams and water, land cover and tree cover around, solar radiation, snow from snowman and snow trends
-#' from kinos where they exist, elevation above the treeline where one was found, and for trends the
-#' pixel's typical greenness). One generalised additive model per response (mgcv::bam):
+#' change, Sen slopes) against the environment of each pixel ([site_predictors()]; the default set
+#' [default_driver_predictors()] has one predictor per aspect: elevation, distance to the treeline (log)
+#' where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
+#' distances to streams and water (log), snow-cover duration, tree cover around, land cover, the snow trend
+#' for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
+#' them already describe are left out first ([screen_predictors()]), so that every effect in the model can
+#' be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 #'
 #' `y = intercept + landcover + s(x1) + ... + s(xp) [+ s(easting, northing)] + e`
 #'
@@ -97,13 +100,14 @@ response_units <- function(v, m, response) {
 #' response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 #' others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
 #'
-#' @param cube A cube (or its directory) after the step that made the responses ([fit_trends()], [fit_pixels()], [sen_trends()] or [relative_change()]). [site_predictors()] runs when its file is missing or stale; run [find_treeline()] first to have `dz_treeline`.
+#' @param cube A cube (or its directory) after the step that made the responses ([fit_trends()], [fit_pixels()], [sen_trends()] or [relative_change()]). [site_predictors()] runs when its file is missing or stale; run [find_treeline()] first to have `treeline_dist`.
 #' @param response `"trend"` (default), `"typical"`, `"relchange"` or `"sen"`.
 #' @param vars Indices (e.g. `c("ndvi", "nirv")`).
 #' @param metrics Metrics (default [analysis_metrics()]).
-#' @param predictors Predictor names (default: all of [site_predictors()] that vary, with
-#'   `dz_treeline` replacing `elevation` where a treeline was found, and the pixel's typical value of the
-#'   same index and metric for trend-type responses).
+#' @param predictors Predictor names in priority order (default [default_driver_predictors()]: one per aspect
+#'   of the environment, on the scale on which it is expected to act; `treeline_dist` where a treeline was
+#'   found; for trend-type responses also the pixel's typical value of the same index and metric). Those that
+#'   the ones before them already describe are left out ([screen_predictors()]).
 #' @param extra Named list of extra predictor rasters (SpatRaster or file), resampled to the cube grid
 #'   (e.g. grazing pressure, geology, soil).
 #' @param n Pixels sampled.
@@ -115,8 +119,10 @@ response_units <- function(v, m, response) {
 #' @param importance Refit without each term (unique importance) and with each term alone.
 #' @param min_share Land-cover classes with fewer pixels are pooled as "other".
 #' @param plot Write the response shapes to `summary/figures/`.
+#' @param screen,max_r2_pair,max_r2 Leave out predictors that the ones before them already describe
+#'   ([screen_predictors()]; table `drivers_<response>_screening.csv`).
 #' @param seed Random seed.
-#' @return A list: `fit`, `importance`, `shapes` (`kind` "partial" or "marginal"), `models` (the mgcv fits),
+#' @return A list: `fit`, `importance`, `shapes` (`kind` "partial" or "marginal"), `screening`, `models` (the mgcv fits),
 #'   invisibly; the tables also in `summary/drivers/` (`drivers_<response>_fit.csv`, `_importance.csv`,
 #'   `_shapes.csv`; rows of other responses from earlier calls are kept).
 #' @examples
@@ -129,7 +135,7 @@ response_units <- function(v, m, response) {
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                              metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = TRUE,
                              k_spatial = NULL, block_m = 1000, folds = 5, importance = TRUE, min_share = 0.01,
-                             plot = TRUE, seed = 1) {
+                             screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, plot = TRUE, seed = 1) {
   if (!requireNamespace("mgcv", quietly = TRUE)) stop("greening_drivers() needs the mgcv package", call. = FALSE)
   response <- match.arg(response)
   cube <- open_cube(cube)
@@ -153,19 +159,20 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
   }
   masked <- read_water_mask(cube, 1, cube$meta$nrow)
   if (is.null(masked)) masked <- rep(FALSE, nrow(P))
-  has_tl <- "dz_treeline" %in% names(P) && file.exists(ruska_file(cube, "treeline.csv")) &&
+  has_tl <- "treeline_dist" %in% names(P) && file.exists(ruska_file(cube, "treeline.csv")) &&
     isTRUE(as.logical(utils::read.csv(ruska_file(cube, "treeline.csv"))$detected[1]))
   if (is.null(predictors)) {
-    predictors <- setdiff(names(P), c("landcover", if (has_tl) "elevation" else "dz_treeline"))
-    if (response != "trend") predictors <- setdiff(predictors, grep("^kinos_", predictors, value = TRUE))
-    predictors <- c(predictors, if ("landcover" %in% names(P)) "landcover", names(extra))
-    predictors <- unique(predictors)
+    predictors <- default_driver_predictors(trend = response %in% c("trend", "sen"))
+    if (!has_tl) predictors <- setdiff(predictors, "treeline_dist")
+    # one snow variable: kinos' (or snowman's) snow-cover duration, else the mean melt-out day
+    if ("snow_scd" %in% names(P)) predictors <- setdiff(predictors, "snow_sdd")
+    predictors <- c(intersect(predictors, names(P)), names(extra))
   }
   # the pixel's typical value of the same index and metric (where greenness starts from)
   typ <- if (response %in% c("trend", "sen", "relchange")) typical_for(cube, resp) else NULL
   set.seed(seed)
   blocks <- paste(floor(xy[, 1] / block_m), floor(xy[, 2] / block_m))
-  out_fit <- list(); out_imp <- list(); out_sh <- list(); models <- list()
+  out_fit <- list(); out_imp <- list(); out_sh <- list(); models <- list(); out_scr <- list()
   for (j in seq_along(resp$names)) {
     rn <- resp$names[j]
     y <- resp$values[[j]]; se <- resp$se[[j]]
@@ -179,6 +186,8 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
       mean(is.finite(x)) >= 0.8 && length(unique(stats::na.omit(signif(x, 4)))) >= 10
     }, logical(1))
     cont <- cont[keep]
+    # priority: elevation, then the pixel's typical value, then the order of `predictors`
+    cont <- unique(c(intersect("elevation", cont), intersect("typical", cont), cont))
     ok <- ok & stats::complete.cases(X[, cont, drop = FALSE])
     if ("landcover" %in% names(X)) ok <- ok & !is.na(X$landcover)
     idx <- which(ok)
@@ -200,6 +209,11 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
       lc[lc %in% names(tb)[tb < min_share]] <- "other"
       if (length(unique(lc)) < 2) use_lc <- FALSE else D$landcover <- stats::relevel(factor(lc), ref = names(which.max(table(lc))))
     }
+    # predictors that the ones before them (in priority order, with land cover) already describe are left out
+    scr <- screen_predictors(D, cont, factor_var = if (use_lc) "landcover", max_r2_pair = max_r2_pair,
+                             max_r2 = max_r2, enabled = screen)
+    out_scr[[rn]] <- cbind(response = rn, scr)
+    cont <- scr$term[scr$kept]
     terms <- c(if (use_lc) "landcover", paste0("s(", cont, ", k = ", k, ")"),
                if (spatial) paste0("s(east, north, k = ", k_spatial, ")"))
     labels <- c(if (use_lc) "landcover", cont, if (spatial) "location")
@@ -264,20 +278,106 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
                     rn, nrow(D), dev_full, cv["full"], cv["no_location"], paste(top, collapse = ", ")))
   }
   fit <- do.call(rbind, out_fit); imp <- do.call(rbind, out_imp); sh <- do.call(rbind, out_sh)
+  scr <- do.call(rbind, out_scr)
   if (is.null(fit)) return(invisible(NULL))
-  rownames(fit) <- rownames(imp) <- rownames(sh) <- NULL
+  rownames(fit) <- rownames(imp) <- rownames(sh) <- rownames(scr) <- NULL
   desc <- shape_description(sh[sh$kind == "partial", ])
   imp <- merge(imp, desc, by = c("response", "term"), all.x = TRUE, sort = FALSE)
   imp <- imp[order(imp$response, -imp$unique_dev), ]
   dd <- file.path(ruska_dirs(cube)$summary, "drivers")
   dir.create(dd, recursive = TRUE, showWarnings = FALSE)
   # tables are merged by response, so that a later call for other metrics or indices keeps the earlier rows
-  for (x in list(list(fit, "fit"), list(imp, "importance"), list(sh, "shapes"))) {
+  for (x in list(list(fit, "fit"), list(imp, "importance"), list(sh, "shapes"), list(scr, "screening"))) {
     f <- file.path(dd, paste0("drivers_", response, "_", x[[2]], ".csv"))
     merge_rows_csv(f, cbind(site = cube$meta$site_name, x[[1]]), key = "response")
   }
   if (plot) drivers_plot(cube, sh, imp, fit, response)
-  invisible(list(fit = fit, importance = imp, shapes = sh, models = models))
+  invisible(list(fit = fit, importance = imp, shapes = sh, screening = scr, models = models))
+}
+
+#' Default predictors of greening_drivers(), in priority order
+#'
+#' One predictor per aspect of the environment, each on the scale on which its effect is expected to work:
+#'
+#' | predictor | what it stands for |
+#' |---|---|
+#' | `elevation` | elevation (m): temperature, exposure, everything that changes with height |
+#' | `treeline_dist` | log10 of the vertical distance to the treeline (m, either side) + 1: the treeline zone vs the rest; with `elevation` in the model it tells whether the zone itself differs |
+#' | `slope` | steepness (degrees): soil depth, disturbance, drainage |
+#' | `solar` | clear-sky direct radiation on the slope over the season relative to flat ground: the energy side of aspect (it replaces northness, r ~0.99 with it) |
+#' | `eastness_hill` | east-west orientation of the hillside (300 m): morning vs afternoon sun, prevailing winds |
+#' | `tpi_large`, `tpi_small` | topographic position at 1 km (valley vs ridge) and 150 m (hollows, knolls; snow and wind exposure) |
+#' | `twi` | topographic wetness (depression-filled DEM) |
+#' | `log_dist_stream`, `log_dist_water` | log10 distance (m, plus one pixel) to streams (upslope area >= 0.1 km2) and to lakes and ponds: an effect that fades within tens of metres |
+#' | `snow_scd` | mean snow-cover duration (kinos, forests filled from the open ground nearby; else snowman), or the mean melt-out day (`snow_sdd`) |
+#' | `tree_share` | share of tree cover within 300 m |
+#' | `kinos_scd_trend` | (trend responses) kinos' trend of snow-cover duration |
+#'
+#' plus land cover (a factor) and, for trend-type responses, the pixel's typical value of the same index
+#' and metric (placed right after elevation). [screen_predictors()] then leaves out those that the earlier
+#' ones already describe.
+#' @param trend Include the snow trend (for trend responses).
+#' @return Character vector.
+#' @examples
+#' default_driver_predictors()
+#' @export
+default_driver_predictors <- function(trend = TRUE) {
+  c("elevation", "treeline_dist", "slope", "solar", "eastness_hill", "tpi_large", "tpi_small", "twi",
+    "log_dist_stream", "log_dist_water", "snow_scd", "snow_sdd", "tree_share", if (trend) "kinos_scd_trend",
+    "landcover")
+}
+
+#' Leave out predictors that others already describe
+#'
+#' Goes through the predictors in priority order and keeps one only where it varies independently of the
+#' ones kept before it: (1) no single kept predictor reproduces it (R2 of a natural spline of that predictor,
+#' `df` 4, at most `max_r2_pair`; nonlinear, so that e.g. the distance to a flat treeline, a V-shaped
+#' function of elevation, counts as reproduced), and (2) the kept ones together, as an additive spline model
+#' (with land cover), do not reproduce it (R2 at most `max_r2`, i.e. a generalised variance inflation factor
+#' of at most 1 / (1 - max_r2)). Run inside [greening_drivers()]; the table goes to
+#' `summary/drivers/drivers_<response>_screening.csv`.
+#' @param D Data frame with the predictors.
+#' @param vars Continuous predictors in priority order.
+#' @param factor_var Name of a factor in `D` kept before them all (land cover), or NULL.
+#' @param max_r2_pair,max_r2 Thresholds (see above).
+#' @param df Spline degrees of freedom.
+#' @param n Pixels used (a sample).
+#' @param enabled FALSE keeps all (the table is still made).
+#' @return Data frame: term, kept, r2_pair (largest), pair_with, r2_joint, reason.
+#' @examples
+#' \dontrun{
+#' dr <- greening_drivers(cube); dr$screening
+#' }
+#' @export
+screen_predictors <- function(D, vars, factor_var = NULL, max_r2_pair = 0.7, max_r2 = 0.9, df = 4, n = 5000,
+                              enabled = TRUE) {
+  idx <- seq_len(nrow(D))
+  if (length(idx) > n) idx <- sort(sample(idx, n))
+  Z <- D[idx, c(vars, factor_var), drop = FALSE]
+  r2 <- function(y, terms) {
+    if (!length(terms)) return(0)
+    f <- stats::as.formula(paste("y ~", paste(terms, collapse = " + ")))
+    m <- stats::lm(f, data = cbind(y = y, Z))
+    max(0, summary(m)$r.squared)
+  }
+  sp <- function(v) if (length(unique(Z[[v]])) > df + 2) paste0("splines::ns(", v, ", ", df, ")") else v
+  kept <- character(0)
+  rows <- vector("list", length(vars))
+  for (i in seq_along(vars)) {
+    v <- vars[i]
+    y <- Z[[v]]
+    pr <- vapply(kept, function(a) r2(y, sp(a)), numeric(1))
+    jt <- r2(y, c(vapply(kept, sp, ""), factor_var))
+    best <- if (length(pr)) which.max(pr) else NA
+    reason <- if (!is.na(best) && pr[best] > max_r2_pair) paste0("described by ", kept[best]) else
+      if (jt > max_r2) "described by the predictors before it together" else ""
+    keep <- !enabled || reason == ""
+    if (keep) kept <- c(kept, v)
+    rows[[i]] <- data.frame(term = v, kept = keep, r2_pair = if (is.na(best)) NA else unname(pr[best]),
+                            pair_with = if (is.na(best)) NA else kept[best], r2_joint = jt,
+                            reason = if (keep && reason != "") paste(reason, "(kept: screen off)") else reason)
+  }
+  do.call(rbind, rows)
 }
 
 # Internal: squared SEs without the part that all pixels share (the sensor offsets and landscape trends in
