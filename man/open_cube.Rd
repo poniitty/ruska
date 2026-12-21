@@ -16,3 +16,8 @@ and \code{meta} (settings and grid).
 \description{
 Open an existing data cube
 }
+\examples{
+\dontrun{
+cube <- open_cube("/scratch/project/sites/kilpisjarvi/ruska/cube")
+}
+}

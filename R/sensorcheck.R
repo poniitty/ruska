@@ -40,6 +40,11 @@
 #'   `placebo_satellite`, `placebo_era` (with z = offset / offset_sd), `split` (empirical vs reported
 #'   standard deviations) and `season`, and `summary` (one line per check and index). Nothing is written
 #'   to the cube.
+#' @examples
+#' \dontrun{
+#' sensor_offsets(cube)
+#' rob <- sensor_robustness(cube)
+#' }
 #' @export
 sensor_robustness <- function(cube, vars = "ndvi", tests = c("placebo_satellite", "placebo_era", "split", "season"),
                               n_rows = 40, n_split = 10, min_years = 8, seed = 1, reference = "OLI",

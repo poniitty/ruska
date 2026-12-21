@@ -90,3 +90,10 @@ of the peak (0) and the peak (1); \code{phase} is "before" (stage < 0.15 before 
 thresholds of the MODIS and HLS phenology products; \code{days_since_up} counts from the day the curve
 passed half-way to the peak (the season-year's \code{up_doy}). \code{rate} is the slope of the curve.
 }
+\examples{
+\dontrun{
+fit_pixels(cube)
+ex <- extract_points(cube, "plots.gpkg", id = "plot")
+per <- summarise_periods(ex, periods)    # periods: id, start, end
+}
+}

@@ -47,6 +47,12 @@
 #' @param save Write modis_check.rds into the cube.
 #' @return A list (class "ruska_modis_check") with offsets, trends, series, scenes (per-scene medians) and
 #'   settings.
+#' @examples
+#' \dontrun{
+#' # MCD43A4 extraction of the site (e.g. inst/scripts/bridge/modis_extract.R)
+#' chk <- modis_check(cube, "kilpisjarvi_modis.rds")
+#' chk
+#' }
 #' @export
 modis_check <- function(cube, modis, vars = c("ndvi", "nirv", "ndmi"), min_cover = 0.8,
                         window = c(0.15, 0.85), min_cells = 5, quality_max = 1L, table = TRUE, save = TRUE) {
@@ -176,6 +182,11 @@ print.ruska_modis_check <- function(x, ...) {
 #' @param max_z Leave a sensor unchanged where |residual| / combined sd exceeds this (a conflict to look at,
 #'   not to average away).
 #' @return The updated table of offsets (invisibly).
+#' @examples
+#' \dontrun{
+#' chk <- modis_check(cube, "kilpisjarvi_modis.rds")
+#' apply_modis_offsets(cube, chk)           # then rerun cluster_priors() and fit_trends()
+#' }
 #' @export
 apply_modis_offsets <- function(cube, check = NULL, sensors = NULL, vars = NULL, drift = FALSE, max_z = 4) {
   cube <- open_cube(cube)

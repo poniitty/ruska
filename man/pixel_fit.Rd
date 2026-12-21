@@ -40,3 +40,9 @@ detection the day and size of a drop in that season-year) and \code{obs} (the pi
 Reconstructs the fitted curves of one pixel from the stored pixel models, for plotting: the curve
 of every season-year, the typical curve and the observations with their screening codes.
 }
+\examples{
+\dontrun{
+fit_pixels(cube)
+pf <- pixel_fit(cube, x = 456000, y = 7660000, var = "ndvi")
+}
+}

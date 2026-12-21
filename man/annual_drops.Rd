@@ -101,3 +101,11 @@ Well-observed pixels keep their own test, so the edges of a drop patch are not s
 pixel-year is in \verb{drops_<source>_<var>_basis.tif} (0 own observations, 1 pooled with fewer than \code{min_obs},
 2 neighbours only) and the pooled area in the table.
 }
+\examples{
+\dontrun{
+relative_change(cube)                     # for source = "relchange"
+d <- annual_drops(cube)
+fit_pixels(cube, n_draws = 10)            # for source = "anomaly"
+annual_drops(cube, source = "anomaly")
+}
+}

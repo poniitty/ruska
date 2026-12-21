@@ -48,3 +48,9 @@ Cost: the priors on \code{prior_pixels} pixels and the trend fit (with its pilot
 15-25 \% of a full run at the defaults on a 150 x 150 px site. Nothing of the main run is overwritten
 (sensors_\if{html}{\out{<variant>}}.rds, priors_\if{html}{\out{<variant>}}.rds, trend_\if{html}{\out{<var>}}\emph{\if{html}{\out{<variant>}}.tif, trends}\if{html}{\out{<variant>}}.rds).
 }
+\examples{
+\dontrun{
+fit_trends(cube)
+trend_sensitivity(cube, "global", workers = 1)
+}
+}

@@ -28,6 +28,12 @@
 #' @param file Output file name in the results folder ([ruska_dirs()]).
 #' @param rows Rows per chunk.
 #' @return The written `SpatRaster` (invisibly).
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube, workers = 8)
+#' snow_dates(cube)                          # optional: melt-out layers
+#' tf <- typical_features(cube)
+#' }
 #' @export
 typical_features <- function(cube, vars = NULL, step = 10,
                              sd_metrics = c("mean", "peak", "up_doy", "down_doy", "spring_shift", "autumn_shift",
@@ -158,6 +164,12 @@ typical_features <- function(cube, vars = NULL, step = 10,
 #'   and cluster (0 = landscape) the pixels, the share with a reliable estimate, the share cut short by
 #'   snow, and over the reliable pixels the median and quartiles of the onsets (yellow and red `up_doy`),
 #'   intensities and balance, and the median SEs.
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube, n_draws = 10)           # Sentinel-2 with PSRI and mARI
+#' snow_dates(cube)                          # optional: snow cutting the colour season
+#' colour_summary(cube)
+#' }
 #' @export
 colour_summary <- function(cube, red = "mari", yellow = "psri", max_gap = 10, snow_days = 7, file = "colour.tif") {
   cube <- open_cube(cube)

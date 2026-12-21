@@ -19,7 +19,7 @@ find_treeline(
 )
 }
 \arguments{
-\item{cube}{A cube (or its directory).}
+\item{cube}{A cube (or its directory) with snowman's predictors (DEM and \code{ESALC.tif}). Run it before \code{\link[=site_predictors]{site_predictors()}} (or rerun that), so that the predictors include \code{dz_treeline}.}
 
 \item{level, margin_m, smooth_m, min_forest, max_width_m, max_forest_above, min_tundra_share, max_cells}{As in kinos (defaults 0.5, 25, 300, 0.15, 400, 0.05, 0.1, 1e5).}
 
@@ -47,4 +47,11 @@ Writes \code{results/treeline.tif} (\code{dz_treeline}: elevation above the line
 \code{tundra}: 1 above the line lowered by \code{margin_m}, 0 below) and \code{summary/treeline.csv} (parameters,
 the line on flat ground and on north / south / east / west-facing slopes, checks; with kinos' line
 for comparison where kinos has found one for the same site).
+}
+\examples{
+\dontrun{
+tl <- find_treeline(cube)
+site_predictors(cube)                     # now with dz_treeline
+tl$params
+}
 }

@@ -52,3 +52,9 @@ yearly curves lean on the cluster priors. The season mean is also given as the i
 season window (index x days, the "large integral"). With \code{snow = TRUE} and snow.tif from
 \code{\link[=snow_dates]{snow_dates()}}, the melt-out day gets its Sen slope too (years where melt-out was bracketed).
 }
+\examples{
+\dontrun{
+fit_pixels(cube, n_draws = 10)
+sen_trends(cube)
+}
+}

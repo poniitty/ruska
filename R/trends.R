@@ -113,6 +113,13 @@
 #'   `results/sensitivity/`) trend_<var>.tif (layers named by metric_trend, metric_trend_se, typical_metric,
 #'   and n_obs, n_years, first_year, last_year) and trends.rds; without a suffix also the landscape trends
 #'   and their timing support to `summary/` (landscape_trends.csv, timing_support.csv).
+#' @examples
+#' \dontrun{
+#' # Landsat: after sensor_offsets() and cluster_priors()
+#' tr <- fit_trends(cube, workers = 2, memmax = 3)
+#' tr$landscape                              # also summary/landscape_trends.csv
+#' fit_trends(cube, year_range = c(1999, 2026), pixels = 3000, suffix = "_y99")
+#' }
 #' @export
 fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_trend = FALSE,
                        pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
@@ -902,11 +909,15 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #' the full-period trend is a diagnostic of the correction, and in data-rich eras (OLI) a description of the
 #' recent trend. Outputs trend_<var>_era_<name>.tif and trends_era_<name>.rds.
 #'
-#' @param cube A ruska cube.
+#' @param cube A ruska cube after [cluster_priors()] (and, for Landsat, [sensor_offsets()]).
 #' @param eras Named list of sensor classes per era.
 #' @param min_years Eras with fewer season-years of observations are skipped (default 8).
 #' @param ... Passed to [fit_trends()] (e.g. pixels, workers, vars).
 #' @return Invisibly, the trend files per era.
+#' @examples
+#' \dontrun{
+#' fit_era_trends(cube)                     # after cluster_priors()
+#' }
 #' @export
 fit_era_trends <- function(cube, eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
                            min_years = 8, ...) {

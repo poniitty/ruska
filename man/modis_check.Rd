@@ -70,3 +70,10 @@ part, median over the site's cells), an independent level trend for 2000-.
 
 Pre-1999 Landsat 5 (TM0) and the years before MODIS cannot be checked this way.
 }
+\examples{
+\dontrun{
+# MCD43A4 extraction of the site (e.g. inst/scripts/bridge/modis_extract.R)
+chk <- modis_check(cube, "kilpisjarvi_modis.rds")
+chk
+}
+}

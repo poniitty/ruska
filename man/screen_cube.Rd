@@ -120,3 +120,10 @@ their robust residual scales (\verb{<var>_scale}), the numbers of clear and kept
 \item \code{screen_scenes.csv} (scene statistics and flags) and \code{screen.rds} (settings).
 }
 }
+\examples{
+\dontrun{
+cube <- build_cube("kilpisjarvi", base_dir)
+screen_cube(cube, workers = 8, memmax = 3)   # baselines, screening, water/built/field masks
+screen_summary(cube)
+}
+}

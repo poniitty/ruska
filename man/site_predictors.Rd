@@ -47,3 +47,9 @@ of \verb{<site>/kinos/results/maps/trends_*.tif}) where kinos has been run in th
 \item \code{dz_treeline} (m above the elevational treeline) where \code{\link[=find_treeline]{find_treeline()}} found one.
 }
 }
+\examples{
+\dontrun{
+# snowman's predictors/ (COPDEM.tif, ESALC.tif) must exist
+p <- site_predictors(cube)
+}
+}

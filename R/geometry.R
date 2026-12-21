@@ -64,6 +64,12 @@
 #'   pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason, shift_est_x /
 #'   shift_est_y (estimated shift, pixels), shift_gain (correlation gain at the best whole-pixel shift),
 #'   shift_x / shift_y (whole-pixel shift applied in this run).
+#' @examples
+#' \dontrun{
+#' # run by build_cube(geometry = TRUE); on its own for an existing Landsat cube:
+#' g <- geometry_check(cube)
+#' screen_cube(cube)                         # then rescreen and redo the later steps
+#' }
 #' @export
 geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 20000, block_rows = 24, shift_px = 4,
                            ref_days = 15, untested = c("tier", "keep"), tier2 = c("test", "drop"),

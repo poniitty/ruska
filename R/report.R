@@ -40,6 +40,11 @@
 #'   (one row per cluster), `classes` (shares of water, static, weak, seasonal and flexible pixels), `shifts` (cluster shifts per season-year), `convergence` (largest change of the
 #'   landscape's spring and autumn shifts and of any cluster's shift in every pass), `screening` (outcome shares) and `warnings`. Printing it shows the key facts
 #'   and the warnings; the plots are written to `dir`.
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube)                          # or fit_trends() for Landsat
+#' site_report(cube)                         # summary/, figures/, warnings
+#' }
 #' @export
 site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", screening = TRUE,
                         min_support = 5, sample = 1e5, haze = TRUE, summary = TRUE) {

@@ -65,3 +65,10 @@ far zones at its elevation: > 0 = a peak at the treeline beyond the elevation gr
 elevation of the peak of the profile (25 m bands smoothed over three bands) with the bootstrap shares
 of peaks in each zone.
 }
+\examples{
+\dontrun{
+fit_trends(cube); find_treeline(cube); site_predictors(cube)
+tg <- treeline_greening(cube, response = "trend", vars = "ndvi")
+tg$tests
+}
+}

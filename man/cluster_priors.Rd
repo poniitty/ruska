@@ -232,3 +232,11 @@ years (\code{\link[=fit_pixels]{fit_pixels()}}).
 Years in which a cluster has fewer than 3 scenes with at least \code{min_n} observations get the
 landscape's values for that year.
 }
+\examples{
+\dontrun{
+cluster_pixels(cube, n_clusters = 8)
+# Landsat: sensor_offsets(cube) first (run here if sensors.rds is missing)
+pr <- cluster_priors(cube, workers = 8, memmax = 3)
+pr$converged
+}
+}

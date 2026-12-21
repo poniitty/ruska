@@ -76,6 +76,13 @@ scl_snow_classes <- 11L
 #'   relocated and downloaded again, a classification redone) is rebuilt. Scenes that fail it are rejected in [qa_classes()].
 #' @param geometry_args Arguments passed to [geometry_check()].
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
+#' @examples
+#' \dontrun{
+#' # snowman's files in <base_dir>/<site>/imagery and classifications/
+#' cube <- build_cube("kilpisjarvi", "/scratch/project/sites", workers = 8)
+#' # Landsat: the geometry check runs by default (geometry = TRUE)
+#' cube <- open_cube("/scratch/project/sites/kilpisjarvi/ruska/cube")   # later sessions
+#' }
 #' @export
 build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_prob = 10,
                        max_buffer = 10, classification = c("auto", "require", "none"), ndsi_snow = 0.4,
@@ -524,6 +531,10 @@ check_worker_threads <- function() {
 #' @param dir Directory of the cube (see [build_cube()]), or a `ruska_cube` object (returned as is).
 #' @return A `ruska_cube` object: a list with `dir`, `scenes` (the scene table, one row per layer)
 #'   and `meta` (settings and grid).
+#' @examples
+#' \dontrun{
+#' cube <- open_cube("/scratch/project/sites/kilpisjarvi/ruska/cube")
+#' }
 #' @export
 open_cube <- function(dir) {
   if (inherits(dir, "ruska_cube")) return(dir)

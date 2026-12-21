@@ -68,3 +68,9 @@ short unobserved period (the start of the season-years is then less clear); poss
 layers (\code{\link[=fit_pixels]{fit_pixels()}}), season-years whose spring or autumn timing rests mainly on the cluster
 priors (median data share < 0.3).
 }
+\examples{
+\dontrun{
+fit_pixels(cube)                          # or fit_trends() for Landsat
+site_report(cube)                         # summary/, figures/, warnings
+}
+}

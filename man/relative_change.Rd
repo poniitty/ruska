@@ -124,3 +124,11 @@ use \code{terms = "none"} within one sensor era to keep it. Pixel-specific effec
 (terrain x overpass time) do not cancel: \code{\link[=relchange_diagnostics]{relchange_diagnostics()}} checks them against slope
 orientation, and the share of steps per year shows whether breaks cluster at sensor changes.
 }
+\examples{
+\dontrun{
+cluster_pixels(cube)                      # needs the screening and clusters only
+relative_change(cube)
+relchange_diagnostics(cube)
+annual_drops(cube)
+}
+}

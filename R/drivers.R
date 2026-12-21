@@ -97,7 +97,7 @@ response_units <- function(v, m, response) {
 #' response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 #' others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
 #'
-#' @param cube A cube (or its directory).
+#' @param cube A cube (or its directory) after the step that made the responses ([fit_trends()], [fit_pixels()], [sen_trends()] or [relative_change()]). [site_predictors()] runs when its file is missing or stale; run [find_treeline()] first to have `dz_treeline`.
 #' @param response `"trend"` (default), `"typical"`, `"relchange"` or `"sen"`.
 #' @param vars Indices (e.g. `c("ndvi", "nirv")`).
 #' @param metrics Metrics (default [analysis_metrics()]).
@@ -119,6 +119,12 @@ response_units <- function(v, m, response) {
 #' @return A list: `fit`, `importance`, `shapes` (`kind` "partial" or "marginal"), `models` (the mgcv fits),
 #'   invisibly; the tables also in `summary/drivers/` (`drivers_<response>_fit.csv`, `_importance.csv`,
 #'   `_shapes.csv`; rows of other responses from earlier calls are kept).
+#' @examples
+#' \dontrun{
+#' fit_trends(cube); find_treeline(cube)
+#' dr <- greening_drivers(cube, response = "trend", vars = "ndvi")
+#' dr$importance
+#' }
 #' @export
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                              metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = TRUE,

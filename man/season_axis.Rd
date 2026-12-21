@@ -27,3 +27,8 @@ baseline over the pixels (the gap rule alone would put the start at the cloudies
 which in the tropics is the green peak). A season-year is labelled with the calendar year in which
 it starts.
 }
+\examples{
+\dontrun{
+ax <- season_axis(cube)                   # after screen_cube()
+}
+}

@@ -48,3 +48,9 @@ within \code{gap} days of each other form an episode (at least \code{min_scenes}
 episode should be read with care (a slight early-senescence / low-level bias). Only scenes in the
 season window are judged.
 }
+\examples{
+\dontrun{
+fit_pixels(cube)
+hz <- scene_check(cube)
+}
+}

@@ -51,3 +51,10 @@ taken as reliable) and the colour has an onset date. With \code{\link[=snow_date
 cut short by snow when snow-on (its estimate, or the first snowy observation) came before the later of
 the two colour peaks or within \code{snow_days} after it: the intensity may then be truncated.
 }
+\examples{
+\dontrun{
+fit_pixels(cube, n_draws = 10)           # Sentinel-2 with PSRI and mARI
+snow_dates(cube)                          # optional: snow cutting the colour season
+colour_summary(cube)
+}
+}

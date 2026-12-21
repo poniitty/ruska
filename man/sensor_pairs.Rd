@@ -32,3 +32,10 @@ pair differences are set against the differences that the fitted harmonisation p
 observations (sensor offsets at their levels and dates, minus the illumination terms of both scenes).
 Pairs, not pixels, are the units: each pair's median is one value.
 }
+\examples{
+\dontrun{
+sensor_offsets(cube)
+chk <- sensor_pairs(cube, max_days = 3)
+chk$summary
+}
+}

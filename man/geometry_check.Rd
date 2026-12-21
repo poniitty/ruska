@@ -104,3 +104,10 @@ Failed scenes get \code{geom_ok = FALSE} in scenes.csv, and \code{\link[=qa_clas
 drop out of the screening and everything after it. Results are in geometry.csv. Run by \code{\link[=build_cube]{build_cube()}};
 for an existing cube run it once, then \code{\link[=screen_cube]{screen_cube()}} and the later steps again.
 }
+\examples{
+\dontrun{
+# run by build_cube(geometry = TRUE); on its own for an existing Landsat cube:
+g <- geometry_check(cube)
+screen_cube(cube)                         # then rescreen and redo the later steps
+}
+}

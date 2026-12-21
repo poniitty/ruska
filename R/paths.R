@@ -58,6 +58,10 @@ ruska_dirs <- function(cube) {
 #' @param cube A `ruska_cube` or its directory.
 #' @param name File name, e.g. `"trend_ndvi.tif"`, `"metrics_ndvi.tif"`, `"landscape_trends.csv"`.
 #' @return The path.
+#' @examples
+#' \dontrun{
+#' terra::rast(ruska_file(cube, "trend_ndvi.tif"))
+#' }
 #' @export
 ruska_file <- function(cube, name) {
   dd <- ruska_dirs(cube)

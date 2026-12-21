@@ -44,3 +44,10 @@ pixels of them (shore mixels, whose signal mixes vegetation and water), get no k
 Sen2Cor sometimes calls water, stay well below the default threshold (Varangerbotn: shares up to 0.2
 with peak NDVI 0.7-0.8). \code{\link[=screen_cube]{screen_cube()}} runs it; on a cube screened before it existed, run it once.
 }
+\examples{
+\dontrun{
+# renew only the masks of an existing screening, then redo the clusters and later steps
+water_mask(cube, mask_built = TRUE, mask_fields = TRUE)
+cluster_pixels(cube, n_clusters = 8)
+}
+}

@@ -7,7 +7,7 @@
 relchange_diagnostics(cube, suffix = "")
 }
 \arguments{
-\item{cube}{A \code{ruska_cube} or its directory.}
+\item{cube}{A \code{ruska_cube} or its directory, after \code{\link[=relative_change]{relative_change()}}.}
 
 \item{suffix}{Suffix of the relative-change outputs.}
 }
@@ -22,4 +22,10 @@ season-year, flagged where it peaks at a change of sensors (an artefact signatur
 the total change with the typical level and with slope orientation (pole-facing component, from
 terrain.tif), which the scene-wide terms should leave near zero unless real; and the landscape share
 of pixels whose total change is beyond 3 standard errors.
+}
+\examples{
+\dontrun{
+relative_change(cube)
+relchange_diagnostics(cube)
+}
 }
