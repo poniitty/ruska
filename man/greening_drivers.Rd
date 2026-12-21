@@ -19,12 +19,15 @@ greening_drivers(
   folds = 5,
   importance = TRUE,
   min_share = 0.01,
+  screen = TRUE,
+  max_r2_pair = 0.7,
+  max_r2 = 0.9,
   plot = TRUE,
   seed = 1
 )
 }
 \arguments{
-\item{cube}{A cube (or its directory) after the step that made the responses (\code{\link[=fit_trends]{fit_trends()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=sen_trends]{sen_trends()}} or \code{\link[=relative_change]{relative_change()}}). \code{\link[=site_predictors]{site_predictors()}} runs when its file is missing or stale; run \code{\link[=find_treeline]{find_treeline()}} first to have \code{dz_treeline}.}
+\item{cube}{A cube (or its directory) after the step that made the responses (\code{\link[=fit_trends]{fit_trends()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=sen_trends]{sen_trends()}} or \code{\link[=relative_change]{relative_change()}}). \code{\link[=site_predictors]{site_predictors()}} runs when its file is missing or stale; run \code{\link[=find_treeline]{find_treeline()}} first to have \code{treeline_dist}.}
 
 \item{response}{\code{"trend"} (default), \code{"typical"}, \code{"relchange"} or \code{"sen"}.}
 
@@ -32,9 +35,10 @@ greening_drivers(
 
 \item{metrics}{Metrics (default \code{\link[=analysis_metrics]{analysis_metrics()}}).}
 
-\item{predictors}{Predictor names (default: all of \code{\link[=site_predictors]{site_predictors()}} that vary, with
-\code{dz_treeline} replacing \code{elevation} where a treeline was found, and the pixel's typical value of the
-same index and metric for trend-type responses).}
+\item{predictors}{Predictor names in priority order (default \code{\link[=default_driver_predictors]{default_driver_predictors()}}: one per aspect
+of the environment, on the scale on which it is expected to act; \code{treeline_dist} where a treeline was
+found; for trend-type responses also the pixel's typical value of the same index and metric). Those that
+the ones before them already describe are left out (\code{\link[=screen_predictors]{screen_predictors()}}).}
 
 \item{extra}{Named list of extra predictor rasters (SpatRaster or file), resampled to the cube grid
 (e.g. grazing pressure, geology, soil).}
@@ -54,21 +58,27 @@ that it takes up broad patterns, not the local ones that the predictors describe
 
 \item{min_share}{Land-cover classes with fewer pixels are pooled as "other".}
 
+\item{screen, max_r2_pair, max_r2}{Leave out predictors that the ones before them already describe
+(\code{\link[=screen_predictors]{screen_predictors()}}; table \verb{drivers_<response>_screening.csv}).}
+
 \item{plot}{Write the response shapes to \verb{summary/figures/}.}
 
 \item{seed}{Random seed.}
 }
 \value{
-A list: \code{fit}, \code{importance}, \code{shapes} (\code{kind} "partial" or "marginal"), \code{models} (the mgcv fits),
+A list: \code{fit}, \code{importance}, \code{shapes} (\code{kind} "partial" or "marginal"), \code{screening}, \code{models} (the mgcv fits),
 invisibly; the tables also in \verb{summary/drivers/} (\verb{drivers_<response>_fit.csv}, \verb{_importance.csv},
 \verb{_shapes.csv}; rows of other responses from earlier calls are kept).
 }
 \description{
 Post-hoc models of per-pixel greening (trends of \code{\link[=fit_trends]{fit_trends()}}, or their typical values, relative
-change, Sen slopes) against the environment of each pixel (\code{\link[=site_predictors]{site_predictors()}}: topography, wetness,
-streams and water, land cover and tree cover around, solar radiation, snow from snowman and snow trends
-from kinos where they exist, elevation above the treeline where one was found, and for trends the
-pixel's typical greenness). One generalised additive model per response (mgcv::bam):
+change, Sen slopes) against the environment of each pixel (\code{\link[=site_predictors]{site_predictors()}}; the default set
+\code{\link[=default_driver_predictors]{default_driver_predictors()}} has one predictor per aspect: elevation, distance to the treeline (log)
+where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
+distances to streams and water (log), snow-cover duration, tree cover around, land cover, the snow trend
+for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
+them already describe are left out first (\code{\link[=screen_predictors]{screen_predictors()}}), so that every effect in the model can
+be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 }
 \details{
 \code{y = intercept + landcover + s(x1) + ... + s(xp) [+ s(easting, northing)] + e}

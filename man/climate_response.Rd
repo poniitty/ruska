@@ -66,7 +66,9 @@ observed, climate-expected and unexplained landscape trends), \code{clusters} (s
 \verb{<response>_<feature>} (shrunk sensitivity per unit of the feature), \verb{_se}, \verb{_z} (raw), \verb{_std} (effect
 of a one-standard-deviation year), \verb{<response>_trend_obs}, \verb{_trend_climate}, \verb{_trend_unexplained}
 (per decade) and \verb{_trend_unexplained_se}, \verb{_climate_sd}, \verb{_resid_sd}, \verb{_climate_share}, \verb{_resid_ac1},
-\verb{_n_years}; for terms of groups not selected \verb{<response>_<feature>_added} and \verb{_added_z}. Tables
+\verb{_n_years}; for terms of groups not selected \verb{<response>_<feature>_added} and \verb{_added_z}; \code{snow_imputed}
+(1 where kinos had no snow and \code{\link[=read_kinos]{read_kinos()}} filled it: melt-out there is the open ground's nearby, so
+read their snow sensitivities with that in mind). Tables
 \verb{summary/climate_landscape_<var>.csv} (all candidates, \code{selected}), \verb{summary/climate_terms_<var>.csv}
 (pixel medians and shares with |z| > 2, \code{in_model} FALSE for added terms) and
 \verb{summary/climate_pixels_<var>.csv} (pixel medians of the trend split and stability).

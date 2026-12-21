@@ -25,7 +25,9 @@
 #' | `winter_rain` | precipitation at above 0.5 degC in the same winter | mm |
 #' | `t_summer_prev` | `t_summer` of the previous season-year | degC |
 #'
-#' Where kinos has no melt-out for a pixel-year (water, snow-free year, outside kinos' maps), the pixel's
+#' kinos leaves forests out of its snow maps; [read_kinos()] fills them from the terrain and the nearby open
+#' ground (`imputed` in the result marks those pixels), so their melt-out is an estimate of the open ground's
+#' around them. Where kinos still has no melt-out for a pixel-year (water, a snow-free year), the pixel's
 #' median melt-out over the years is used for the windows and `melt` is NA.
 #'
 #' @param cube A cube (or its directory) after [fit_pixels()].
@@ -35,7 +37,8 @@
 #' @param years Season-years; default those of the season axis.
 #' @param bin Temperature offset bins (degC) for the threshold features.
 #' @return A list: `X` (array cells x years x features), `cells`, `years`, `features` (a data frame of the
-#'   features with their windows and units).
+#'   features with their windows and units), `typical` (up, peak, down days), `imputed` (logical per cell: snow
+#'   filled by [read_kinos()]).
 #' @examples
 #' \dontrun{
 #' fit_pixels(cube, n_draws = 10)
@@ -143,5 +146,7 @@ climate_features <- function(cube, kinos = NULL, var = "ndvi", cells = NULL, yea
                "previous senescence + 30 d to melt-out", "previous senescence + 30 d to melt-out",
                "previous season-year's t_summer"),
     unit = c("day", "degC", "degC d", "degC", "kPa", "mm", "W m-2", "degC", "degC d", "mm", "degC"))
-  list(X = X, cells = cells, years = years, features = info, typical = cbind(up = up, peak = pk, down = dn))
+  imp <- if (length(kinos$snow_imputed)) kinos$snow_imputed[cells] else rep(FALSE, length(cells))
+  list(X = X, cells = cells, years = years, features = info, typical = cbind(up = up, peak = pk, down = dn),
+       imputed = imp)
 }

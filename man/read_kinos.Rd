@@ -4,7 +4,13 @@
 \alias{read_kinos}
 \title{Weather and snow from kinos on the cube grid}
 \usage{
-read_kinos(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_rate = NULL)
+read_kinos(
+  cube,
+  kinos_dir = NULL,
+  hydro_start_month = NULL,
+  lapse_rate = NULL,
+  fill_gaps = TRUE
+)
 }
 \arguments{
 \item{cube}{A cube (or its directory).}
@@ -15,12 +21,19 @@ read_kinos(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_rate = NULL)
 Default from \code{kinos.rds}, else 9 (September).}
 
 \item{lapse_rate}{Temperature lapse rate (degC per m). Default from \code{kinos.rds}, else -0.0065.}
+
+\item{fill_gaps}{Fill the land pixels that kinos' snow maps leave out (forests, built-up land): each such
+pixel gets a mean over the years from a regression on terrain (elevation, slope, northness, eastness,
+topographic position) fitted on the open ground, plus the residuals of the nearby open ground, and each
+year the anomaly of the nearby open ground (block means on a grid of up to ~150 cells across). The
+filled values are the snow such a pixel would have on open ground nearby, not a measurement under the
+canopy; \code{snow_imputed} marks them.}
 }
 \value{
 A list of class \code{ruska_kinos}: \code{daily} (data frame: date, T (degC), P (mm), SW (W m-2), Td,
 VPD (kPa), landscape means at \code{z_ref}), \code{z_ref}, \code{lapse_rate}, \code{hydro_start_month}, \code{snow} (a list of
 matrices, pixels x hydrological years, of dates as numbers (days since 1970-01-01): \code{sdd}, and
-\code{onset} where present), \code{snow_years}, \code{elev} (pixel elevation on the cube grid, m, from the site DEM)
+\code{onset} where present), \code{snow_years}, \code{snow_imputed} (logical per pixel: filled by \code{fill_gaps}), \code{elev} (pixel elevation on the cube grid, m, from the site DEM)
 and \code{dir}.
 }
 \description{

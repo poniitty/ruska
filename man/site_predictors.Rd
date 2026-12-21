@@ -36,15 +36,24 @@ smoothed over \code{hill_m}), \code{tpi_small}, \code{tpi_large} (elevation minu
 hollows negative, ridges positive), \code{twi} (topographic wetness index, ln(a / tan slope) with the D8
 upslope area per unit contour width a), \code{solar} (clear-sky direct radiation on the slope over the
 season window relative to flat ground, without cast shadows), \code{dist_stream} (m to the nearest cell
-with an upslope area of at least \code{stream_km2});
-\item water and land cover: \code{dist_water} (m to water: ruska's water pixels or ESA WorldCover water),
+with an upslope area of at least \code{stream_km2}) and \code{log_dist_stream} (log10 of it plus one pixel).
+Flow is routed by D8 (each cell to its steepest lower neighbour) on the DEM with its depressions filled
+(Planchon & Darboux 2002), so that pits and flats of the 30 m DEM do not end the flow paths;
+\item water and land cover: \code{dist_water} (m to water: ruska's water pixels or ESA WorldCover water) and
+\code{log_dist_water} (log10 of it plus one pixel: an effect of water fades within tens of metres),
 \code{landcover} (WorldCover code: 10 tree, 20 shrub, 30 grass, 60 bare, 70 snow and ice, 90 wetland,
 100 moss and lichen ...), \code{tree_share} (share of tree cover within \code{share_m} metres);
 \item snow: \code{snow_scd}, \code{snow_melt}, \code{snow_onset} (multi-year snow-cover days, melt-out and onset day from
 snowman's \code{snow_variables.tif}, where \code{snowman::calc_snow_variables()} has been run), and kinos' snow
 trends per decade (\code{kinos_scd_trend}, \code{kinos_sdd_trend}, \code{kinos_onset_trend}, from the longest period
 of \verb{<site>/kinos/results/maps/trends_*.tif}) where kinos has been run in the same site folder;
-\item \code{dz_treeline} (m above the elevational treeline) where \code{\link[=find_treeline]{find_treeline()}} found one.
+\code{snow_scd} (kinos' mean snow-cover duration over the cube's years, days) or, without kinos' duration
+maps, \code{snow_sdd} (mean melt-out day of the year). kinos leaves out forests (and built-up land, water),
+so their snow values and kinos' SCD trend are filled from a regression on elevation, solar radiation
+and topographic position plus the residuals of the nearby open ground (\code{snow_imputed} = 1 where filled):
+the snow such a pixel would have without its canopy, not a measurement under it;
+\item \code{dz_treeline} (m above the elevational treeline) and \code{treeline_dist} (log10 of its absolute value
+plus 1 m: 0 at the line, 1 at 10 m, 2 at 100 m) where \code{\link[=find_treeline]{find_treeline()}} found one.
 }
 }
 \examples{
