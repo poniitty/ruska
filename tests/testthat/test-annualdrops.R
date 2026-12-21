@@ -38,4 +38,16 @@ test_that("annual_drops() maps a planted defoliation and little else", {
     expect_true(file.exists(file.path(ruska_dirs(cube)$summary, paste0("drop_area_", src, "_ndvi.csv"))))
   }
   expect_true(file.exists(file.path(ruska_dirs(cube)$figures, "drop_area_relchange_ndvi.png")))
+  # spatial pooling: pixel-years below min_obs judged with their neighbours; without it they stay untested
+  tab <- suppressMessages(annual_drops(cube, min_obs = 6, plot = FALSE))
+  tab0 <- suppressMessages(annual_drops(cube, min_obs = 6, spatial = FALSE, plot = FALSE))
+  expect_true(all(c("area_ha_pooled", "n_pooled") %in% names(tab)))
+  expect_gt(sum(tab$n_tested), sum(tab0$n_tested))
+  bs <- terra::values(terra::rast(ruska_file(cube, "drops_relchange_ndvi_basis.tif")))
+  expect_true(all(bs[is.finite(bs)] %in% 0:2))
+  m <- terra::values(terra::rast(ruska_file(cube, "drops_relchange_ndvi.tif")))
+  hit <- is.finite(m) & m < 0
+  # pooled pixels are not flagged more often than own ones outside the event and drought years
+  q <- !colnames(m) %in% c("2012", "2013")
+  expect_lt(mean(hit[, q][bs[, q] %in% 1:2]), 0.01)
 })

@@ -23,6 +23,16 @@
 #' observations); it is a drop when its z value is below `-z` and the drop is at least `min_drop` index
 #' units.
 #'
+#' With `spatial` (default), pixel-years below `min_obs` (Landsat 7's scan-line gaps after 2003, cloud
+#' edges) are judged with their neighbours: their own anomaly, if any, is combined with the precision-weighted
+#' mean anomaly of the well-observed pixels of the same cluster within `radius` pixels (empirical Bayes; the
+#' prior's width is the real variation between neighbours, estimated per year from the well-observed pixels).
+#' Only the measurement part of the uncertainty is pooled, so the test still compares the drop with normal
+#' year-to-year variation. Pixels without any observation get the neighbours' value and its uncertainty.
+#' Well-observed pixels keep their own test, so the edges of a drop patch are not smeared. The basis of every
+#' pixel-year is in `drops_<source>_<var>_basis.tif` (0 own observations, 1 pooled with fewer than `min_obs`,
+#' 2 neighbours only) and the pooled area in the table.
+#'
 #' @param cube A `ruska_cube` or its directory.
 #' @param var Index (default "ndvi").
 #' @param source "relchange", "anomaly" or "abrupt" (see above).
@@ -36,20 +46,24 @@
 #'   `"anomaly"`) for a pixel-year to be tested (default 2). The effective count of `"relchange"` is
 #'   lowered by its robust annual means when a drop splits the season into a normal and a low half
 #'   (synthetic defoliation: 2.6 effective vs 5.4 for undamaged birch), so 3 missed a quarter of them.
+#' @param spatial Judge pixel-years below `min_obs` with their neighbours (see above; not for `"abrupt"`).
+#' @param radius,min_neighbours Neighbourhood in pixels (default 3, i.e. 7 x 7) and the fewest well-observed
+#'   neighbours of the same cluster needed.
 #' @param years Season-years to map (default all).
 #' @param suffix Suffix of the [relative_change()] run to read (default "").
 #' @param plot Write figures (default TRUE).
 #' @param max_maps Most years shown in the map figure (default 12; those with the largest area).
 #' @return Invisibly, the table per season-year: `season_year`, `source`, `var`, `n_tested`, `n_drop`,
-#'   `share` (of the tested pixels), `area_ha`, `tested_ha`, `median_drop` and `p10_drop` (index units,
-#'   negative), `median_z`. Writes `results/drops_<source>_<var>.tif` (one layer per season-year: the drop
+#'   `share` (of the tested pixels), `area_ha`, `tested_ha`, `area_ha_pooled` (of `area_ha`, from pixels
+#'   judged with their neighbours), `n_pooled`, `median_drop` and `p10_drop` (index units, negative),
+#'   `median_z`. Writes `results/drops_<source>_<var>.tif` (one layer per season-year: the drop
 #'   in index units where significant, 0 where tested and not, NA where not tested),
 #'   `summary/drop_area_<source>_<var>.csv` and, with `plot`, `figures/drop_area_<source>_<var>.png` (area
 #'   per year) and `figures/drop_maps_<source>_<var>.png` (maps of the years with the largest area).
 #' @export
 annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", "abrupt"), z = 3,
-                         min_drop = 0.03, metric = "mean", min_obs = 2, years = NULL, suffix = "", plot = TRUE,
-                         max_maps = 12) {
+                         min_drop = 0.03, metric = "mean", min_obs = 2, spatial = TRUE, radius = 3, min_neighbours = 5,
+                         years = NULL, suffix = "", plot = TRUE, max_maps = 12) {
   cube <- open_cube(cube)
   source <- match.arg(source)
   need <- function(f, how) {
@@ -66,6 +80,9 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
            "relative_change()", call. = FALSE)
     }
     get <- function(y) list(d = paste0(y, "_anom"), z = paste0(y, "_anom_z"), n = paste0(y, "_n"))
+    # the year-anomaly variance in the relchange SEs: real variation, so it is not pooled (see spatial)
+    rcs <- tryCatch(readRDS(ruska_file(cube, paste0("relchange", suffix, ".rds"))), error = function(e) NULL)
+    eta2 <- if (!is.null(rcs$eta) && var %in% names(rcs$eta)) rcs$eta[[var]]^2 else 0
   } else if (source == "anomaly") {
     r <- need(paste0("metrics_", var, ".tif"), "fit_pixels()")
     u <- need(paste0("uncertainty_", var, ".tif"), "fit_pixels(n_draws = 10)")
@@ -79,6 +96,13 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
     r <- need("drops.tif", "fit_pixels()")
     yrs <- as.integer(sub("_drop_n$", "", grep("^[0-9]{4}_drop_n$", names(r), value = TRUE)))
   }
+  if (source != "relchange") eta2 <- 0
+  spatial <- isTRUE(spatial) && source != "abrupt"
+  cl <- NULL
+  if (spatial) {
+    cf <- ruska_file(cube, "cluster.tif")
+    if (file.exists(cf)) cl <- terra::values(terra::rast(cf), mat = FALSE)
+  }
   if (!is.null(years)) yrs <- intersect(yrs, years)
   if (!length(yrs)) stop("no season-years to map", call. = FALSE)
   tmpl <- r[[1]]
@@ -88,6 +112,7 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
     rep(prod(terra::res(tmpl)) / 1e4, terra::ncell(tmpl))
   }
   out <- matrix(NA_real_, terra::ncell(tmpl), length(yrs), dimnames = list(NULL, as.character(yrs)))
+  basis <- out
   tab <- vector("list", length(yrs))
   for (i in seq_along(yrs)) {
     y <- yrs[i]
@@ -96,7 +121,9 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
       v <- terra::values(r[[c(g$d, g$z, g$n)]])
       d <- v[, 1]
       zz <- v[, 2]
-      tested <- is.finite(d) & is.finite(zz) & is.finite(v[, 3]) & v[, 3] >= min_obs
+      n <- v[, 3]
+      se <- abs(d / zz)
+      tested <- is.finite(d) & is.finite(zz) & is.finite(n) & n >= min_obs
     } else if (source == "anomaly") {
       yy <- paste0(y, "_", metric)
       d <- terra::values(r[[yy]], mat = FALSE) - terra::values(r[[tm]], mat = FALSE)
@@ -105,11 +132,23 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
       n <- if (sn %in% names(s)) terra::values(s[[sn]], mat = FALSE) else rep(Inf, length(d))
       zz <- d / se
       tested <- is.finite(d) & is.finite(zz) & se > 0 & is.finite(n) & n >= min_obs
+      d[!is.finite(se) | se <= 0] <- NA
     } else {
       v <- terra::values(r[[paste0(y, c("_drop_n", "_drop_size"))]])
       tested <- is.finite(v[, 1])
       d <- ifelse(v[, 1] > 0, v[, 2], 0)
       zz <- ifelse(v[, 1] > 0, -Inf, 0)
+    }
+    bs <- rep(NA_real_, length(d))
+    bs[tested] <- 0
+    if (spatial) {
+      sp <- pool_neighbours(d, se, n, tested, eta2, nrow = terra::nrow(tmpl), ncol = terra::ncol(tmpl), cl = cl,
+                            radius = radius, min_nb = min_neighbours)
+      j <- which(!tested & is.finite(sp$m))
+      d[j] <- sp$m[j]
+      zz[j] <- sp$z[j]
+      bs[j] <- ifelse(is.finite(n[j]) & n[j] > 0, 1, 2)
+      tested[j] <- TRUE
     }
     hit <- tested & zz < -z & d <= -min_drop
     if (source == "abrupt") hit <- tested & v[, 1] > 0
@@ -117,10 +156,13 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
     o[tested] <- 0
     o[hit] <- d[hit]
     out[, i] <- o
+    basis[, i] <- bs
     dh <- d[hit]
     tab[[i]] <- data.frame(season_year = y, source = source, var = var, n_tested = sum(tested), n_drop = sum(hit),
                            share = if (any(tested)) round(mean(hit[tested]), 5) else NA_real_,
                            area_ha = round(sum(cell_ha[hit]), 2), tested_ha = round(sum(cell_ha[tested]), 1),
+                           area_ha_pooled = round(sum(cell_ha[hit & bs %in% 1:2]), 2),
+                           n_pooled = sum(tested & bs %in% 1:2),
                            median_drop = if (length(dh)) round(stats::median(dh), 4) else NA_real_,
                            p10_drop = if (length(dh)) round(stats::quantile(dh, 0.1, names = FALSE), 4) else NA_real_,
                            median_z = if (length(dh) && source != "abrupt") round(stats::median(zz[hit]), 2) else NA_real_)
@@ -132,6 +174,13 @@ annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", 
   sfx <- paste0(source, "_", var, suffix)
   terra::writeRaster(rr, out_path(cube, paste0("drops_", sfx, ".tif"), result_where(suffix)), overwrite = TRUE,
                      datatype = "FLT4S", gdal = result_gdal())
+  if (spatial) {
+    rb <- terra::rast(tmpl, nlyrs = length(yrs))
+    terra::values(rb) <- basis
+    names(rb) <- as.character(yrs)
+    terra::writeRaster(rb, out_path(cube, paste0("drops_", sfx, "_basis.tif"), result_where(suffix)), overwrite = TRUE,
+                       datatype = "INT1U", NAflag = 255, gdal = "COMPRESS=DEFLATE")
+  }
   write_summary_csv(cube, tab, paste0("drop_area_", sfx, ".csv"))
   if (plot) drops_plot(cube, rr, tab, sfx, var, max_maps)
   big <- tab[is.finite(tab$share) & tab$share > 0.01, ]
@@ -183,4 +232,57 @@ drops_plot <- function(cube, rr, tab, sfx, var, max_maps = 12) {
   graphics::par(op)
   grDevices::dev.off()
   invisible(NULL)
+}
+
+# Internal: for pixels without enough observations of their own, combine their own anomaly (if any) with
+# the precision-weighted mean anomaly of neighbours of the same cluster within `radius` px that have enough
+# observations (empirical Bayes). Only the measurement part of the SEs is pooled; the year-anomaly variance
+# eta2 (real variation between years) stays in the test. The prior's width is the real variation between
+# neighbours: the robust spread of (pixel - neighbour mean) among well-observed pixels, minus their
+# measurement variance, at least the median measurement variance (with a quarter of it, pixels judged by
+# their neighbours were flagged 7 x as often as well-observed ones in quiet years at Kilpisjarvi; with the
+# full median as often). Returns the posterior mean
+# and z per pixel (NA where fewer than `min_nb` neighbours).
+pool_neighbours <- function(d, se, n, tested, eta2, nrow, ncol, cl = NULL, radius = 3, min_nb = 5,
+                            tau_floor = 1) {
+  N <- length(d)
+  mv <- pmax(se^2 - eta2, 1e-10)
+  ok <- tested & is.finite(d) & is.finite(mv)
+  w <- ifelse(ok, 1 / mv, 0)
+  wd <- ifelse(ok, w * d, 0)
+  sw <- swd <- cnt <- numeric(N)
+  rr <- (seq_len(N) - 1) %/% ncol + 1
+  cc <- (seq_len(N) - 1) %% ncol + 1
+  for (dy in -radius:radius) for (dx in -radius:radius) {
+    if (dx == 0 && dy == 0) next
+    r2 <- rr + dy; c2 <- cc + dx
+    inb <- r2 >= 1 & r2 <= nrow & c2 >= 1 & c2 <= ncol
+    i <- which(inb)
+    j <- (r2[i] - 1) * ncol + c2[i]
+    same <- if (is.null(cl)) rep(TRUE, length(i)) else (!is.na(cl[i]) & !is.na(cl[j]) & cl[i] == cl[j])
+    i <- i[same]; j <- j[same]
+    sw[i] <- sw[i] + w[j]
+    swd[i] <- swd[i] + wd[j]
+    cnt[i] <- cnt[i] + ok[j]
+  }
+  has <- cnt >= min_nb & sw > 0
+  nb <- ifelse(has, swd / pmax(sw, 1e-300), NA_real_)
+  vnb <- ifelse(has, 1 / pmax(sw, 1e-300), NA_real_)
+  ref <- ok & has
+  tau2 <- if (sum(ref) >= 50) {
+    rdev <- d[ref] - nb[ref]
+    (1.4826 * stats::mad(rdev))^2 - stats::median(mv[ref] + vnb[ref])
+  } else NA_real_
+  floor <- tau_floor * stats::median(mv[ok])
+  if (!is.finite(tau2) || tau2 < floor) tau2 <- floor
+  P <- tau2 + vnb
+  own <- is.finite(d) & is.finite(mv) & !(tested)
+  m <- v <- rep(NA_real_, N)
+  a <- has & own
+  m[a] <- (d[a] / mv[a] + nb[a] / P[a]) / (1 / mv[a] + 1 / P[a])
+  v[a] <- 1 / (1 / mv[a] + 1 / P[a])
+  b <- has & !tested & !own
+  m[b] <- nb[b]
+  v[b] <- P[b]
+  list(m = m, z = m / sqrt(v + eta2), tau = sqrt(tau2))
 }

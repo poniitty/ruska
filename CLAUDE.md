@@ -1769,6 +1769,27 @@ not global linear coefficients. Long-term change is the priority; browning episo
   before the peak is no abrupt drop by design. The planted Landsat defoliation was found (14 / 37, no false), so
   not a detection bug; the report's drops.png now has a fixed axis and says "no abrupt drops" instead of an empty
   frame (barplot of zeros gave an axis of -1..1).
+- Scan-line gaps and partial effects (2026-12-21; maintainer: stripes in the 2004-05 drop maps; trees positive in the
+  driver plot although birch forest was the browning hotspot):
+  - The stripes were untested pixels (Landsat 7 SLC-off): 2572 (2004) / 5860 (2005) land px with 1.5-2 effective obs,
+    just below min_obs 2, all with an anomaly and SE. `annual_drops(spatial = TRUE, radius = 3, min_neighbours = 5)`:
+    pixel-years below min_obs (incl. none) are judged with `pool_neighbours()`: own anomaly (measurement variance =
+    SE^2 - eta^2) combined with the precision-weighted mean of the well-observed pixels of the same cluster within 3 px;
+    prior width = robust spread of (pixel - neighbour mean) among well-observed pixels minus their measurement
+    variance, at least the median measurement variance; z = posterior / sqrt(v + eta^2) (year variability stays in
+    the test); well-observed pixels keep their own test (no edge smearing). drops_<source>_<var>_basis.tif (0 own, 1
+    pooled, 2 neighbours only), area_ha_pooled / n_pooled. Kilpisjarvi Landsat: 2004 187 -> 202 ha, 2005 128 -> 175
+    ha; untested left 163 / 459 px (wide gaps > 3 px from data); quiet-year hit rate of pooled pixels 0.15 % = own
+    0.15 % (floor a quarter of the median measurement variance: 1.1 %, 7 x; radius 5: 0.21 %).
+  - Drivers: tree pixels' raw NDVI mean trend median -0.001 / decade (grass +0.009, moss / lichen +0.008; 55 % of tree
+    px had a 2004-05 drop, their trend -0.002 vs +0.001 for other tree px), but the partial land-cover effect of trees
+    +0.006 (raw -0.008 vs moss / lichen): forest pixels sit at dz_treeline ~ -15 m (that smooth falls by 0.006-0.009
+    just below the line), have high tree_share and one location, so the other terms took the forest's lower trend.
+    Not a bug; figures and shapes now show the raw pattern (`marginal_shapes()`: weighted means in 10 quantile bins /
+    per class, `kind` "marginal"), panel titles flag concurvity > 0.9 (mgcv "estimate"; "worst" near 1 for nearly
+    all terms with the location smooth, kept as concurvity_worst; on the 4.5 km subset dz_treeline 0.98, tree_share
+    0.97, solar / northness / slope ~1). Driver tables are merged by response (`merge_rows_csv()`): a later call for
+    other metrics had overwritten the earlier rows.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

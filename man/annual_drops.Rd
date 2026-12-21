@@ -12,6 +12,9 @@ annual_drops(
   min_drop = 0.03,
   metric = "mean",
   min_obs = 2,
+  spatial = TRUE,
+  radius = 3,
+  min_neighbours = 5,
   years = NULL,
   suffix = "",
   plot = TRUE,
@@ -39,6 +42,11 @@ tiny but precise departures of well-observed pixels out).}
 lowered by its robust annual means when a drop splits the season into a normal and a low half
 (synthetic defoliation: 2.6 effective vs 5.4 for undamaged birch), so 3 missed a quarter of them.}
 
+\item{spatial}{Judge pixel-years below \code{min_obs} with their neighbours (see above; not for \code{"abrupt"}).}
+
+\item{radius, min_neighbours}{Neighbourhood in pixels (default 3, i.e. 7 x 7) and the fewest well-observed
+neighbours of the same cluster needed.}
+
 \item{years}{Season-years to map (default all).}
 
 \item{suffix}{Suffix of the \code{\link[=relative_change]{relative_change()}} run to read (default "").}
@@ -49,8 +57,9 @@ lowered by its robust annual means when a drop splits the season into a normal a
 }
 \value{
 Invisibly, the table per season-year: \code{season_year}, \code{source}, \code{var}, \code{n_tested}, \code{n_drop},
-\code{share} (of the tested pixels), \code{area_ha}, \code{tested_ha}, \code{median_drop} and \code{p10_drop} (index units,
-negative), \code{median_z}. Writes \verb{results/drops_<source>_<var>.tif} (one layer per season-year: the drop
+\code{share} (of the tested pixels), \code{area_ha}, \code{tested_ha}, \code{area_ha_pooled} (of \code{area_ha}, from pixels
+judged with their neighbours), \code{n_pooled}, \code{median_drop} and \code{p10_drop} (index units, negative),
+\code{median_z}. Writes \verb{results/drops_<source>_<var>.tif} (one layer per season-year: the drop
 in index units where significant, 0 where tested and not, NA where not tested),
 \verb{summary/drop_area_<source>_<var>.csv} and, with \code{plot}, \verb{figures/drop_area_<source>_<var>.png} (area
 per year) and \verb{figures/drop_maps_<source>_<var>.png} (maps of the years with the largest area).
@@ -81,4 +90,14 @@ finds little, and damage before the peak is not an abrupt drop by design.
 A pixel-year is tested when it has data (for \code{"relchange"} and \code{"anomaly"} at least \code{min_obs} kept
 observations); it is a drop when its z value is below \code{-z} and the drop is at least \code{min_drop} index
 units.
+
+With \code{spatial} (default), pixel-years below \code{min_obs} (Landsat 7's scan-line gaps after 2003, cloud
+edges) are judged with their neighbours: their own anomaly, if any, is combined with the precision-weighted
+mean anomaly of the well-observed pixels of the same cluster within \code{radius} pixels (empirical Bayes; the
+prior's width is the real variation between neighbours, estimated per year from the well-observed pixels).
+Only the measurement part of the uncertainty is pooled, so the test still compares the drop with normal
+year-to-year variation. Pixels without any observation get the neighbours' value and its uncertainty.
+Well-observed pixels keep their own test, so the edges of a drop patch are not smeared. The basis of every
+pixel-year is in \verb{drops_<source>_<var>_basis.tif} (0 own observations, 1 pooled with fewer than \code{min_obs},
+2 neighbours only) and the pooled area in the table.
 }

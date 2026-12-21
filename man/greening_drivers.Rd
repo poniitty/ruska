@@ -59,8 +59,9 @@ that it takes up broad patterns, not the local ones that the predictors describe
 \item{seed}{Random seed.}
 }
 \value{
-A list: \code{fit}, \code{importance}, \code{shapes}, \code{models} (the mgcv fits), invisibly; the tables also
-in \verb{summary/drivers/} (\verb{drivers_<response>_fit.csv}, \verb{_importance.csv}, \verb{_shapes.csv}).
+A list: \code{fit}, \code{importance}, \code{shapes} (\code{kind} "partial" or "marginal"), \code{models} (the mgcv fits),
+invisibly; the tables also in \verb{summary/drivers/} (\verb{drivers_<response>_fit.csv}, \verb{_importance.csv},
+\verb{_shapes.csv}; rows of other responses from earlier calls are kept).
 }
 \description{
 Post-hoc models of per-pixel greening (trends of \code{\link[=fit_trends]{fit_trends()}}, or their typical values, relative
@@ -86,5 +87,14 @@ Reported per response: model fit (n, deviance explained, adjusted R2, block-CV R
 of the predictors without the location smooth and of the location smooth alone), variable importance
 (deviance explained lost when the term is dropped, i.e. its unique contribution, and that of the term
 alone), response shapes (partial effects with 95 \% bands over the 2-98 \% range of each predictor, and
-a short description: rising, falling, hump, valley) and concurvity (the worst of each term).
+a short description: rising, falling, hump, valley) and concurvity (mgcv's estimate, and the worst case).
+
+Partial effects are conditional on the other predictors. Where predictors overlap (land cover, tree
+cover around, elevation above the treeline and location often describe the same forest belt) a partial
+effect can even have the opposite sign of the raw pattern: at the Kilpisjarvi Landsat subset tree pixels
+had the lowest raw NDVI mean trend (median -0.001 per decade vs +0.008 for grass and moss / lichen), but
+a positive partial effect, because the treeline term already took the forest's lower trend. So the
+figures and the \code{shapes} table (\code{kind} "marginal") also give the raw pattern: weighted means of the
+response in bins of each predictor (per class for land cover). Read a partial effect as "with the
+others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
 }
