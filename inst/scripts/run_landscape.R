@@ -86,6 +86,11 @@ if (!is.null(tn$modes) && any(tn$modes$mode == "flexible")) {
 
 fit_pixels(cube, n_draws = n_draws, workers = workers, memmax = memmax)
 
+# Annual maps of significant NDVI drops against each pixel's typical value (absolute: a landscape-wide
+# dry year counts; its SEs leave out the shared cluster-year part). After relative_change() the default
+# source = "relchange" gives drops relative to the landscape instead.
+# annual_drops(cube, source = "anomaly")
+
 # ---- First look: the site report --------------------------------------------------------------------
 # Data and shifts per season-year, convergence, modes, screening, events, haze episodes and warnings
 # in plain language; tables in summary/, plots in summary/figures.

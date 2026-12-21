@@ -82,7 +82,8 @@ position, index units, centred on the pixel's mean over its observed years), \ve
 between consecutive periods and in total with z values, \code{break_z} / \code{break_year} / \code{break_step} (the
 largest step between consecutive years), \verb{episode_*}, \code{typical_mean} and \code{n_total}; and
 \verb{relchange_<var><suffix>_years.tif} with the same per season-year (\verb{<year>_rel}, \verb{_se}, \verb{_n}
-(effective observations), \verb{_anom}), about 90 \% of the size.
+(effective observations), \verb{_anom} (the year's departure from the pixel's smooth path) and \verb{_anom_z}
+(that departure in standard errors; used by \code{\link[=annual_drops]{annual_drops()}})), about 90 \% of the size.
 }
 \description{
 For each index, follows every pixel's position relative to the rest of its landscape through the

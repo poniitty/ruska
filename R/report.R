@@ -516,9 +516,16 @@ report_plots <- function(cube, rep, priors, dir, var) {
   if (!is.null(y$drop_share)) {
     png("drops.png", 1600, 800)
     op <- graphics::par(mar = c(3, 4.5, 2, 1), las = 1)
-    graphics::barplot(100 * y$drop_share, names.arg = y$season_year, col = "firebrick", border = NA,
+    sh <- 100 * y$drop_share
+    sh[!is.finite(sh)] <- 0
+    graphics::barplot(sh, names.arg = y$season_year, col = "firebrick", border = NA, ylim = c(0, max(1.2, 1.1 * sh)),
                       ylab = "% of pixels", main = "Pixels with an abrupt drop (1 % = warning level)")
     graphics::abline(h = 1, lty = 2)
+    # all zero: say so (an empty frame looked like a failed plot)
+    if (!any(sh > 0)) {
+      graphics::mtext("no abrupt drops in any season-year (in the sampled pixels)", side = 3, line = -3, cex = 1.4,
+                      col = "grey30")
+    }
     graphics::par(op)
     grDevices::dev.off()
     worst <- which.max(y$drop_share)
