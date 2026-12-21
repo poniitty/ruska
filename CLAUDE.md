@@ -1803,6 +1803,58 @@ not global linear coefficients. Long-term change is the priority; browning episo
   must come first where they did not. find_treeline() goes before site_predictors() (predictors.tif is rebuilt when
   treeline.tif is newer, so greening_drivers() picks it up either way). Methods draft (Docs) updated: Copernicus DEM,
   snowman geolocation, land-cover masks, sections 7.1-7.3 (drop maps, treeline, drivers), outputs.
+- Climate responses and recovery (2026-12-21; maintainer: snowman -> kinos -> ruska; which climatic factors drive each
+  pixel's greenness, lags, climate-explained vs unexplained trends (grazing, people), stability, recovery after browning;
+  landscape summaries comparable across ~600 areas). Climate never enters the phenology models; this stage reads their
+  outputs. R/kinos.R `read_kinos()`: kinos' `<site>/kinos/weather/{cells,daily.csv.gz}` (landscape series = weighted
+  mean of the ERA5-Land cells at their weighted elevation; kinos.rds lapse rate / hydrological start month, else -6.5 /
+  Sep) and `results/maps/{sdd,onset}_annual.tif` (days of the hydrological year -> dates), on the cube grid
+  (`on_grid()`: crop when aligned, else resample); pixel elevation from site_dem(). R/climfeatures.R
+  `climate_features()`: 11 features per pixel and season-year in windows placed by the pixel's own typical phenology
+  (metrics typical up / peak / down) and its own melt-out: melt, t_spring (30 d after melt), frost (freezing degree
+  days melt+7 -> peak), t_summer, vpd_summer, p_summer (up -> down), sw_summer (up -> peak), t_autumn (down +- 20 d),
+  winter_thaw / winter_rain (previous down + 30 d -> melt), t_summer_prev; window means by cumulative sums; threshold
+  features by 0.25 degC bins of the lapse offset. Weather is one series per landscape: pixels differ by snow, windows
+  and their responses. R/climresponse.R `climate_response()`: per response (spring_shift, autumn_shift, peak, mean of
+  fit_pixels(), with SEs; years with >= 2 kept obs): (1) landscape series (pixel anomalies averaged over a 20 000-px
+  sample; years with >= 20 % of pixels) regressed on climate + linear trend for the candidates of
+  `default_climate_models()` (base + every combination of optional groups: spring melt + t_spring [frost]; autumn
+  t_autumn + t_summer [melt]; level melt + t_summer [lag t_summer_prev] [winter thaw + rain] [moisture vpd + p]),
+  blocked CV (3-year blocks), skill vs trend-only, one-SE rule (fewest terms within 1 SE of the best), candidates with
+  max VIF > 10 not eligible, permutation p (climate years shuffled, selection repeated); (2) pixel WLS (weights 1 /
+  (SE^2 + residual variance), iterated; batched normal equations, chol_many) of the selected model + trend; each
+  optional group not selected refitted on top (`_added`, `_added_z`: where lags matter); empirical-Bayes shrinkage of
+  coefficients and the unexplained trend to the cluster (`eb_shrink()`, tau^2 by moments); (3) the trend term =
+  unexplained trend, observed - unexplained = climate-expected (Frisch-Waugh, exact with the same weights); (4) climate
+  SD, residual SD beyond measurement, climate share, residual lag-1 autocorrelation. results/climate_<var>.tif,
+  summary/climate_{landscape,terms,pixels}_<var>.csv, results/climate.rds. vpd_summer is optional, not base: r 0.77
+  with t_summer at Kilpisjarvi, and in the synthetic weather the pair exploded (pixel T sensitivity -0.25 with
+  opposite vpd). R/recovery.R `recovery()`: per pixel-event (consecutive relchange drop years of annual_drops()) from
+  the yearly relative position (relchange `_rel` + `_anom`, SE weights): pre (5 years), resistance (drop; relative to
+  2 x (typical peak - mean)), model-free recovered shares rec_1_2, rec_4_6, rec_9_11, rec_14_16, and an exponential
+  curve (tau, completeness, recovered_5, years_to_80; at Kilpisjarvi the curve's tau sat at its 0.5-year bound: fast
+  regrowth plus a lasting deficit, which the fixed-horizon shares describe better); censoring by n_post.
+  Simulator: `simulate_s2_site(year_effects = )` (landscape spring / autumn shifts and a greenness level, pixel
+  level_sens field drawn only then), defoliation `recovery` (years) and `completeness`. Tests (test-climate.R; helper
+  `sim_kinos()` writes kinos-like weather where summer T anomaly = level / 0.05 and melt = the simulator's): matrix
+  core (sensitivity r 0.87, 95 % coverage 0.95, lag found where planted, unexplained trend found in 97 % of planted
+  pixels / 5 % of others, null |z| > 2 4.6 %, null permutation p 1); synthetic site (20 x 20, 2001-2022): spring melt
+  1.04 (truth 1), mean ~ t_summer positive, pixel sensitivities vs planted level_sens within type r 0.98 heath / 0.99
+  birch / 0.84 meadow / 0.63 barren, unexplained trend vs planted non-climatic greening r 0.90, recovered shares rising.
+  Kilpisjarvi Landsat subset (cube_g3; fit_pixels 1 worker 21.5 min; climate_response 43 s incl. 199 permutations,
+  recovery 6 s): spring shift ~ melt 0.76 d/d + t_spring -2.3 d/degC (skill 0.72, p 0.005; climate explains -1.15 of
+  -1.55 d/decade); autumn weak (skill 0.06, p 0.08; later melt -> later senescence 0.24 d/d); mean NDVI melt -0.0009 /
+  day, t_summer +0.0038 / degC (skill 0.23, p 0.02; moisture best but within 1 SE), landscape trend 0.0043 = 0.0039
+  climate + 0.0005 unexplained; peak p 0.1. Pixel sensitivity to summer warmth scales with greenness (r 0.95 with
+  typical mean); lag t_summer_prev added |z| > 2 in 13-15 % of pixels, p_summer in 21-38 % (positive). Birch cluster 7
+  (typical mean 0.70): observed trend ~0 vs climate-expected +0.0043 / decade (unexplained -0.002), largest residual
+  SD (0.028), climate share 0.14: the 2004-05 outbreak legacy. Recovery 2004-05 (2876 pixel-events): drop 0.17 NDVI
+  (~ the seasonal amplitude), rec 0.72 / 0.80 / 0.70 / 0.69 at 1-2 / 4-6 / 9-11 / 14-16 years (birch clusters 7-8 fast
+  regrowth then a lasting relative deficit; clusters 5-6, deeper drops, 0.18 -> 0.53, slower but steady); 2021 event:
+  0.80 -> 1.03 within 4-6 years. Not yet: relative (per amplitude) sensitivities, era terms for the sensor
+  correction, drivers of sensitivity / recovery (greening_drivers responses), landscape table for collect_summaries
+  beyond the CSVs, report figures, block-wise memory use at 20 km sites (kinos snow matrix ~270 MB at 450 000 px x 76
+  years).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

@@ -204,6 +204,20 @@ if (run_analyses) {
     greening_drivers(cube(), "typical", vars = "ndvi", extra = extra_predictors)$fit })
 }
 
+# ---- 5b. climate responses and recovery (needs kinos' weather and snow maps of the site) -------------
+# kinos must have run for the same site (<base>/<site>/kinos/weather/ and results/maps/sdd_annual.tif).
+# climate_response(): per response (green-up and senescence timing, peak and season-mean NDVI) the
+# landscape's climate model chosen by blocked cross-validation (+ permutation test), every pixel's
+# sensitivities shrunk to its cluster, the observed trend split into climate-expected and unexplained
+# parts, and stability (climate share, residual SD, residual autocorrelation). results/climate_ndvi.tif,
+# summary/climate_*.csv. recovery(): resistance and recovered shares after each significant drop
+# (annual_drops() above), results/recovery_ndvi.tif / .csv.gz, summary/recovery_ndvi.csv.
+kinos_ok <- file.exists(file.path(base_dir, site, "kinos", "weather", "daily.csv.gz"))
+if (kinos_ok && n_draws > 0) {
+  timed("ruska: climate_response", climate_response(cube())$landscape)
+  timed("ruska: recovery", recovery(cube()))
+}
+
 # ---- 6. report and summary --------------------------------------------------------------------------
 # site_report(): per-year table, warnings, figures, and summary/ (site.csv / site.json, years, clusters,
 # sensor offsets, landscape trends, timing support, haze, MODIS offsets, README files)
