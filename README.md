@@ -390,6 +390,7 @@ cluster_priors(cube, workers = 8)                       # yearly shifts and gree
 fit_pixels(cube, workers = 8, n_draws = 10)             # yearly curves and metrics (as for Sentinel-2)
 fit_trends(cube, workers = 8)                           # pixel and landscape trends with standard errors
 fit_trends(cube, year_range = c(1999, 2026), pixels = 3000, suffix = "_y99")  # without the TM-only era
+fit_era_trends(cube, workers = 8)                       # trends within TM, ETM+ and OLI, with era maps
 sen_trends(cube)                                        # Theil-Sen trends of the yearly metrics
 relative_change(cube)                                   # correction-free relative change
 annual_drops(cube)                                      # yearly maps and area of significant drops
@@ -481,7 +482,10 @@ pooled sample of 54 high-Arctic areas and the site's own evening-midday pairs).
 - `sensor_robustness()`: placebo satellites (Landsat 9 against 8), placebo eras, split halves.
 - `fit_era_trends()`: one trend per sensor (`trend_<index>_era_TM.tif`, `_ETM`, `_OLI`). Sensor offsets
   cancel within one sensor, so these trends do not depend on them. They show the trend shape where data
-  are rich, and the OLI trend (2013-) is a recent trend without any correction.
+  are rich, and the OLI trend (2013-) is a recent trend without any correction. The main maps of the key
+  metrics per era go to `results/trend_<index>_eras.tif` (`<era>_mean_trend`, `_integral_trend`,
+  `_peak_trend` with `_se`, and `<era>_first_year` / `_last_year`) and the landscape trends per era to
+  `summary/era_trends.csv` (`era_trend_maps()`).
 - `fit_trends(year_range = c(1999, 2026))`: the trend without the sparse TM-only era.
 - `trend_diagnostics()`: within-era trends, residual offsets after correction and their dependence on
   greenness, with plain-language flags (`diagnostics/trend_diagnostics.json`).
@@ -491,6 +495,8 @@ pooled sample of 54 high-Arctic areas and the site's own evening-midday pairs).
   minus MODIS test the harmonisation independently of the pairs. At Svalbard, Bylot and Kilpisjärvi the
   harmonised Landsat trend agreed with MODIS within 0.003 NDVI per decade over 2000-2026.
   `apply_modis_offsets()` can fold the MODIS evidence into the correction (off by default).
+- Every table of trends, drivers, treeline tests, climate responses and recovery states the season-years it
+  describes (`period_start`, `period_end`); the trend maps carry each pixel's `first_year` / `last_year`.
 - `fit_trends()` also reports **landscape trends** (`summary/landscape_trends.csv`): the mean pixel
   trend per metric with a standard error that includes the errors shared by the whole site (sensor
   offsets, cluster trends), and whether timing trends rest on enough determined early years.

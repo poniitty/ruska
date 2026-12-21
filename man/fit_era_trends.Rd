@@ -8,6 +8,9 @@ fit_era_trends(
   cube,
   eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
   min_years = 8,
+  maps = TRUE,
+  map_vars = "ndvi",
+  map_metrics = c("mean", "integral", "peak"),
   ...
 )
 }
@@ -17,6 +20,8 @@ fit_era_trends(
 \item{eras}{Named list of sensor classes per era.}
 
 \item{min_years}{Eras with fewer season-years of observations are skipped (default 8).}
+
+\item{maps, map_vars, map_metrics}{Write the main era maps and table (\code{\link[=era_trend_maps]{era_trend_maps()}}).}
 
 \item{...}{Passed to \code{\link[=fit_trends]{fit_trends()}} (e.g. pixels, workers, vars).}
 }
@@ -28,7 +33,9 @@ Runs \code{\link[=fit_trends]{fit_trends()}} once per sensor era with only that 
 drifted late Landsat 7, and OLI), each over the season-years in which the sensor observed. The sensor
 offsets cancel within an era, so the era trends do not depend on them; the comparison of the eras with
 the full-period trend is a diagnostic of the correction, and in data-rich eras (OLI) a description of the
-recent trend. Outputs trend_\if{html}{\out{<var>}}\emph{era}\if{html}{\out{<name>}}.tif and trends_era_\if{html}{\out{<name>}}.rds.
+recent trend. Outputs trend_\if{html}{\out{<var>}}\emph{era}\if{html}{\out{<name>}}.tif and trends_era_\if{html}{\out{<name>}}.rds (results/sensitivity/), and the
+main maps of the key metrics per era, results/trend_\if{html}{\out{<var>}}_eras.tif, with summary/era_trends.csv
+(\code{\link[=era_trend_maps]{era_trend_maps()}}). Each era is a full fit_trends() run: about as long as the main trend run per era.
 }
 \examples{
 \dontrun{
