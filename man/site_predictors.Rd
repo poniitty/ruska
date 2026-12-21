@@ -9,7 +9,6 @@ site_predictors(
   hill_m = 300,
   tpi_m = c(150, 1000),
   share_m = 300,
-  stream_km2 = 0.1,
   force = FALSE
 )
 }
@@ -17,8 +16,6 @@ site_predictors(
 \item{cube}{A cube (or its directory).}
 
 \item{hill_m, tpi_m, share_m}{Scales (m): hillside aspect, topographic position (two scales), tree share.}
-
-\item{stream_km2}{Upslope area from which a cell is a stream (km2).}
 
 \item{force}{Build again even if \code{results/predictors.tif} is newer than its sources.}
 }
@@ -35,8 +32,8 @@ ground, +-1 on vertical faces), \code{northness_hill}, \code{eastness_hill} (the
 smoothed over \code{hill_m}), \code{tpi_small}, \code{tpi_large} (elevation minus the mean within \code{tpi_m} metres:
 hollows negative, ridges positive), \code{twi} (topographic wetness index, ln(a / tan slope) with the D8
 upslope area per unit contour width a), \code{solar} (clear-sky direct radiation on the slope over the
-season window relative to flat ground, without cast shadows), \code{dist_stream} (m to the nearest cell
-with an upslope area of at least \code{stream_km2}) and \code{log_dist_stream} (log10 of it plus one pixel).
+season window relative to flat ground, without cast shadows). No distance to streams: a stream
+threshold (upslope area) does not mean the same in every climate, so wetness is left to TWI.
 Flow is routed by D8 (each cell to its steepest lower neighbour) on the DEM with its depressions filled
 (Planchon & Darboux 2002), so that pits and flats of the 30 m DEM do not end the flow paths;
 \item water and land cover: \code{dist_water} (m to water: ruska's water pixels or ESA WorldCover water) and

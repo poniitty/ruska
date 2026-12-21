@@ -37,7 +37,7 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   # trend from the wetness index; typical values from elevation
   dz <- terra::values(tl$dz$dz_treeline, mat = FALSE)
   pr <- suppressMessages(site_predictors(cb))
-  expect_true(all(c("elevation", "twi", "solar", "dist_stream", "tree_share", "dz_treeline", "landcover") %in% names(pr)))
+  expect_true(all(c("elevation", "twi", "solar", "tree_share", "dz_treeline", "landcover") %in% names(pr)))
   twi <- terra::values(pr$twi, mat = FALSE)
   hump <- ifelse(dz > 0 & dz < 100, 0.02, 0)
   mean_tr <- 0.01 * as.vector(scale(twi)) + stats::rnorm(length(twi), 0, 0.002)

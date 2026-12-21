@@ -528,8 +528,8 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
 ### Where greening happens
 
 - `site_predictors()`: elevation, slope, aspect at pixel and hillside scale, topographic position,
-  wetness and distance to streams (flow routed on the depression-filled DEM), potential summer radiation,
-  distance to streams and water (also log-scaled), land cover and tree cover around, kinos' mean snow-cover
+  wetness (TWI, flow routed on the depression-filled DEM; no distance to streams, whose threshold would not
+  mean the same across climates), potential summer radiation, distance to water (also log-scaled), land cover and tree cover around, kinos' mean snow-cover
   duration (or melt-out day) and snow trends, with the forests that kinos leaves out filled from the terrain
   and the nearby open ground (`snow_imputed`), snowman's snow variables, and the vertical distance to the
   treeline (signed, and log10 of its absolute value) (`results/predictors.tif`).
@@ -541,9 +541,11 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
   bootstrap over 1 km blocks.
 - `greening_drivers()`: per metric a GAM (mgcv) on a large pixel sample with a planned predictor set
   (`default_driver_predictors()`: one predictor per aspect of the environment, on its natural scale;
-  elevation always in, the treeline as a zone on top of it) and a smooth of location. Predictors that the
-  ones before them already describe (nonlinear spline R2 > 0.7 with one, or > 0.9 with all together) are
-  left out first (`screen_predictors()`, table `drivers_<response>_screening.csv`); weighted by trend precision; reports model fit with spatial block cross-validation,
+  elevation always in, the treeline as a zone on top of it). Predictors that the ones before them already
+  describe (nonlinear spline R2 > 0.7 with one, or > 0.9 with all together) are left out first
+  (`screen_predictors()`, table `drivers_<response>_screening.csv`). A smooth of location is optional
+  (`spatial = TRUE`; off by default, as it lowered the block-CV skill). Pixels are weighted by trend
+  precision; the output reports model fit with spatial block cross-validation (also of location alone),
   variable importance, response shapes in words and figures, and for trends also typical values as
   responses. Predictors in a landscape overlap (forest, tree cover, elevation below the treeline and one
   location), so a partial effect can even have the opposite sign of the raw pattern; the figures show the

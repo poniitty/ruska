@@ -68,7 +68,7 @@ response_units <- function(v, m, response) {
 #' change, Sen slopes) against the environment of each pixel ([site_predictors()]; the default set
 #' [default_driver_predictors()] has one predictor per aspect: elevation, distance to the treeline (log)
 #' where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
-#' distances to streams and water (log), snow-cover duration, tree cover around, land cover, the snow trend
+#' distance to water (log), snow-cover duration, tree cover around, land cover, the snow trend
 #' for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
 #' them already describe are left out first ([screen_predictors()]), so that every effect in the model can
 #' be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
@@ -112,7 +112,9 @@ response_units <- function(v, m, response) {
 #'   (e.g. grazing pressure, geology, soil).
 #' @param n Pixels sampled.
 #' @param k Basis size of each smooth.
-#' @param spatial Add the location smooth s(easting, northing).
+#' @param spatial Add the location smooth s(easting, northing) (default FALSE: in spatial block
+#'   cross-validation it lowered the skill at Kilpisjarvi, and it takes over the predictors' broad patterns;
+#'   the CV still reports the location smooth alone, so its share can be judged).
 #' @param k_spatial Basis size of the location smooth (default: about one per 4 km2 of the site, 10-60, so
 #'   that it takes up broad patterns, not the local ones that the predictors describe).
 #' @param block_m,folds Spatial block cross-validation.
@@ -133,7 +135,7 @@ response_units <- function(v, m, response) {
 #' }
 #' @export
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
-                             metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = TRUE,
+                             metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = FALSE,
                              k_spatial = NULL, block_m = 1000, folds = 5, importance = TRUE, min_share = 0.01,
                              screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, plot = TRUE, seed = 1) {
   if (!requireNamespace("mgcv", quietly = TRUE)) stop("greening_drivers() needs the mgcv package", call. = FALSE)
@@ -260,7 +262,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     imp$unique_share <- imp$unique_dev / sum(pmax(imp$unique_dev, 0), na.rm = TRUE)
     imp <- imp[order(-imp$unique_dev), ]
     # spatial block cross-validation
-    cv <- block_cv(D, terms, labels, spatial, folds, fit_w)
+    cv <- block_cv(D, terms, labels, spatial, folds, fit_w, k_spatial)
     fit_row <- data.frame(response = rn, response_type = response, units = resp$units[j], n = nrow(D), k_spatial = if (spatial) k_spatial else NA,
                           n_available = sum(ok), n_blocks = length(unique(D$block)), dev_expl = dev_full, r2_adj = sm$r.sq, cv_r2 = cv["full"],
                           cv_r2_no_location = cv["no_location"], cv_r2_location_only = cv["location_only"],
@@ -308,7 +310,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
 #' | `eastness_hill` | east-west orientation of the hillside (300 m): morning vs afternoon sun, prevailing winds |
 #' | `tpi_large`, `tpi_small` | topographic position at 1 km (valley vs ridge) and 150 m (hollows, knolls; snow and wind exposure) |
 #' | `twi` | topographic wetness (depression-filled DEM) |
-#' | `log_dist_stream`, `log_dist_water` | log10 distance (m, plus one pixel) to streams (upslope area >= 0.1 km2) and to lakes and ponds: an effect that fades within tens of metres |
+#' | `log_dist_water` | log10 distance (m, plus one pixel) to lakes and ponds: an effect that fades within tens of metres (no distance to streams: a stream threshold does not mean the same in every climate; TWI carries wetness) |
 #' | `snow_scd` | mean snow-cover duration (kinos, forests filled from the open ground nearby; else snowman), or the mean melt-out day (`snow_sdd`) |
 #' | `tree_share` | share of tree cover within 300 m |
 #' | `kinos_scd_trend` | (trend responses) kinos' trend of snow-cover duration |
@@ -323,7 +325,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
 #' @export
 default_driver_predictors <- function(trend = TRUE) {
   c("elevation", "treeline_dist", "slope", "solar", "eastness_hill", "tpi_large", "tpi_small", "twi",
-    "log_dist_stream", "log_dist_water", "snow_scd", "snow_sdd", "tree_share", if (trend) "kinos_scd_trend",
+    "log_dist_water", "snow_scd", "snow_sdd", "tree_share", if (trend) "kinos_scd_trend",
     "landcover")
 }
 
@@ -438,13 +440,13 @@ term_table <- function(sm, labels, use_lc) {
 
 # Internal: R2 of out-of-fold predictions by spatial blocks (weighted), for the full model, the model
 # without the location smooth and the location smooth alone
-block_cv <- function(D, terms, labels, spatial, folds, fit_w) {
+block_cv <- function(D, terms, labels, spatial, folds, fit_w, k_spatial = 10) {
   ub <- unique(D$block)
   if (length(ub) < folds * 2) return(c(full = NA, no_location = NA, location_only = NA))
   fb <- sample(rep_len(seq_len(folds), length(ub)))
   fold <- fb[match(D$block, ub)]
   sets <- list(full = terms, no_location = terms[labels != "location"],
-               location_only = if (spatial) terms[labels == "location"] else NULL)
+               location_only = paste0("s(east, north, k = ", k_spatial, ")"))
   vapply(names(sets), function(s) {
     tt <- sets[[s]]
     if (is.null(tt) || !length(tt)) return(NA_real_)

@@ -25,7 +25,7 @@ One predictor per aspect of the environment, each on the scale on which its effe
    \code{eastness_hill} \tab east-west orientation of the hillside (300 m): morning vs afternoon sun, prevailing winds \cr
    \code{tpi_large}, \code{tpi_small} \tab topographic position at 1 km (valley vs ridge) and 150 m (hollows, knolls; snow and wind exposure) \cr
    \code{twi} \tab topographic wetness (depression-filled DEM) \cr
-   \code{log_dist_stream}, \code{log_dist_water} \tab log10 distance (m, plus one pixel) to streams (upslope area >= 0.1 km2) and to lakes and ponds: an effect that fades within tens of metres \cr
+   \code{log_dist_water} \tab log10 distance (m, plus one pixel) to lakes and ponds: an effect that fades within tens of metres (no distance to streams: a stream threshold does not mean the same in every climate; TWI carries wetness) \cr
    \code{snow_scd} \tab mean snow-cover duration (kinos, forests filled from the open ground nearby; else snowman), or the mean melt-out day (\code{snow_sdd}) \cr
    \code{tree_share} \tab share of tree cover within 300 m \cr
    \code{kinos_scd_trend} \tab (trend responses) kinos' trend of snow-cover duration \cr
