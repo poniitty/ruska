@@ -66,6 +66,15 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   ve <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi_era_OLI.tif")))
   expect_gt(mean(is.finite(ve[ok, "peak_trend"])), 0.9)
   expect_gt(mean(ve[ok, "peak_trend"]), 0)
+  # main era maps: key metrics per era with their years, and the landscape table with periods
+  em <- terra::rast(ruska_file(cube, "trend_ndvi_eras.tif"))
+  expect_true(all(c("OLI_mean_trend", "OLI_integral_trend", "OLI_peak_trend_se", "ETM_peak_trend",
+                    "OLI_first_year", "ETM_last_year") %in% names(em)))
+  expect_true(grepl("results", terra::sources(em)))
+  et <- read.csv(file.path(ruska_dirs(cube)$summary, "era_trends.csv"))
+  expect_true(all(c("ETM", "OLI") %in% et$era))
+  expect_true(all(is.finite(et$period_start)))
+  expect_gte(min(et$period_start[et$era == "OLI"]), 2013)
   # sensitivity to the harmonisation on a pixel subset: nothing of the main run overwritten
   m0 <- file.info(ruska_file(cube, "trend_ndvi.tif"))$mtime
   sens <- suppressMessages(trend_sensitivity(cube, pixels = 100, prior_pixels = 400))

@@ -304,6 +304,10 @@ treeline_greening <- function(cube, response = c("trend", "typical", "relchange"
     message("No response with enough pixels around the treeline")
     return(invisible(NULL))
   }
+  # the season-years behind the responses (trend or relative-change run)
+  add_period <- function(d) cbind(d[, 1, drop = FALSE], period_start = resp$period[1], period_end = resp$period[2],
+                                  d[, -1, drop = FALSE])
+  prof <- add_period(prof); tests <- add_period(tests)
   rownames(prof) <- rownames(tests) <- NULL
   tests$response_type <- response
   prof$response_type <- response
@@ -349,7 +353,7 @@ treeline_plot <- function(cube, prof, tests, par, response, edges) {
     if (nrow(p) < 2) next
     yl <- range(c(p$mean, p$lo, p$hi), finite = TRUE)
     graphics::plot(p$dz_mid, p$mean, type = "n", ylim = yl, xlab = "Elevation above the treeline (m)",
-                   ylab = tests$units[tests$response == r][1], main = r, cex.main = 0.95, font.main = 1)
+                   ylab = tests$units[tests$response == r][1], main = paste0(r, " (", tests$period_start[1], "-", tests$period_end[1], ")"), cex.main = 0.95, font.main = 1)
     graphics::rect(edges[3], yl[1] - diff(yl), edges[4], yl[2] + diff(yl), col = "grey92", border = NA)
     graphics::polygon(c(p$dz_mid, rev(p$dz_mid)), c(p$lo, rev(p$hi)), col = grDevices::adjustcolor("#2E7D32", 0.25), border = NA)
     graphics::lines(p$dz_mid, p$mean, col = "#2E7D32", lwd = 2)

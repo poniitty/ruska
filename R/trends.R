@@ -297,8 +297,11 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   tsup <- timing_support(priors, inyr)
   if (!is.null(land_tab)) {
     land_tab <- add_timing_support(land_tab, tsup, min_early_years)
-    message("Landscape trends (mean over pixels; SE with the shared errors: cluster years, landscape prior, ",
-            "sensor offsets):")
+    # the season-years the trends describe: every table of trends says its period
+    land_tab$period_start <- tsup$period[1]
+    land_tab$period_end <- tsup$period[2]
+    message("Landscape trends ", tsup$period[1], "-", tsup$period[2], " per decade (mean over pixels; SE with the shared ",
+            "errors: cluster years, landscape prior, sensor offsets):")
     show <- land_tab[land_tab$metric %in% c("mean", "peak", "amplitude_rel", "spring_shift", "autumn_shift"), ]
     for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px%s",
       show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i],
@@ -313,7 +316,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                     tsup$early[1], tsup$early[2], paste(tsup$period, collapse = "-"), tsup$first_det, tsup$period[2]),
             call. = FALSE)
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
-               landscape = land_tab, timing_support = tsup,
+               landscape = land_tab, timing_support = tsup, period = tsup$period,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
                sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
@@ -907,11 +910,14 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #' drifted late Landsat 7, and OLI), each over the season-years in which the sensor observed. The sensor
 #' offsets cancel within an era, so the era trends do not depend on them; the comparison of the eras with
 #' the full-period trend is a diagnostic of the correction, and in data-rich eras (OLI) a description of the
-#' recent trend. Outputs trend_<var>_era_<name>.tif and trends_era_<name>.rds.
+#' recent trend. Outputs trend_<var>_era_<name>.tif and trends_era_<name>.rds (results/sensitivity/), and the
+#' main maps of the key metrics per era, results/trend_<var>_eras.tif, with summary/era_trends.csv
+#' ([era_trend_maps()]). Each era is a full fit_trends() run: about as long as the main trend run per era.
 #'
 #' @param cube A ruska cube after [cluster_priors()] (and, for Landsat, [sensor_offsets()]).
 #' @param eras Named list of sensor classes per era.
 #' @param min_years Eras with fewer season-years of observations are skipped (default 8).
+#' @param maps,map_vars,map_metrics Write the main era maps and table ([era_trend_maps()]).
 #' @param ... Passed to [fit_trends()] (e.g. pixels, workers, vars).
 #' @return Invisibly, the trend files per era.
 #' @examples
@@ -920,7 +926,8 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #' }
 #' @export
 fit_era_trends <- function(cube, eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
-                           min_years = 8, ...) {
+                           min_years = 8, maps = TRUE, map_vars = "ndvi", map_metrics = c("mean", "integral", "peak"),
+                           ...) {
   cube <- open_cube(cube)
   pr <- readRDS(file.path(cube$dir, "priors.rds"))
   ax <- pr$axis
@@ -936,7 +943,78 @@ fit_era_trends <- function(cube, eras = list(TM = c("TM0", "TM"), ETM = c("ETM",
     message("Era ", nm, ": ", min(yrs), "-", max(yrs), " (", length(yrs), " season-years)")
     out[[nm]] <- fit_trends(cube, sensors = eras[[nm]], suffix = paste0("_era_", nm), ...)
   }
+  if (maps && length(out)) era_trend_maps(cube, eras = names(out), vars = map_vars, metrics = map_metrics)
   invisible(out)
+}
+
+#' Sensor-era trend maps of the key metrics
+#'
+#' Collects the within-era trends of [fit_era_trends()] (one fit per sensor generation, from that sensor's
+#' observations only, so free of the sensor harmonisation) into one main map per index,
+#' `results/trend_<var>_eras.tif`, beside the full-period `trend_<var>.tif`. Layers per era (TM, ETM, OLI):
+#' `<era>_<metric>_trend` and `<era>_<metric>_trend_se` (per decade; default metrics season-mean, integral
+#' and peak), and `<era>_first_year` / `<era>_last_year` (the season-years with the pixel's observations in
+#' that era), so the map itself says which period each trend describes. The landscape trends per era, with
+#' their periods, go to `summary/era_trends.csv`. A short era (ETM+ about 1999-2013 at high latitudes, few TM
+#' years at some sites) gives wide SEs: read the trend with its SE and period.
+#' @param cube A cube after [fit_era_trends()].
+#' @param eras Era names (as in fit_era_trends()).
+#' @param vars Indices.
+#' @param metrics Metrics (layers `<metric>_trend` of the trend files).
+#' @return Invisibly, the landscape table.
+#' @examples
+#' \dontrun{
+#' fit_era_trends(cube)                     # writes the maps too
+#' era_trend_maps(cube, metrics = c("mean", "integral", "peak", "amplitude_rel"))
+#' }
+#' @export
+era_trend_maps <- function(cube, eras = c("TM", "ETM", "OLI"), vars = "ndvi",
+                           metrics = c("mean", "integral", "peak")) {
+  cube <- open_cube(cube)
+  land <- list()
+  for (v in vars) {
+    L <- list()
+    for (e in eras) {
+      f <- ruska_file(cube, paste0("trend_", v, "_era_", e, ".tif"))
+      if (!file.exists(f)) next
+      r <- terra::rast(f)
+      for (m in metrics) for (k in paste0(m, c("_trend", "_trend_se"))) if (k %in% names(r)) {
+        x <- r[[k]]; names(x) <- paste0(e, "_", k); L[[length(L) + 1]] <- x
+      }
+      for (k in c("first_year", "last_year")) if (k %in% names(r)) {
+        x <- r[[k]]; names(x) <- paste0(e, "_", k); L[[length(L) + 1]] <- x
+      }
+      tf <- ruska_file(cube, paste0("trends_era_", e, ".rds"))
+      if (file.exists(tf)) {
+        tr <- readRDS(tf)
+        lt <- tr$landscape
+        if (!is.null(lt)) {
+          lt <- lt[lt$var == v & lt$metric %in% metrics, , drop = FALSE]
+          if (nrow(lt)) {
+            per <- trend_period_of(tr, cube)
+            lt$period_start <- per[1]; lt$period_end <- per[2]
+            land[[length(land) + 1]] <- cbind(era = e, lt)
+          }
+        }
+      }
+    }
+    if (!length(L)) {
+      message("No era trends of ", v, ": run fit_era_trends() first")
+      next
+    }
+    R <- terra::rast(L)
+    of <- out_path(cube, paste0("trend_", v, "_eras.tif"), "results")
+    terra::writeRaster(R, of, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
+    message("Era trend maps: ", basename(of), " (", terra::nlyr(R), " layers)")
+  }
+  tab <- if (length(land)) do.call(rbind, land) else NULL
+  if (!is.null(tab)) {
+    rownames(tab) <- NULL
+    write_summary_csv(cube, tab, "era_trends.csv")
+    for (i in seq_len(nrow(tab))) message(sprintf("  %-4s %d-%d %-5s %-9s %9.4f  SE %.4f", tab$era[i], tab$period_start[i],
+                                                  tab$period_end[i], tab$var[i], tab$metric[i], tab$trend[i], tab$se[i]))
+  }
+  invisible(tab)
 }
 
 

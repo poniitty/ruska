@@ -1890,6 +1890,15 @@ not global linear coefficients. Long-term change is the priority; browning episo
   wetness): dist_stream / log_dist_stream and `stream_km2` removed from site_predictors(). Kilpisjarvi subset (cube_g2 NDVI
   trends): mean block-CV R2 0.45 (location alone 0.27), peak 0.43 (0.25), up_doy 0.26 (0.22); unique deviance of
   elevation 0.016 -> 0.076 (rising), typical 0.067 (hump), land cover 0.022, tree share 0.014, TWI 0.001.
+- Periods and era maps (2026-12-21, maintainer: results must always say which era they describe; sensor-specific trends
+  of the key variables as main maps): period_start / period_end (season-years actually used) in landscape_trends.csv
+  (was NA for the full period), trends.rds `period`, drivers fit table (+ figure titles, messages), treeline profile /
+  tests (+ figure titles), climate landscape (years used per response) / terms / pixels tables, recovery summary
+  (`trend_period_of()`, `response_period()`). Kilpisjarvi runs so far were all full period: drivers and treeline on
+  the 1984-2026 trends (t0 2005), climate models 1984-2026 with 37 years used (1985, 1988-1990, 1992, 1998 below
+  20 % of pixels). `era_trend_maps()` (called by `fit_era_trends(maps = TRUE)`): results/trend_<var>_eras.tif with
+  `<era>_<metric>_trend`, `_trend_se` (mean, integral, peak) and `<era>_first_year` / `_last_year`, and
+  summary/era_trends.csv (landscape trends per era with periods); each era is one fit_trends() run.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
