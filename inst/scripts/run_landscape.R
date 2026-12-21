@@ -1,8 +1,11 @@
 # Full ruska workflow for one landscape: from snowman's Sentinel-2 files to phenology metrics and products.
 #
 # Run interactively (e.g. in an RStudio Server session), section by section the first time. Each step
-# writes its results into the cube folder, <base_dir>/<site>/ruska/cube, so a stopped session can carry
-# on from the last finished step. Steps marked "optional" can be skipped.
+# writes into <base_dir>/<site>/ruska/ (see ?ruska_dirs), so a stopped session can carry on from the last
+# finished step. Steps marked "optional" can be skipped.
+#   cube/     working data (stacks, screening, baselines, priors, pixel fits): removable at the end
+#   results/  per-pixel products (metrics, uncertainties, support, snow, colour, clusters, classes)
+#   summary/  small tables with a site column (site.csv, years.csv, ...), figures, diagnostics, provenance
 #
 # Memory: `memmax` is GB per worker; plan for about workers * memmax + 4 GB in the session.
 
@@ -44,8 +47,8 @@ screen_summary(cube)                                # what each test removed, ov
 # prior for its pixels.
 
 cluster_pixels(cube, n_clusters = n_clusters)        # static_peak = 0.15: NDVI peak below which a pixel is bare
-table(values(rast(file.path(cube$dir, "class.tif"), lyrs = 1)), useNA = "ifany")
-plot(rast(file.path(cube$dir, "cluster.tif")))
+table(values(rast(ruska_file(cube, "class.tif"), lyrs = 1)), useNA = "ifany")
+plot(rast(ruska_file(cube, "cluster.tif")))
 
 # Optional quick diagnosis per cluster (seasonality, multiple peaks, steps): a first idea of where the
 # flexible mode may be needed. The mode is decided by fit below.
@@ -85,7 +88,7 @@ fit_pixels(cube, n_draws = n_draws, workers = workers, memmax = memmax)
 
 # ---- First look: the site report --------------------------------------------------------------------
 # Data and shifts per season-year, convergence, modes, screening, events, haze episodes and warnings
-# in plain language; plots in <cube>/report.
+# in plain language; tables in summary/, plots in summary/figures.
 
 rep <- site_report(cube)
 rep$warnings
@@ -117,9 +120,9 @@ if (!is.null(points_file)) {
 
 # ---- A few maps -------------------------------------------------------------------------------------
 
-m  <- rast(file.path(cube$dir, "metrics_ndvi.tif"))
-u  <- rast(file.path(cube$dir, "uncertainty_ndvi.tif"))
-sn <- rast(file.path(cube$dir, "snow.tif"))
+m  <- rast(ruska_file(cube, "metrics_ndvi.tif"))
+u  <- rast(ruska_file(cube, "uncertainty_ndvi.tif"))
+sn <- rast(ruska_file(cube, "snow.tif"))
 yr <- max(priors$axis$years)
 
 plot(m[["typical_up_doy"]], main = "Typical green-up day (NDVI half-way)")
@@ -127,4 +130,13 @@ plot(m[[paste0(yr, "_up_doy")]] - m[["typical_up_doy"]], main = paste("Green-up 
 plot(u[[paste0(yr, "_up_doy_se")]], main = paste("SE of green-up", yr, "(days)"))
 plot(m[[paste0(yr, "_peak")]] - m[["typical_peak"]], main = paste("Peak NDVI anomaly", yr))
 plot(sn[["melt_median"]], main = "Median melt-out day")
-plot(rast(file.path(cube$dir, "colour.tif"))[["typical_balance"]], main = "Red (+) / yellow (-) balance")
+plot(rast(ruska_file(cube, "colour.tif"))[["typical_balance"]], main = "Red (+) / yellow (-) balance")
+
+# ---- Finish: summary and clean-up -------------------------------------------------------------------
+# The report again, now with every product in place: it (re)writes summary/ (tables, figures, provenance).
+# Then, once nothing else needs the observations (kinos, further runs), clean_ruska() can remove the cube
+# folder and keep results/ and summary/ as the permanent record (dry run first: it lists what would go).
+
+rep <- site_report(cube)
+clean_ruska(cube, "archive")                      # dry run: what would be removed, and how much
+# clean_ruska(cube, "archive", dry_run = FALSE)

@@ -26,19 +26,19 @@
 #'   (per decade), `_sen_lo`, `_sen_hi` (95 %), `_mk_z`, `_n_years`.
 #' @export
 sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_support = 3, min_years = 10,
-                       year_range = NULL, snow = file.exists(file.path(open_cube(cube)$dir, "snow.tif")),
+                       year_range = NULL, snow = file.exists(ruska_file(cube, "snow.tif")),
                        rows_per_block = 20) {
   cube <- open_cube(cube)
   pr <- readRDS(file.path(cube$dir, "priors.rds"))
   win_days <- diff(pr$axis$window) + 1
-  sup <- terra::rast(file.path(cube$dir, "support.tif"))
+  sup <- terra::rast(ruska_file(cube, "support.tif"))
   sy <- as.integer(sub("_n$", "", names(sup)))
   files <- character(0)
   run <- function(src, lay_of, years, ok_of, out_file, mets, scale) {
     lnames <- as.vector(t(outer(mets, c("sen", "sen_lo", "sen_hi", "mk_z", "n_years"), paste, sep = "_")))
     out <- terra::rast(src, nlyrs = length(lnames))
     names(out) <- lnames
-    terra::writeStart(out, out_file, overwrite = TRUE, datatype = "FLT4S")
+    terra::writeStart(out, out_file, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
     nr <- terra::nrow(src)
     for (r0 in seq(1, nr, by = rows_per_block)) {
       nrb <- min(rows_per_block, nr - r0 + 1)
@@ -56,7 +56,7 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
     out_file
   }
   for (v in vars) {
-    mf <- file.path(cube$dir, paste0("metrics_", v, ".tif"))
+    mf <- ruska_file(cube, paste0("metrics_", v, ".tif"))
     if (!file.exists(mf)) stop("metrics_", v, ".tif not found: run fit_pixels(cube, vars = \"", v, "\") first", call. = FALSE)
     mr <- terra::rast(mf)
     yrs <- sort(unique(as.integer(sub("_mean$", "", grep("^[0-9]{4}_mean$", names(mr), value = TRUE)))))
@@ -72,9 +72,9 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
       x <- terra::readValues(sup_y, row = r0, nrows = nrb, mat = TRUE)
       !is.na(x) & x >= min_support
     }
-    files <- c(files, run(mr, lay_of, yrs, ok_of, file.path(cube$dir, paste0("sen_", v, ".tif")), mets, scale))
+    files <- c(files, run(mr, lay_of, yrs, ok_of, out_path(cube, paste0("sen_", v, ".tif")), mets, scale))
   }
-  sf <- file.path(cube$dir, "snow.tif")
+  sf <- ruska_file(cube, "snow.tif")
   if (isTRUE(snow) && file.exists(sf)) {
     sr <- terra::rast(sf)
     yrs <- sort(as.integer(sub("_melt_doy$", "", grep("^[0-9]{4}_melt_doy$", names(sr), value = TRUE))))
@@ -85,7 +85,7 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
       f <- terra::readValues(fr, row = r0, nrows = nrb, mat = TRUE)
       !is.na(f) & f == 0
     }
-    files <- c(files, run(sr, function(m) paste0(yrs, "_melt_doy"), yrs, ok_of, file.path(cube$dir, "sen_melt.tif"),
+    files <- c(files, run(sr, function(m) paste0(yrs, "_melt_doy"), yrs, ok_of, out_path(cube, "sen_melt.tif"),
                           "melt", list(melt = 1)))
   }
   message("Robust trends written: ", paste(basename(files), collapse = ", "))

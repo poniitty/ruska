@@ -2,8 +2,13 @@
 # phenology trends with their uncertainty and diagnostics. First draft of the production workflow
 # (2026-12-14); see inst/scripts/WORKFLOW.md for the whole chain (imagery, pairs, global sensor model).
 #
-# Run interactively (RStudio Server on Roihu), section by section the first time. Each step writes into the
-# cube folder <base_dir>/<site>/ruska/cube, so a stopped session carries on from the last finished step.
+# Run interactively (RStudio Server on Roihu), section by section the first time. Each step writes into
+# <base_dir>/<site>/ruska/ (see ?ruska_dirs), so a stopped session carries on from the last finished step:
+#   cube/     working data (stacks, screening, baselines, priors, sensor corrections): removable at the end
+#   results/  per-pixel products (trend_<index>.tif, relchange_<index>.tif, clusters, classes, water);
+#             side runs with a suffix in results/sensitivity/
+#   summary/  small tables with a site column (site.csv, landscape_trends.csv, sensor_offsets.csv, years.csv,
+#             ...), figures, diagnostics, provenance: collect_summaries() binds them over many sites
 # Memory: memmax is GB per worker; check_memmax() lowers it to fit the job. Time for a 150 x 150 px (4.5 km)
 # landscape with ~1000 scenes, 2 workers: cube + screening ~5 min, sensor offsets 5-20 min (pairs), priors
 # 5-12 min, trends 10-15 min, diagnostics ~5 min, sensitivity runs ~10 min each.
@@ -78,10 +83,11 @@ priors$converged
 # Per pixel: trends of spring and autumn timing, amplitude and level, with the typical curve at t0; cluster
 # trends removed from the priors (detrended), pixel trends with an EM-estimated prior around the landscape
 # mean, season-years weighted equally (year_weight). SEs from 30 draws incl. sensor-offset uncertainty.
-# Writes trend_<var>.tif (layers *_trend, *_trend_se, typical_*) and trends.rds.
+# Writes results/trend_<var>.tif (layers *_trend, *_trend_se, typical_*), results/trends.rds and
+# summary/landscape_trends.csv.
 
 fit_trends(cube, workers = workers, memmax = memmax)
-tr <- rast(file.path(cube$dir, "trend_ndvi.tif"))
+tr <- rast(ruska_file(cube, "trend_ndvi.tif"))
 plot(tr[[c("peak_trend", "mean_trend", "spring_shift_trend", "autumn_shift_trend")]])
 
 # ---- 5. Diagnostics and sensitivity -----------------------------------------------------------------
@@ -117,5 +123,17 @@ site_report(cube)
 relative_change(cube, workers = workers, memmax = memmax)
 rd <- relchange_diagnostics(cube)
 rd$summary
-rc <- rast(file.path(cube$dir, "relchange_ndvi.tif"))
+rc <- rast(ruska_file(cube, "relchange_ndvi.tif"))
 plot(rc[[c("change_total", "change_total_z", "break_year", "episode_year")]])
+
+# ---- 7. Summary and clean-up ---------------------------------------------------------------------------
+# The report again, now with every product in place: it (re)writes summary/ (site.csv, years.csv,
+# landscape_trends.csv, sensor_offsets.csv, figures, provenance). Over many sites:
+#   s <- collect_summaries(Sys.glob(file.path(base_dir, "*", "ruska", "summary")), c("site", "landscape_trends"))
+# Once nothing else needs the observations (kinos, further runs), clean_ruska() removes the cube folder and the
+# side runs and keeps results/ and summary/ (dry run first). "yearly" also drops the per-year relative-change
+# layers (~90 % of relchange_*; the period changes, breaks and episodes stay).
+
+site_report(cube)
+clean_ruska(cube, "archive")                      # dry run: what would be removed, and how much
+# clean_ruska(cube, c("archive", "yearly"), dry_run = FALSE)

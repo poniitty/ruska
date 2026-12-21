@@ -25,7 +25,7 @@
 #' @param step Spacing (days) of the curve values.
 #' @param sd_metrics Annual metrics whose between-year SD is written (those present per index).
 #' @param min_support Least kept observations in a season-year for it to count in the SDs.
-#' @param file Output file name in the cube folder.
+#' @param file Output file name in the results folder ([ruska_dirs()]).
 #' @param rows Rows per chunk.
 #' @return The written `SpatRaster` (invisibly).
 #' @export
@@ -39,7 +39,7 @@ typical_features <- function(cube, vars = NULL, step = 10,
   ss <- st$ss
   timing <- isTRUE(st$pf$timing)
   if (is.null(vars)) vars <- names(st$fit)
-  f <- function(n) file.path(cube$dir, n)
+  f <- function(n) ruska_file(cube, n)
   sgf <- seq(axis$window[1], axis$window[2], by = step)
   doyf <- season_doy(sgf, axis$start_doy)
   Xf <- cyclic_basis(doyf, ss$k)
@@ -65,8 +65,9 @@ typical_features <- function(cube, vars = NULL, step = 10,
   tmpl <- st$baseline
   out <- terra::rast(tmpl, nlyrs = length(lnames))
   names(out) <- lnames
-  terra::writeStart(out, f(file), overwrite = TRUE, datatype = "FLT4S",
-                    gdal = c("COMPRESS=DEFLATE", "PREDICTOR=3", "INTERLEAVE=BAND"))
+  of <- out_path(cube, file)
+  terra::writeStart(out, of, overwrite = TRUE, datatype = "FLT4S",
+                    gdal = c(result_gdal(), "INTERLEAVE=BAND"))
   on.exit(try(terra::writeStop(out), silent = TRUE), add = TRUE)
   nr <- nrow(tmpl)
   terra::readStart(tmpl)
@@ -123,8 +124,8 @@ typical_features <- function(cube, vars = NULL, step = 10,
     terra::writeValues(out, vals, r0, nrr)
   }
   terra::writeStop(out)
-  message("Typical features written: ", file, " (", length(lnames), " layers)")
-  invisible(terra::rast(f(file)))
+  message("Typical features written: ", of, " (", length(lnames), " layers)")
+  invisible(terra::rast(of))
 }
 
 #' Autumn colour across the landscape: red / yellow balance and summaries per season-year
@@ -151,16 +152,16 @@ typical_features <- function(cube, vars = NULL, step = 10,
 #' @param red,yellow The reddening and yellowing indices.
 #' @param max_gap Days: largest distance from the colour peak to an observation for a reliable estimate.
 #' @param snow_days Days after the colour peak within which snow-on still counts as cutting it short.
-#' @param file Output raster in the cube folder (per season-year `<year>_balance`, `<year>_balance_se`,
+#' @param file Output raster in the results folder (per season-year `<year>_balance`, `<year>_balance_se`,
 #'   `<year>_reliable`, `<year>_snow_cut`, and `typical_balance`).
-#' @return A data frame (invisibly also written as colour_summary.csv in the cube folder): per season-year
+#' @return A data frame (invisibly also written as colour_summary.csv in the summary folder): per season-year
 #'   and cluster (0 = landscape) the pixels, the share with a reliable estimate, the share cut short by
 #'   snow, and over the reliable pixels the median and quartiles of the onsets (yellow and red `up_doy`),
 #'   intensities and balance, and the median SEs.
 #' @export
 colour_summary <- function(cube, red = "mari", yellow = "psri", max_gap = 10, snow_days = 7, file = "colour.tif") {
   cube <- open_cube(cube)
-  f <- function(n) file.path(cube$dir, n)
+  f <- function(n) ruska_file(cube, n)
   for (v in c(red, yellow)) if (!file.exists(f(paste0("metrics_", v, ".tif")))) stop("No metrics for ", v, call. = FALSE)
   axis <- readRDS(f("priors.rds"))$axis
   years <- axis$years
@@ -249,9 +250,9 @@ colour_summary <- function(cube, red = "mari", yellow = "psri", max_gap = 10, sn
   out <- terra::rast(tmpl, nlyrs = length(lay))
   names(out) <- names(lay)
   terra::values(out) <- do.call(cbind, lay)
-  terra::writeRaster(out, f(file), overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "PREDICTOR=3"))
+  terra::writeRaster(out, out_path(cube, file), overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
   res <- do.call(rbind, rows)
   rownames(res) <- NULL
-  utils::write.csv(res, f("colour_summary.csv"), row.names = FALSE)
+  write_summary_csv(cube, res, "colour_summary.csv")
   res
 }

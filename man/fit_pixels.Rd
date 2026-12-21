@@ -214,11 +214,12 @@ pixel's own mid-summer (the day of its NDVI peak in that season-year): \code{sum
 for mARI, whose NIR factor follows them; see also the index "ari"), \code{up_doy} and \code{down_doy} (first and last day above half the intensity; \code{down_doy} NA when
 the colour has not faded by the end of the season window) and \code{days} (their difference).
 
-Writes into the cube directory, for every variable: \verb{metrics_<var>.tif} (layers \code{typical_mean},
+Writes into the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}), for every variable: \verb{metrics_<var>.tif} (layers \code{typical_mean},
 \code{typical_peak}, \code{typical_peak_doy}, \code{typical_up_doy}, \code{typical_down_doy}, then the same for every
 season-year, e.g. \verb{2021_peak}, and with timing \verb{2021_spring_shift}, \verb{2021_autumn_shift}) and
-\verb{fit_<var>.tif} (\code{b}, with timing \code{tau} and the typical-curve coefficients \code{t01}..., and per
-season-year the own shifts \code{dsp}, \code{dau} and the coefficients of \code{g_y}); and \code{support.tif} (kept
+\verb{fit_<var>.tif} (in the cube folder: model state for \code{\link[=pixel_fit]{pixel_fit()}}; \code{b}, with timing \code{tau} and the
+typical-curve coefficients \code{t01}..., and per season-year the own shifts \code{dsp}, \code{dau} and the
+coefficients of \code{g_y}); and \code{support.tif} (kept
 observations per pixel-year in the window, e.g. \verb{2021_n}); with drop detection \code{drops.tif} (per
 season-year the day of year a drop starts, its mean departure from the fit in index units and its
 number of low observations, e.g. \verb{2021_drop_doy}, \verb{2021_drop_size}, \verb{2021_drop_n}; NA / 0 without a

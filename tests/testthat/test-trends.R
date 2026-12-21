@@ -13,7 +13,7 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   suppressMessages(cluster_priors(cube))
   expect_true(file.exists(file.path(cube$dir, "sensors.rds")))
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10))
-  v <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
+  v <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
   expect_equal(colnames(v), ruska:::trend_layer_names())
   px <- tr$pixels
   tt <- (tr$years$year - mean(range(tr$years$year))) / 10
@@ -30,7 +30,7 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_gt(mean(v[ok, "peak_trend"]), 0)
   expect_gt(mean(v[ok, "season_length_trend"]), 0)
   expect_true(all(v[ok, "spring_shift_trend_se"] > 0))
-  tr_rds <- readRDS(file.path(cube$dir, "trends.rds"))
+  tr_rds <- readRDS(ruska_file(cube, "trends.rds"))
   expect_false(tr_rds$cluster_trend)
   expect_true(all(unlist(tr_rds$prior_sd$ndvi) > 0))
   # landscape trends: the mean of the pixel trends, an SE with the shared errors (at least as large as the
@@ -50,28 +50,28 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_s3_class(dg, "ruska_trend_diagnostics")
   expect_true("harmonised" %in% dg$ndvi$eras$series)
   expect_true(all(c("offset", "se", "z") %in% names(dg$ndvi$residual)))
-  expect_true(file.exists(file.path(cube$dir, "diagnostics", "trend_diagnostics.json")))
-  expect_true(nzchar(paste(readLines(file.path(cube$dir, "diagnostics", "trend_diagnostics.json")), collapse = "")))
+  expect_true(file.exists(ruska_file(cube, "trend_diagnostics.json")))
+  expect_true(nzchar(paste(readLines(ruska_file(cube, "trend_diagnostics.json")), collapse = "")))
   # a shorter trend period: finite estimates, wider standard errors
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 6, year_range = c(2011, 2020)))
-  v2 <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
+  v2 <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
   expect_gt(mean(is.finite(v2[ok, "peak_trend"])), 0.9)
   expect_gt(stats::median(v2[ok, "peak_trend_se"], na.rm = TRUE), stats::median(v[ok, "peak_trend_se"]))
   # within-era trends: one sensor's observations, its own years
   suppressMessages(fit_era_trends(cube, eras = list(ETM = c("ETM", "ETMd"), OLI = "OLI"), min_years = 5,
                                   vars = "ndvi", n_draws = 6))
-  eo <- readRDS(file.path(cube$dir, "trends_era_OLI.rds"))
+  eo <- readRDS(ruska_file(cube, "trends_era_OLI.rds"))
   expect_equal(eo$sensors_used, "OLI")
   expect_gte(eo$year_range[1], 2013)
-  ve <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_era_OLI.tif")))
+  ve <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi_era_OLI.tif")))
   expect_gt(mean(is.finite(ve[ok, "peak_trend"])), 0.9)
   expect_gt(mean(ve[ok, "peak_trend"]), 0)
   # sensitivity to the harmonisation on a pixel subset: nothing of the main run overwritten
-  m0 <- file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime
+  m0 <- file.info(ruska_file(cube, "trend_ndvi.tif"))$mtime
   sens <- suppressMessages(trend_sensitivity(cube, pixels = 100, prior_pixels = 400))
   expect_true(all(c("main", "variant", "diff", "r") %in% names(sens)))
-  expect_equal(file.info(file.path(cube$dir, "trend_ndvi.tif"))$mtime, m0)
-  vs <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi_global.tif")))
+  expect_equal(file.info(ruska_file(cube, "trend_ndvi.tif"))$mtime, m0)
+  vs <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi_global.tif")))
   expect_gt(mean(is.na(vs[, "peak_trend"])), 0.5)                     # only the sampled rows
   expect_gt(sum(is.finite(vs[, "peak_trend"])), 40)
 })

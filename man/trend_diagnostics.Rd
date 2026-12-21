@@ -25,7 +25,7 @@ trend_diagnostics(
 \item{n_rows}{Rows read for the observation table (default 50; see \code{\link[=sensor_offsets]{sensor_offsets()}}).}
 
 \item{write}{Write trend_diagnostics.json (machine-readable), trend_diagnostics.txt (summary) and CSV
-tables into the cube's \verb{diagnostics/} folder (default TRUE).}
+tables into \verb{summary/diagnostics/} (\code{\link[=ruska_dirs]{ruska_dirs()}}; default TRUE).}
 }
 \value{
 Invisibly, a list per variable with \code{eras} (within-sensor and full-period trends per cluster),

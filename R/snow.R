@@ -42,7 +42,7 @@
 #' @param dark_nir Observations darker than this in B08 (reflectance) are treated as unknown (0: off).
 #' @param max_bracket Widest bracket (days) for a dated melt-out or snow-on.
 #' @param min_years Least bracketed years for `melt_median` (`melt_n` holds the count either way).
-#' @param file Output file name in the cube folder.
+#' @param file Output file name in the results folder ([ruska_dirs()]).
 #' @param rows Rows per block.
 #' @return The written `SpatRaster` (invisibly). Layers per season-year `<year>_melt_doy`, `_melt_lo`,
 #'   `_melt_hi`, `_melt_se`, `_melt_flag`, `_snowon_doy`, `_snowon_lo`, `_snowon_hi`, `_snowon_flag`, and
@@ -52,7 +52,7 @@ snow_dates <- function(cube, p_snow_min = 50, p_snow_free = 20, max_p_cloud = 30
                        ephemeral = 10, dark_nir = 0.03, max_bracket = 30, min_years = 3,
                        file = "snow.tif", rows = 25) {
   cube <- open_cube(cube)
-  f <- function(n) file.path(cube$dir, n)
+  f <- function(n) ruska_file(cube, n)
   axis <- if (file.exists(f("priors.rds"))) readRDS(f("priors.rds"))$axis else season_axis(cube)
   years <- axis$years
   ny <- length(years)
@@ -67,8 +67,9 @@ snow_dates <- function(cube, p_snow_min = 50, p_snow_free = 20, max_p_cloud = 30
   tmpl <- terra::rast(f("SCL.tif"), lyrs = 1)
   out <- terra::rast(tmpl, nlyrs = length(lnames))
   names(out) <- lnames
-  terra::writeStart(out, f(file), overwrite = TRUE, datatype = "FLT4S",
-                    gdal = c("COMPRESS=DEFLATE", "PREDICTOR=3", "INTERLEAVE=BAND"))
+  of <- out_path(cube, file)
+  terra::writeStart(out, of, overwrite = TRUE, datatype = "FLT4S",
+                    gdal = c(result_gdal(), "INTERLEAVE=BAND"))
   on.exit(try(terra::writeStop(out), silent = TRUE), add = TRUE)
   wf <- f("water.tif")
   wmask <- if (file.exists(wf)) terra::rast(wf)[["water_mask"]]
@@ -133,7 +134,7 @@ snow_dates <- function(cube, p_snow_min = 50, p_snow_free = 20, max_p_cloud = 30
   }
   terra::writeStop(out)
   message("Snow dates written: ", file)
-  invisible(terra::rast(f(file)))
+  invisible(terra::rast(of))
 }
 
 # Internal: lone observations of `value` (1 snow) between observations of the other state within

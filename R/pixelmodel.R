@@ -341,12 +341,12 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
   rm(codes)
   cols <- which(colSums(w) > 0)
   bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")), row = row, nrows = nrows, mat = TRUE)
-  cl_file <- file.path(cube$dir, "cluster.tif")
+  cl_file <- ruska_file(cube, "cluster.tif")
   cl <- if (file.exists(cl_file)) {
     terra::values(terra::rast(cl_file), row = row, nrows = nrows, mat = FALSE)
   } else rep(NA, npix)
   cl[is.na(cl)] <- 0
-  cls_file <- file.path(cube$dir, "class.tif")
+  cls_file <- ruska_file(cube, "class.tif")
   cls <- if (file.exists(cls_file)) {
     terra::values(terra::rast(cls_file, lyrs = 1), row = row, nrows = nrows, mat = FALSE)
   } else rep(3L, npix)
@@ -1382,11 +1382,12 @@ curve_metrics <- function(cv, sg, start_doy) {
 #' for mARI, whose NIR factor follows them; see also the index "ari"), `up_doy` and `down_doy` (first and last day above half the intensity; `down_doy` NA when
 #' the colour has not faded by the end of the season window) and `days` (their difference).
 #'
-#' Writes into the cube directory, for every variable: `metrics_<var>.tif` (layers `typical_mean`,
+#' Writes into the results folder ([ruska_dirs()]), for every variable: `metrics_<var>.tif` (layers `typical_mean`,
 #' `typical_peak`, `typical_peak_doy`, `typical_up_doy`, `typical_down_doy`, then the same for every
 #' season-year, e.g. `2021_peak`, and with timing `2021_spring_shift`, `2021_autumn_shift`) and
-#' `fit_<var>.tif` (`b`, with timing `tau` and the typical-curve coefficients `t01`..., and per
-#' season-year the own shifts `dsp`, `dau` and the coefficients of `g_y`); and `support.tif` (kept
+#' `fit_<var>.tif` (in the cube folder: model state for [pixel_fit()]; `b`, with timing `tau` and the
+#' typical-curve coefficients `t01`..., and per season-year the own shifts `dsp`, `dau` and the
+#' coefficients of `g_y`); and `support.tif` (kept
 #' observations per pixel-year in the window, e.g. `2021_n`); with drop detection `drops.tif` (per
 #' season-year the day of year a drop starts, its mean departure from the fit in index units and its
 #' number of low observations, e.g. `2021_drop_doy`, `2021_drop_size`, `2021_drop_n`; NA / 0 without a
@@ -1581,14 +1582,16 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
   } else {
     c("b", as.vector(t(outer(years, sprintf("g%02d", seq_len(k)), paste, sep = "_"))))
   }
-  open_out <- function(name, lyr) {
+  # products to results/, the pixel models (fit_<v>.tif: model state for pixel_fit()) to the cube folder
+  open_out <- function(name, lyr, where = "results") {
     r <- terra::rast(tmpl, nlyrs = length(lyr))
     names(r) <- lyr
-    terra::writeStart(r, file.path(cube$dir, name), overwrite = TRUE, datatype = "FLT4S", gdal = wopt)
+    f <- if (where == "cube") file.path(cube$dir, name) else out_path(cube, name, where)
+    terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = wopt)
     r
   }
   out_m <- lapply(vars, function(v) open_out(paste0("metrics_", v, ".tif"), metric_names(v)))
-  out_f <- lapply(vars, function(v) open_out(paste0("fit_", v, ".tif"), fnames))
+  out_f <- lapply(vars, function(v) open_out(paste0("fit_", v, ".tif"), fnames, "cube"))
   names(out_m) <- names(out_f) <- vars
   out_s <- open_out("support.tif", paste0(years, "_n"))
   if (!timing) n_draws <- 0
@@ -1832,12 +1835,12 @@ ndvi_rel_amp <- function(bv, ss, axis, sg) {
 # Internal: class.tif with the pixels of flexible clusters (priors$general) marked 4 (seasonal and weak
 # ones that are flexible; static and water stay); back to 3 / 2 where a cluster is no longer flexible
 update_class_flexible <- function(cube, priors) {
-  cf <- file.path(cube$dir, "class.tif")
-  if (!file.exists(cf) || !file.exists(file.path(cube$dir, "cluster.tif"))) return(invisible(NULL))
+  cf <- ruska_file(cube, "class.tif")
+  if (!file.exists(cf) || !file.exists(ruska_file(cube, "cluster.tif"))) return(invisible(NULL))
   r <- terra::rast(cf)
   if (terra::nlyr(r) < 2) return(invisible(NULL))
   base <- terra::values(r[[2]])[, 1]
-  cl <- terra::values(terra::rast(file.path(cube$dir, "cluster.tif")))[, 1]
+  cl <- terra::values(terra::rast(ruska_file(cube, "cluster.tif")))[, 1]
   flex <- general_pixels(priors, ifelse(is.na(cl), 0L, cl))
   cls <- base
   cls[flex & !is.na(base) & base %in% 2:3] <- 4L
@@ -1845,7 +1848,7 @@ update_class_flexible <- function(cube, priors) {
   names(out) <- c("class", "class_stage1")
   tmp <- tempfile(fileext = ".tif")
   terra::writeRaster(out, tmp, datatype = "INT1U", NAflag = 255, overwrite = TRUE)
-  file.copy(tmp, cf, overwrite = TRUE)
+  file.copy(tmp, out_path(cube, "class.tif"), overwrite = TRUE)
   invisible(NULL)
 }
 
@@ -2074,7 +2077,7 @@ pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step 
 # Internal: what pixel_fit() reads once per cube (so that many pixels can share it).
 pixel_fit_state <- function(cube) {
   cube <- open_cube(cube)
-  f <- function(n) file.path(cube$dir, n)
+  f <- function(n) ruska_file(cube, n)
   if (!file.exists(f("pixelfit.rds"))) stop("Run fit_pixels() first", call. = FALSE)
   priors <- readRDS(f("priors.rds"))
   pf <- readRDS(f("pixelfit.rds"))
@@ -2520,8 +2523,8 @@ general_clusters <- function(cube, general, ncl) {
   } else if (identical(general, "weak")) {
     # clusters in which most pixels are weakly seasonal (class 2 of class.tif: relative NDVI amplitude
     # below 0.2): no timing for the whole cluster
-    cf <- file.path(cube$dir, "class.tif")
-    kf <- file.path(cube$dir, "cluster.tif")
+    cf <- ruska_file(cube, "class.tif")
+    kf <- ruska_file(cube, "cluster.tif")
     if (!file.exists(cf) || !file.exists(kf)) stop("general = \"weak\" needs cluster_pixels() first", call. = FALSE)
     cls <- terra::values(terra::rast(cf)[[1]])[, 1]
     clu <- terra::values(terra::rast(kf)[[1]])[, 1]

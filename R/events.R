@@ -120,7 +120,7 @@ diagnose_site <- function(cube, n_rows = 15, max_multi = 0.3, max_steps = 0.35, 
                           save = TRUE) {
   cube <- open_cube(cube)
   ss <- read_screening(cube)
-  if (!file.exists(file.path(cube$dir, "cluster.tif"))) stop("Run cluster_pixels() first", call. = FALSE)
+  if (!file.exists(ruska_file(cube, "cluster.tif"))) stop("Run cluster_pixels() first", call. = FALSE)
   axis <- season_axis(cube)
   nr <- cube$meta$nrow
   rows <- unique(round(seq(1, nr, length.out = min(nr, n_rows))))

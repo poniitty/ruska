@@ -76,11 +76,13 @@ left out.}
 \value{
 Invisibly, the settings and estimates (saved as \verb{relchange<suffix>.rds}): \code{vars}, \code{years},
 \code{periods}, \code{tau}, scene terms (\code{scene}), \code{windows}, and per variable the share of pixels with a large
-step per season-year (\code{steps}). Writes \verb{relchange_<var><suffix>.tif} with per season-year
-\verb{<year>_rel} (relative position, index units, centred on the pixel's mean over its observed years),
-\verb{_se}, \verb{_n} (effective observations), per period the same, changes between consecutive periods and
-in total with z values, \code{break_z} / \code{break_year} / \code{break_step} (the largest step between
-consecutive years), \code{typical_mean} and \code{n_total}.
+step per season-year (\code{steps}). Writes to the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}; with a \code{suffix} to
+\verb{results/sensitivity/}) \verb{relchange_<var><suffix>.tif} with per period \verb{<first>_<last>_rel} (relative
+position, index units, centred on the pixel's mean over its observed years), \verb{_se}, \verb{_n}, changes
+between consecutive periods and in total with z values, \code{break_z} / \code{break_year} / \code{break_step} (the
+largest step between consecutive years), \verb{episode_*}, \code{typical_mean} and \code{n_total}; and
+\verb{relchange_<var><suffix>_years.tif} with the same per season-year (\verb{<year>_rel}, \verb{_se}, \verb{_n}
+(effective observations), \verb{_anom}), about 90 \% of the size.
 }
 \description{
 For each index, follows every pixel's position relative to the rest of its landscape through the

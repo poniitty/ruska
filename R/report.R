@@ -21,13 +21,19 @@
 #' priors (median data share < 0.3).
 #'
 #' @param cube A processed `ruska_cube` (see [open_cube()]) or its directory.
-#' @param dir Directory for the plots (default `report` in the cube directory); NULL for no plots.
+#' @param dir Directory for the plots (default `summary/figures`, see [ruska_dirs()]); NULL for no plots.
 #' @param var Variable of the year tables and maps (default "ndvi").
 #' @param screening Also count the screening outcomes over the whole cube with [screen_summary()]
 #'   (reads the whole screening layer; default TRUE).
 #' @param min_support Season-years whose median pixel has fewer kept observations in the season window
 #'   are flagged as data-poor (default 5).
 #' @param sample Number of pixels sampled (regular grid) for the landscape medians (default 1e5).
+#' @param summary Write the summary folder (default TRUE): `site.csv` / `site.json` (key facts, versions),
+#'   `years.csv`, `clusters.csv`, `classes.csv`, `shifts.csv`, `warnings.txt`, the sensor correction used
+#'   (`sensor_offsets.csv`, `sensor_sharpness.csv`), the landscape trends (`landscape_trends.csv`,
+#'   `timing_support.csv`), diagnostics (convergence, haze, MODIS) and `provenance/` (scene tables,
+#'   screening, clusters, priors and sensor corrections as used, ~1 MB). Every CSV has a `site` column, so
+#'   [collect_summaries()] binds them over sites.
 #' @param haze Look for haze episodes with [scene_check()] (about 20 s; table `haze`, columns
 #'   `haze_scenes`, `haze_share` of `years`, a warning per episode).
 #' @return A `ruska_report` (list): `site` (key facts), `years` (one row per season-year), `clusters`
@@ -35,11 +41,11 @@
 #'   landscape's spring and autumn shifts and of any cluster's shift in every pass), `screening` (outcome shares) and `warnings`. Printing it shows the key facts
 #'   and the warnings; the plots are written to `dir`.
 #' @export
-site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi", screening = TRUE,
-                        min_support = 5, sample = 1e5, haze = TRUE) {
+site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", screening = TRUE,
+                        min_support = 5, sample = 1e5, haze = TRUE, summary = TRUE) {
   cube <- open_cube(cube)
   fdir <- cube$dir
-  has <- function(f) file.exists(file.path(fdir, f))
+  has <- function(f) file.exists(ruska_file(cube, f))
   warn <- character(0)
   add_warn <- function(...) warn <<- c(warn, paste0(...))
   sc <- cube$scenes
@@ -53,7 +59,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     class(out) <- "ruska_report"
     return(out)
   }
-  ssc <- utils::read.csv(file.path(fdir, "screen_scenes.csv"))
+  ssc <- utils::read.csv(ruska_file(cube, "screen_scenes.csv"))
   axis <- season_axis(cube)
   gap <- report_gap(sc$doy, ssc$n_kept)
   out$site$season <- list(start_doy = axis$start_doy, window_doy = season_doy(axis$window, axis$start_doy),
@@ -67,7 +73,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   sy <- axis$season_year
   inwin <- axis$s >= axis$window[1] & axis$s <= axis$window[2]
   # whole-scene flags as in read_screen() (with the priors' screening arguments, if any)
-  sa <- if (has("priors.rds")) readRDS(file.path(fdir, "priors.rds"))$settings$screen_args else list()
+  sa <- if (has("priors.rds")) readRDS(ruska_file(cube, "priors.rds"))$settings$screen_args else list()
   s_share <- if (is.null(sa$scene_share)) 0.8 else sa$scene_share
   s_blue <- if (is.null(sa$scene_blue)) 2 else sa$scene_blue
   evaluated <- ssc$n_eval >= max(50, 0.02 * cube$meta$nrow * cube$meta$ncol)
@@ -103,14 +109,14 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   }
 
   if (has("water.tif")) {
-    wm <- terra::global(terra::rast(file.path(fdir, "water.tif"), lyrs = 2), "mean", na.rm = TRUE)[1, 1]
+    wm <- terra::global(terra::rast(ruska_file(cube, "water.tif"), lyrs = 2), "mean", na.rm = TRUE)[1, 1]
     out$site$water_share <- round(wm, 3)
   }
 
   # --- clusters ------------------------------------------------------------------------------------
   pts <- NULL
   if (has("cluster.tif")) {
-    clr <- terra::rast(file.path(fdir, "cluster.tif"))
+    clr <- terra::rast(ruska_file(cube, "cluster.tif"))
     pts <- terra::spatSample(clr, min(sample, terra::ncell(clr)), method = "regular", cells = TRUE)
     names(pts) <- c("cell", "cluster")
     tab <- table(factor(pts$cluster, levels = sort(unique(stats::na.omit(pts$cluster)))))
@@ -123,7 +129,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     out$clusters <- clusters
   }
   if (has("class.tif")) {
-    cv <- terra::values(terra::rast(file.path(fdir, "class.tif"), lyrs = 1))[, 1]
+    cv <- terra::values(terra::rast(ruska_file(cube, "class.tif"), lyrs = 1))[, 1]
     cv <- cv[!is.na(cv)]
     lab <- c("water", "static", "weak season", "seasonal", "flexible")
     tab <- table(factor(cv, levels = 0:4, labels = lab))
@@ -135,7 +141,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   }
 
   # --- priors --------------------------------------------------------------------------------------
-  priors <- if (has("priors.rds")) readRDS(file.path(fdir, "priors.rds")) else NULL
+  priors <- if (has("priors.rds")) readRDS(ruska_file(cube, "priors.rds")) else NULL
   if (!is.null(priors) && !is.null(priors$timing)) {
     tv <- priors$settings$timing_vars[1]
     D <- priors$timing[[tv]]
@@ -212,7 +218,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   # --- pixel models --------------------------------------------------------------------------------
   mfile <- paste0("metrics_", var, ".tif")
   if (has("support.tif")) {
-    sup <- terra::rast(file.path(fdir, "support.tif"))
+    sup <- terra::rast(ruska_file(cube, "support.tif"))
     if (is.null(pts)) {
       pts <- terra::spatSample(sup[[1]], min(sample, terra::ncell(sup)), method = "regular", cells = TRUE)[, 1, drop = FALSE]
       names(pts) <- "cell"
@@ -220,7 +226,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     sv <- as.matrix(terra::extract(sup, pts$cell))
     # pixels without a cluster (water, shores, no data) have no model: leave them out of the shares
     if (has("cluster.tif")) {
-      clv <- terra::extract(terra::rast(file.path(fdir, "cluster.tif")), pts$cell)[, 1]
+      clv <- terra::extract(terra::rast(ruska_file(cube, "cluster.tif")), pts$cell)[, 1]
       sv[!is.finite(clv) | clv < 1, ] <- NA
     }
     years$support_median <- as.vector(apply(sv, 2, stats::median, na.rm = TRUE))
@@ -237,7 +243,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     }
   }
   if (has(mfile)) {
-    mr <- terra::rast(file.path(fdir, mfile))
+    mr <- terra::rast(ruska_file(cube, mfile))
     nm <- names(mr)
     typ <- grep("^typical_", nm, value = TRUE)
     mets <- sub("^typical_", "", typ)
@@ -260,7 +266,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   }
   ufile <- paste0("uncertainty_", var, ".tif")
   if (has(ufile)) {
-    ur <- terra::rast(file.path(fdir, ufile))
+    ur <- terra::rast(ruska_file(cube, ufile))
     uv <- terra::extract(ur, pts$cell)
     # timing shares only over pixels with timing (seasonal clusters)
     g0 <- if (!is.null(priors) && !is.null(priors$general) && !is.null(pts$cluster)) pts$cluster %in% which(priors$general) else
@@ -289,7 +295,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     }
   }
   if (has("drops.tif")) {
-    dr <- terra::rast(file.path(fdir, "drops.tif"))
+    dr <- terra::rast(ruska_file(cube, "drops.tif"))
     dv <- terra::extract(dr, pts$cell)
     years$drop_share <- round(vapply(yrs, function(y) mean(dv[[paste0(y, "_drop_n")]] > 0, na.rm = TRUE), numeric(1)), 4)
     years$drop_size <- round(vapply(yrs, function(y) stats::median(dv[[paste0(y, "_drop_size")]], na.rm = TRUE),
@@ -304,7 +310,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     }
   }
   if (has("events.tif")) {
-    er <- terra::rast(file.path(fdir, "events.tif"))
+    er <- terra::rast(ruska_file(cube, "events.tif"))
     ev <- terra::extract(er, pts$cell)
     years$step_share <- round(vapply(yrs, function(y) mean(ev[[paste0(y, "_step_n")]] > 0, na.rm = TRUE), numeric(1)), 3)
     years$step_doy <- round(vapply(yrs, function(y) stats::median(ev[[paste0(y, "_step_doy")]], na.rm = TRUE),
@@ -327,7 +333,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   gen <- if (!is.null(priors)) priors$general else NULL
   if (!is.null(out$clusters)) {
     out$clusters$mode <- if (is.null(gen)) "seasonal" else ifelse(gen[out$clusters$cluster], "flexible", "seasonal")
-    dgf <- file.path(fdir, "diagnosis.rds")
+    dgf <- ruska_file(cube, "diagnosis.rds")
     if (file.exists(dgf)) {
       dg <- readRDS(dgf)$clusters
       m <- match(out$clusters$cluster, dg$cluster)
@@ -335,7 +341,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
       out$clusters$diag_multi <- round(dg$multi[m], 2)
       out$clusters$diag_steps <- round(dg$steps[m], 2)
     }
-    smf <- file.path(fdir, "smoothing.rds")
+    smf <- ruska_file(cube, "smoothing.rds")
     if (file.exists(smf)) {
       sm <- readRDS(smf)
       out$smoothing <- list(lambda = sm$lambda, general_weight = sm$general_weight, modes = sm$modes)
@@ -378,10 +384,10 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
   }
   # --- MODIS check of the Landsat harmonisation (modis_check()) ------------------------------------
   if (has("modis_check.rds")) {
-    mchk <- readRDS(file.path(fdir, "modis_check.rds"))
+    mchk <- readRDS(ruska_file(cube, "modis_check.rds"))
     out$modis <- mchk[c("offsets", "trends")]
     out$modis$series <- lapply(mchk$series, function(s) c(trend = s$trend, se = s$trend_se))
-    sf <- file.path(fdir, "sensors.rds")
+    sf <- ruska_file(cube, "sensors.rds")
     if (file.exists(sf) && file.mtime(sf) > mchk$settings$sensors_time + 1)
       add_warn("modis_check.rds is older than sensors.rds: rerun modis_check()")
     o <- mchk$offsets
@@ -400,6 +406,7 @@ site_report <- function(cube, dir = file.path(cube$dir, "report"), var = "ndvi",
     dir.create(dir, showWarnings = FALSE, recursive = TRUE)
     out$plots <- report_plots(cube, out, priors, dir, var)
   }
+  if (isTRUE(summary)) write_site_summary(cube, out)
   out
 }
 
@@ -510,7 +517,7 @@ report_plots <- function(cube, rep, priors, dir, var) {
     grDevices::dev.off()
     worst <- which.max(y$drop_share)
     if (length(worst) && y$drop_share[worst] > 0.001) {
-      dr <- terra::rast(file.path(fdir, "drops.tif"))
+      dr <- terra::rast(ruska_file(cube, "drops.tif"))
       png(paste0("drops_", y$season_year[worst], ".png"), 1400, 1200)
       terra::plot(dr[[paste0(y$season_year[worst], "_drop_size")]],
                   main = paste("Drop size (", var, " units),", y$season_year[worst]))
@@ -518,19 +525,19 @@ report_plots <- function(cube, rep, priors, dir, var) {
     }
   }
   # 3. maps: clusters and typical curve metrics
-  mfile <- file.path(fdir, paste0("metrics_", var, ".tif"))
-  if (file.exists(file.path(fdir, "cluster.tif"))) {
+  mfile <- ruska_file(cube, paste0("metrics_", var, ".tif"))
+  if (file.exists(ruska_file(cube, "cluster.tif"))) {
     png("maps.png", 1800, 1600)
     op <- graphics::par(mfrow = c(2, 2))
-    terra::plot(terra::rast(file.path(fdir, "cluster.tif")), type = "classes", main = "Clusters")
+    terra::plot(terra::rast(ruska_file(cube, "cluster.tif")), type = "classes", main = "Clusters")
     if (file.exists(mfile)) {
       mr <- terra::rast(mfile)
       for (m in intersect(c("typical_peak", "typical_up_doy"), names(mr))) {
         terra::plot(mr[[m]], main = paste(var, sub("typical_", "typical ", m)))
       }
     }
-    if (file.exists(file.path(fdir, "support.tif"))) {
-      terra::plot(terra::app(terra::rast(file.path(fdir, "support.tif")), mean), main = "Mean kept obs / season-year")
+    if (file.exists(ruska_file(cube, "support.tif"))) {
+      terra::plot(terra::app(terra::rast(ruska_file(cube, "support.tif")), mean), main = "Mean kept obs / season-year")
     }
     graphics::par(op)
     grDevices::dev.off()

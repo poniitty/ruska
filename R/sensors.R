@@ -325,7 +325,7 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
   ax <- season_axis(cube)
   bas <- terra::rast(file.path(cube$dir, "baseline.tif"))
   k <- ss$k
-  cf <- file.path(cube$dir, "cluster.tif")
+  cf <- ruska_file(cube, "cluster.tif")
   cl <- if (file.exists(cf)) terra::values(terra::rast(cf), mat = FALSE) else rep(1L, terra::ncell(bas))
   inwin <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
   rows <- unique(round(seq(1, cube$meta$nrow, length.out = min(n_rows, cube$meta$nrow))))

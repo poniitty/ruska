@@ -24,7 +24,7 @@
 #' @param n_rows Rows read (evenly spaced; default 75).
 #' @param min_slope Slope (degrees) of steep pixels (default 20).
 #' @param harmonised Use the corrected observations (default TRUE; FALSE: raw departures).
-#' @return A list of class ruska_aspect_diagnostics; also saved in diagnostics/aspect_<var>.rds and .csv.
+#' @return A list of class ruska_aspect_diagnostics; also saved in summary/diagnostics/ (aspect_<var>.rds and .csv).
 #' @export
 aspect_diagnostics <- function(cube, var = "ndvi", n_rows = 75, min_slope = 20, harmonised = TRUE) {
   cube <- open_cube(cube)
@@ -107,11 +107,9 @@ aspect_diagnostics <- function(cube, var = "ndvi", n_rows = 75, min_slope = 20, 
   }
   out$flags <- fl
   class(out) <- "ruska_aspect_diagnostics"
-  dir.create(file.path(cube$dir, "diagnostics"), showWarnings = FALSE)
-  saveRDS(out, file.path(cube$dir, "diagnostics", paste0("aspect_", var, ".rds")))
+  saveRDS(out, out_path(cube, paste0("aspect_", var, ".rds"), "diagnostics"))
   for (nm in c("eras", "same_years", "within", "illumination")) {
-    if (!is.null(out[[nm]])) utils::write.csv(out[[nm]], file.path(cube$dir, "diagnostics", paste0("aspect_", var, "_", nm, ".csv")),
-                                              row.names = FALSE)
+    write_summary_csv(cube, out[[nm]], paste0("aspect_", var, "_", nm, ".csv"), "diagnostics")
   }
   if (length(fl)) message(paste(fl, collapse = "\n"))
   out

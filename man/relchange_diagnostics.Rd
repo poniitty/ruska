@@ -13,7 +13,8 @@ relchange_diagnostics(cube, suffix = "")
 }
 \value{
 A list: \code{summary} (per index), \code{steps} (per index and season-year, with the sensors of the
-year and the change of sensors).
+year and the change of sensors); without a suffix also written to \verb{summary/diagnostics/}
+(\code{relchange_summary.csv}, \code{relchange_steps.csv}).
 }
 \description{
 Summarises \code{\link[=relative_change]{relative_change()}} per index: the share of pixels with a large step (|z| > 3) per

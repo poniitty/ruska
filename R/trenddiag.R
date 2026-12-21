@@ -26,7 +26,7 @@
 #' @param min_obs Minimum kept observations per cluster, season-year and sensor (default 20).
 #' @param n_rows Rows read for the observation table (default 50; see [sensor_offsets()]).
 #' @param write Write trend_diagnostics.json (machine-readable), trend_diagnostics.txt (summary) and CSV
-#'   tables into the cube's `diagnostics/` folder (default TRUE).
+#'   tables into `summary/diagnostics/` ([ruska_dirs()]; default TRUE).
 #' @return Invisibly, a list per variable with `eras` (within-sensor and full-period trends per cluster),
 #'   `residual` (residual offsets per cluster and sensor), `level_dependence`, `model` (the model's median
 #'   pixel trends per cluster, if available) and `flags`.
@@ -71,15 +71,13 @@ trend_diagnostics <- function(cube, vars = "ndvi", season = c(1, 2) / 3, min_obs
   }
   class(out) <- "ruska_trend_diagnostics"
   if (write) {
-    dir <- file.path(cube$dir, "diagnostics")
-    dir.create(dir, showWarnings = FALSE)
     for (v in names(out)) {
-      utils::write.csv(out[[v]]$eras, file.path(dir, paste0("trend_eras_", v, ".csv")), row.names = FALSE)
-      utils::write.csv(out[[v]]$residual, file.path(dir, paste0("residual_offsets_", v, ".csv")), row.names = FALSE)
+      write_summary_csv(cube, out[[v]]$eras, paste0("trend_eras_", v, ".csv"), "diagnostics")
+      write_summary_csv(cube, out[[v]]$residual, paste0("residual_offsets_", v, ".csv"), "diagnostics")
     }
-    writeLines(to_json(c(list(site = cube$site, created = format(Sys.time())), unclass(out))),
-               file.path(dir, "trend_diagnostics.json"))
-    writeLines(utils::capture.output(print(out)), file.path(dir, "trend_diagnostics.txt"))
+    writeLines(to_json(c(list(site = cube$meta$site_name, created = format(Sys.time())), unclass(out))),
+               out_path(cube, "trend_diagnostics.json", "diagnostics"))
+    writeLines(utils::capture.output(print(out)), out_path(cube, "trend_diagnostics.txt", "diagnostics"))
   }
   invisible(out)
 }
@@ -182,8 +180,8 @@ diag_level_dependence <- function(res, clinfo) {
 
 # Internal: median pixel trends per cluster (and landscape) from trend_<var>.tif, if it exists
 diag_model_trends <- function(cube, v) {
-  f <- file.path(cube$dir, paste0("trend_", v, ".tif"))
-  cf <- file.path(cube$dir, "cluster.tif")
+  f <- ruska_file(cube, paste0("trend_", v, ".tif"))
+  cf <- ruska_file(cube, "cluster.tif")
   if (!file.exists(f) || !file.exists(cf)) return(NULL)
   r <- tryCatch(terra::rast(f), error = function(e) NULL)
   if (is.null(r)) return(NULL)
@@ -222,8 +220,8 @@ diag_flags <- function(eras, res, ldep) {
 # Internal: the typical (stage-1 baseline) peak of variable v in the season window per cell, from
 # trend_<var>.tif if present, else NULL
 typical_peak_by_cell <- function(cube, v) {
-  f <- file.path(cube$dir, paste0("trend_", v, ".tif"))
-  if (!file.exists(f)) f <- file.path(cube$dir, "trend_ndvi.tif")
+  f <- ruska_file(cube, paste0("trend_", v, ".tif"))
+  if (!file.exists(f)) f <- ruska_file(cube, "trend_ndvi.tif")
   if (!file.exists(f)) return(NULL)
   r <- tryCatch(terra::rast(f), error = function(e) NULL)
   if (is.null(r) || !"typical_peak" %in% names(r)) return(NULL)

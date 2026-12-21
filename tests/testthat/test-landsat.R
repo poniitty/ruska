@@ -45,7 +45,7 @@ test_that("screening and clustering run on a Landsat cube", {
   clean <- ls_truth$contamination == 0
   expect_gt(mean(scr[clean] %in% 1:2), 0.8)
   cl <- suppressMessages(cluster_pixels(ls_cube, n_clusters = 3, min_kept = 5))
-  expect_true(file.exists(file.path(ls_cube$dir, "cluster.tif")))
+  expect_true(file.exists(ruska_file(ls_cube, "cluster.tif")))
 })
 
 test_that("subset_site() crops a site into the same layout", {

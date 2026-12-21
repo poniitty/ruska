@@ -77,7 +77,7 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
   }
   idn <- if (is.null(id)) "point" else id
   cells <- terra::cellFromXY(tmpl, xy)
-  clsf <- file.path(cube$dir, "class.tif")
+  clsf <- ruska_file(cube, "class.tif")
   pcls <- if (file.exists(clsf)) terra::extract(terra::rast(clsf, lyrs = 1), cells)[, 1] else rep(NA_integer_, length(cells))
   ptab <- data.frame(id = ids, cell = cells, x = xy[, 1], y = xy[, 2], class = pcls)
   names(ptab)[1] <- idn
@@ -156,14 +156,14 @@ extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, s
   }
   res <- list(curves = bind(cv_all), obs = if (obs) bind(ob_all), points = ptab)
   if (metrics && length(ok)) res$metrics <- point_metrics(cube, cells[ok], ids[ok], idn, vars)
-  snf <- file.path(cube$dir, "snow.tif")
+  snf <- ruska_file(cube, "snow.tif")
   if (length(ok) && file.exists(snf)) res$snow <- point_snow(terra::rast(snf), cells[ok], ids[ok], idn, axis$years)
   res
 }
 
 # Internal: season metrics, their SEs and the support at the given cells, long format.
 point_metrics <- function(cube, cells, ids, idn, vars) {
-  f <- function(n) file.path(cube$dir, n)
+  f <- function(n) ruska_file(cube, n)
   sup <- if (file.exists(f("support.tif"))) terra::extract(terra::rast(f("support.tif")), cells)
   out <- list()
   for (v in vars) {
@@ -294,7 +294,7 @@ point_obs <- function(st, cells, vars) {
 #' @export
 scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20, gap = 7, min_scenes = 2) {
   cube <- open_cube(cube)
-  mr <- terra::rast(file.path(cube$dir, paste0("metrics_", var, ".tif")), lyrs = 1)
+  mr <- terra::rast(ruska_file(cube, paste0("metrics_", var, ".tif")), lyrs = 1)
   cells <- terra::spatSample(mr, min(n_pixels, terra::ncell(mr)), method = "regular", cells = TRUE,
                              na.rm = TRUE)[, 1]
   pts <- terra::vect(terra::xyFromCell(mr, cells), crs = terra::crs(mr))
