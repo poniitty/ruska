@@ -23,6 +23,11 @@
 #' @param ... Passed to [cluster_priors()] (use the main run's settings, e.g. `general`).
 #' @return A data frame per index and metric: median main and variant trend, median difference, its
 #'   p10 / p90, correlation, and the median main trend SE (also saved as summary/trend_sensitivity_<variant>.csv).
+#' @examples
+#' \dontrun{
+#' fit_trends(cube)
+#' trend_sensitivity(cube, "global", workers = 1)
+#' }
 #' @export
 trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pixels = 2e4, workers = 1,
                               memmax = 2, ...) {

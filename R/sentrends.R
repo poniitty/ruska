@@ -24,6 +24,11 @@
 #' @param rows_per_block Rows read at a time.
 #' @return Invisibly, the paths of sen_<var>.tif (and sen_melt.tif). Layers per metric: `<metric>_sen`
 #'   (per decade), `_sen_lo`, `_sen_hi` (95 %), `_mk_z`, `_n_years`.
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube, n_draws = 10)
+#' sen_trends(cube)
+#' }
 #' @export
 sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_support = 3, min_years = 10,
                        year_range = NULL, snow = file.exists(ruska_file(cube, "snow.tif")),

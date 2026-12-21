@@ -48,7 +48,12 @@ over the years \code{melt_median}, \code{melt_sd}, \code{melt_n} (bracketed year
 \description{
 Estimates, for every pixel and season-year, the day the pixel became snow-free in spring (melt-out)
 and the day persistent snow returned in autumn (snow-on), with the interval that brackets each. The
-snow state of every clear observation comes from the snowman snow probability (\code{p_snow}; snow at= p_snow_min, snow-free below p_snow_free, in between ambiguous and skipped); scenes without asnowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.Clear means a snowman cloud probability <= max_p_cloud (SCL not cloud, shadow, cirrus or no datafor unclassified scenes) and the sun at least min_sun degrees high. Scenes that failed geometry_check()are not used.
+snow state of every clear observation comes from the snowman snow probability (\code{p_snow}; snow at
+at least \code{p_snow_min}, snow-free below \code{p_snow_free}, in between ambiguous and skipped); scenes without a
+snowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.
+Clear means a snowman cloud probability <= \code{max_p_cloud} (SCL not cloud, shadow, cirrus or no data
+for unclassified scenes) and the sun at least \code{min_sun} degrees high. Scenes that failed \code{\link[=geometry_check]{geometry_check()}}
+are not used.
 }
 \details{
 The snow-free season of a pixel-year is its longest run of snow-free observations (by the days it
@@ -74,4 +79,10 @@ This is an output only: the phenology models use snow only to exclude observatio
 the day the pixel became mostly snow-free (snowman's snow class), so sub-pixel snow patches can
 remain; under dense canopies (birch forest) the ground snow is partly hidden and melt-out may be
 read early.
+}
+\examples{
+\dontrun{
+screen_cube(cube); cluster_pixels(cube)   # needs the screening and stage-1 baselines
+sn <- snow_dates(cube)
+}
 }

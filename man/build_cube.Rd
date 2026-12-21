@@ -84,3 +84,11 @@ classified with \code{"auto"}), the masks rest on SCL and the spectral snow test
 set up, but SCL detects snow, cloud over snow and thin cloud less reliably in snowy landscapes, so
 more contaminated observations reach the later stages and the screening has more to do.
 }
+\examples{
+\dontrun{
+# snowman's files in <base_dir>/<site>/imagery and classifications/
+cube <- build_cube("kilpisjarvi", "/scratch/project/sites", workers = 8)
+# Landsat: the geometry check runs by default (geometry = TRUE)
+cube <- open_cube("/scratch/project/sites/kilpisjarvi/ruska/cube")   # later sessions
+}
+}

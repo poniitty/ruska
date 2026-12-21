@@ -83,6 +83,13 @@
 #'   overlap-only offset estimate, shared scenes and years, the prior and the share of the offset's
 #'   information that came from the data), `illum` (illumination terms per index), `vc` (scene noise and
 #'   year-anomaly standard deviations), `reference`, `terrain`.
+#' @examples
+#' \dontrun{
+#' # Landsat cubes: after screen_cube() and cluster_pixels(), before cluster_priors()
+#' so <- sensor_offsets(cube)              # global prior + the site's own pairs
+#' so$coef
+#' sensor_pairs(cube)                       # check against near-coincident pairs
+#' }
 #' @export
 sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, priors = NULL,
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,

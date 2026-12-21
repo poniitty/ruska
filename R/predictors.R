@@ -27,6 +27,11 @@
 #' @param stream_km2 Upslope area from which a cell is a stream (km2).
 #' @param force Build again even if `results/predictors.tif` is newer than its sources.
 #' @return The SpatRaster (also `results/predictors.tif`), invisibly.
+#' @examples
+#' \dontrun{
+#' # snowman's predictors/ (COPDEM.tif, ESALC.tif) must exist
+#' p <- site_predictors(cube)
+#' }
 #' @export
 site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 300, stream_km2 = 0.1,
                             force = FALSE) {

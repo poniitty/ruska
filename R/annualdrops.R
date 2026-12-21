@@ -60,6 +60,13 @@
 #'   in index units where significant, 0 where tested and not, NA where not tested),
 #'   `summary/drop_area_<source>_<var>.csv` and, with `plot`, `figures/drop_area_<source>_<var>.png` (area
 #'   per year) and `figures/drop_maps_<source>_<var>.png` (maps of the years with the largest area).
+#' @examples
+#' \dontrun{
+#' relative_change(cube)                     # for source = "relchange"
+#' d <- annual_drops(cube)
+#' fit_pixels(cube, n_draws = 10)            # for source = "anomaly"
+#' annual_drops(cube, source = "anomaly")
+#' }
 #' @export
 annual_drops <- function(cube, var = "ndvi", source = c("relchange", "anomaly", "abrupt"), z = 3,
                          min_drop = 0.03, metric = "mean", min_obs = 2, spatial = TRUE, radius = 3, min_neighbours = 5,

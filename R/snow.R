@@ -3,7 +3,7 @@
 #' Estimates, for every pixel and season-year, the day the pixel became snow-free in spring (melt-out)
 #' and the day persistent snow returned in autumn (snow-on), with the interval that brackets each. The
 #' snow state of every clear observation comes from the snowman snow probability (`p_snow`; snow at
-#' >= `p_snow_min`, snow-free below `p_snow_free`, in between ambiguous and skipped); scenes without a
+#' at least `p_snow_min`, snow-free below `p_snow_free`, in between ambiguous and skipped); scenes without a
 #' snowman classification fall back to Sen2Cor's SCL (11 snow, 4/5 snow-free), which is less reliable.
 #' Clear means a snowman cloud probability <= `max_p_cloud` (SCL not cloud, shadow, cirrus or no data
 #' for unclassified scenes) and the sun at least `min_sun` degrees high. Scenes that failed [geometry_check()]
@@ -47,6 +47,11 @@
 #' @return The written `SpatRaster` (invisibly). Layers per season-year `<year>_melt_doy`, `_melt_lo`,
 #'   `_melt_hi`, `_melt_se`, `_melt_flag`, `_snowon_doy`, `_snowon_lo`, `_snowon_hi`, `_snowon_flag`, and
 #'   over the years `melt_median`, `melt_sd`, `melt_n` (bracketed years only; days of year).
+#' @examples
+#' \dontrun{
+#' screen_cube(cube); cluster_pixels(cube)   # needs the screening and stage-1 baselines
+#' sn <- snow_dates(cube)
+#' }
 #' @export
 snow_dates <- function(cube, p_snow_min = 50, p_snow_free = 20, max_p_cloud = 30, min_sun = 5,
                        ephemeral = 10, dark_nir = 0.03, max_bracket = 30, min_years = 3,

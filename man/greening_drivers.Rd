@@ -24,7 +24,7 @@ greening_drivers(
 )
 }
 \arguments{
-\item{cube}{A cube (or its directory).}
+\item{cube}{A cube (or its directory) after the step that made the responses (\code{\link[=fit_trends]{fit_trends()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=sen_trends]{sen_trends()}} or \code{\link[=relative_change]{relative_change()}}). \code{\link[=site_predictors]{site_predictors()}} runs when its file is missing or stale; run \code{\link[=find_treeline]{find_treeline()}} first to have \code{dz_treeline}.}
 
 \item{response}{\code{"trend"} (default), \code{"typical"}, \code{"relchange"} or \code{"sen"}.}
 
@@ -97,4 +97,11 @@ a positive partial effect, because the treeline term already took the forest's l
 figures and the \code{shapes} table (\code{kind} "marginal") also give the raw pattern: weighted means of the
 response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
+}
+\examples{
+\dontrun{
+fit_trends(cube); find_treeline(cube)
+dr <- greening_drivers(cube, response = "trend", vars = "ndvi")
+dr$importance
+}
 }

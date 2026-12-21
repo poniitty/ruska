@@ -45,6 +45,10 @@
 #'   "greenness"), `season_year` and `s` (the season-year and the day within it, 1-366, of every
 #'   scene), `window` (days within the season-year covering 96 % of the kept observations of the
 #'   landscape, used for the metrics) and `years`.
+#' @examples
+#' \dontrun{
+#' ax <- season_axis(cube)                   # after screen_cube()
+#' }
 #' @export
 season_axis <- function(cube, min_gap = 30) {
   cube <- open_cube(cube)
@@ -599,6 +603,13 @@ limit_gdal_cache <- function(mb = 256) {
 #'   x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
 #'   rates, spring and autumn rate), with scene offsets `offset` (cluster x scene, in the units of the
 #'   level curves) and `scene_var` (scene error variance per cluster), and the settings.
+#' @examples
+#' \dontrun{
+#' cluster_pixels(cube, n_clusters = 8)
+#' # Landsat: sensor_offsets(cube) first (run here if sensors.rds is missing)
+#' pr <- cluster_priors(cube, workers = 8, memmax = 3)
+#' pr$converged
+#' }
 #' @export
 cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level = 24, lambda = 3, mu = 0.01,
                            timing = TRUE,
@@ -1518,6 +1529,12 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   interactive node other jobs take the cores (fewer workers do not help; a partition with dedicated
 #'   cores does), or a slow disk (a long reading time; a cube on node-local disk helps).
 #' @return The cube, invisibly.
+#' @examples
+#' \dontrun{
+#' cluster_priors(cube, workers = 8)
+#' fit_pixels(cube, workers = 8, memmax = 3, n_draws = 10)
+#' m <- terra::rast(ruska_file(cube, "metrics_ndvi.tif"))
+#' }
 #' @export
 fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, timing = NULL, rho_tau = 10,
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
@@ -1984,6 +2001,11 @@ peak_metrics <- function(cv, sg, start_doy, split = NULL, min_prom = 0.25, half 
 #'   without the pixel's own shifts), the level-prior part `b * A_c` (`prior`), the pixel's own level
 #'   curve (`own`), the spring and autumn shifts in days, and with drop
 #'   detection the day and size of a drop in that season-year) and `obs` (the pixel series of [pixel_series()] with `season_year`).
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube)
+#' pf <- pixel_fit(cube, x = 456000, y = 7660000, var = "ndvi")
+#' }
 #' @export
 pixel_fit <- function(cube, cell = NULL, x = NULL, y = NULL, var = "ndvi", step = 1, state = NULL, series = TRUE) {
   st <- if (is.null(state)) pixel_fit_state(cube) else state
@@ -2146,6 +2168,13 @@ pixel_fit_state <- function(cube) {
 #' @return A list: `lambda` (chosen value per variable), `rmse` (held-out RMSE, candidates x variables),
 #'   `n` (held-out observations per variable), `scenes`, `honest` (whether the priors left those scenes
 #'   out), `settings`; invisibly when saved.
+#' @examples
+#' \dontrun{
+#' cluster_priors(cube, workers = 4)
+#' sm <- tune_smoothing(cube, workers = 4)   # lambda per index, mode per cluster
+#' cluster_priors(cube, general = "fit")     # refit if some clusters went flexible
+#' fit_pixels(cube)                          # uses smoothing.rds
+#' }
 #' @export
 tune_smoothing <- function(cube, vars = NULL, lambda = c(1, 3, 10, 30, 100, 300), lambda_general = c(0.03, 0.1, 0.3),
                            tol_general = 0.02, compare_modes = TRUE, mode_margin = 0.03, mu = 0.1,

@@ -57,3 +57,10 @@ been run, the pixel's median melt-out day, its between-year SD and the number of
 \details{
 Reads the outputs of \code{\link[=fit_pixels]{fit_pixels()}} only (no fitting): minutes per site.
 }
+\examples{
+\dontrun{
+fit_pixels(cube, workers = 8)
+snow_dates(cube)                          # optional: melt-out layers
+tf <- typical_features(cube)
+}
+}

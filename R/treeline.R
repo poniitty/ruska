@@ -17,7 +17,7 @@
 #' the line on flat ground and on north / south / east / west-facing slopes, checks; with kinos' line
 #' for comparison where kinos has found one for the same site).
 #'
-#' @param cube A cube (or its directory).
+#' @param cube A cube (or its directory) with snowman's predictors (DEM and `ESALC.tif`). Run it before [site_predictors()] (or rerun that), so that the predictors include `dz_treeline`.
 #' @param level,margin_m,smooth_m,min_forest,max_width_m,max_forest_above,min_tundra_share,max_cells
 #'   As in kinos (defaults 0.5, 25, 300, 0.15, 400, 0.05, 0.1, 1e5).
 #' @param spatial Let the line tilt across the site (default: on sites at least 10 km across; on a
@@ -25,6 +25,12 @@
 #' @param max_spread_m Largest spread of the line over the land (5-95 %): a tilted fit that spreads more is
 #'   refitted without the tilt; a line that still spreads more is not accepted.
 #' @return A list: `detected`, `reason`, `params`, `dz` (SpatRaster or NULL), invisibly.
+#' @examples
+#' \dontrun{
+#' tl <- find_treeline(cube)
+#' site_predictors(cube)                     # now with dz_treeline
+#' tl$params
+#' }
 #' @export
 find_treeline <- function(cube, level = 0.5, margin_m = 25, smooth_m = 300, spatial = NULL, min_forest = 0.15,
                           max_width_m = 400, max_forest_above = 0.05, min_tundra_share = 0.1, max_spread_m = 300,
@@ -193,6 +199,12 @@ treeline_kinos_columns <- function(p, site_dir) {
 #' @param plot Write profile figures to `summary/figures/`.
 #' @return A list: `profile`, `tests`, `treeline`, invisibly; also `summary/treeline_profile.csv` and
 #'   `summary/treeline_tests.csv`.
+#' @examples
+#' \dontrun{
+#' fit_trends(cube); find_treeline(cube); site_predictors(cube)
+#' tg <- treeline_greening(cube, response = "trend", vars = "ndvi")
+#' tg$tests
+#' }
 #' @export
 treeline_greening <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                               metrics = NULL, band_m = 25, range_m = c(-300, 400), near_m = 150, block_m = 1000,

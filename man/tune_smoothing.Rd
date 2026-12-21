@@ -104,3 +104,11 @@ The noise and seasonal shapes of the indices differ between sites, so smoothness
 need not suit another: held-out PSRI RMSE fell from 0.0365 (lambda 300) to 0.0359 (1) at Varanger, but
 rose from 0.0284 (300) to 0.0304 (1) at Kilpisjarvi.
 }
+\examples{
+\dontrun{
+cluster_priors(cube, workers = 4)
+sm <- tune_smoothing(cube, workers = 4)   # lambda per index, mode per cluster
+cluster_priors(cube, general = "fit")     # refit if some clusters went flexible
+fit_pixels(cube)                          # uses smoothing.rds
+}
+}

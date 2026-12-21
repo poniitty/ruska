@@ -21,7 +21,7 @@ cluster_pixels(
 )
 }
 \arguments{
-\item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory.}
+\item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory, after \code{\link[=screen_cube]{screen_cube()}}.}
 
 \item{n_clusters}{Number of clusters (default 12).}
 
@@ -79,4 +79,12 @@ ratio of the stage-1 fit, whose residual scale is inflated by the blurred baseli
 ratio of 3 would have marked 18 \% of vegetated pixels static). Weak season (evergreen, sparse
 vegetation): relative amplitude (peak - minimum) / peak below \code{weak_rel}; it is the same rule as
 \code{fit_pixels(min_rel_amp = )}, which leaves out their peak and end dates.
+}
+\examples{
+\dontrun{
+screen_cube(cube, workers = 8)          # needs the baselines and screening
+cluster_pixels(cube, n_clusters = 8)
+# Landsat trends: clusters by curve shape and terrain instead of greenness
+cluster_pixels(cube, n_clusters = 8, features = "shape", terrain = TRUE)
+}
 }

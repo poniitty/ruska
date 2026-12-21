@@ -18,6 +18,12 @@
 #'   pixels, median level, observed median difference after the baseline change, predicted median difference)
 #'   and `summary` (per sensor combination and index: number of pairs, mean observed and predicted differences,
 #'   the standard error of the observed mean over pairs, and z = (observed - predicted) / SE).
+#' @examples
+#' \dontrun{
+#' sensor_offsets(cube)
+#' chk <- sensor_pairs(cube, max_days = 3)
+#' chk$summary
+#' }
 #' @export
 sensor_pairs <- function(cube, vars = c("ndvi", "nirv"), max_days = 1, min_pixels = 500) {
   cube <- open_cube(cube)

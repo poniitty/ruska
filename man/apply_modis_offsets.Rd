@@ -40,3 +40,9 @@ trend of the check), which this combination treats as part of the offsets. It he
 are missing (high-Arctic sites). sensors.rds is rewritten (the previous one kept as sensors_premodis.rds),
 so cluster_priors() and fit_trends() have to be rerun. It refuses to apply twice.
 }
+\examples{
+\dontrun{
+chk <- modis_check(cube, "kilpisjarvi_modis.rds")
+apply_modis_offsets(cube, chk)           # then rerun cluster_priors() and fit_trends()
+}
+}

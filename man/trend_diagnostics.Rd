@@ -56,3 +56,9 @@ residual offsets across clusters (|z| > 3 and |r| > 0.7: the clusters share scen
 residuals are not independent and the z values are optimistic), and a full-period trend whose sign none
 of the significant within-sensor trends shares (the trend would come from the steps between eras).
 }
+\examples{
+\dontrun{
+fit_trends(cube)
+trend_diagnostics(cube)
+}
+}

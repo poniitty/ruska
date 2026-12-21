@@ -99,6 +99,12 @@ signature_codes <- c(11L, 12L, 15L)
 #' @param workers Number of parallel workers (blocks).
 #' @param force Screen again even if the screening exists.
 #' @return The cube, invisibly.
+#' @examples
+#' \dontrun{
+#' cube <- build_cube("kilpisjarvi", base_dir)
+#' screen_cube(cube, workers = 8, memmax = 3)   # baselines, screening, water/built/field masks
+#' screen_summary(cube)
+#' }
 #' @export
 screen_cube <- function(cube, indices = default_indices(cube), k = 36, lambda = 0.03, kappa = 3, window = 20,
                         k_bright = 3, k_dark = 3, k_other = 4, uncertain_factor = 0.6, min_blue = 0.005,
@@ -552,6 +558,12 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
 #' @param max_cells Pixels read at a time (default 20000).
 #' @return A two-layer SpatRaster (`water_share`, `water_mask`), also written to `water.tif` in the
 #'   results folder ([ruska_dirs()]).
+#' @examples
+#' \dontrun{
+#' # renew only the masks of an existing screening, then redo the clusters and later steps
+#' water_mask(cube, mask_built = TRUE, mask_fields = TRUE)
+#' cluster_pixels(cube, n_clusters = 8)
+#' }
 #' @export
 water_mask <- function(cube, water_max = 0.5, buffer = 1, mask_built = TRUE, mask_fields = TRUE,
                        landcover_buffer = 1, max_cells = 20000) {
@@ -687,7 +699,7 @@ box_sum3 <- function(a, r, rows = NULL) {
 #' vegetation): relative amplitude (peak - minimum) / peak below `weak_rel`; it is the same rule as
 #' `fit_pixels(min_rel_amp = )`, which leaves out their peak and end dates.
 #'
-#' @param cube A `ruska_cube` (see [open_cube()]) or its directory.
+#' @param cube A `ruska_cube` (see [open_cube()]) or its directory, after [screen_cube()].
 #' @param n_clusters Number of clusters (default 12).
 #' @param min_share Clusters holding a smaller share of the clustered pixels are merged into their nearest
 #'   neighbours (default 0.02), so that the number of clusters can be smaller than `n_clusters`. A cluster of
@@ -711,6 +723,13 @@ box_sum3 <- function(a, r, rows = NULL) {
 #'   (default FALSE); together they weigh as much as one curve.
 #' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the results
 #'   folder ([ruska_dirs()]; the centres and the grid of days in `clusters.rds` in the cube folder).
+#' @examples
+#' \dontrun{
+#' screen_cube(cube, workers = 8)          # needs the baselines and screening
+#' cluster_pixels(cube, n_clusters = 8)
+#' # Landsat trends: clusters by curve shape and terrain instead of greenness
+#' cluster_pixels(cube, n_clusters = 8, features = "shape", terrain = TRUE)
+#' }
 #' @export
 cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,

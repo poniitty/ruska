@@ -30,6 +30,11 @@
 #' @return Invisibly, a list per variable with `eras` (within-sensor and full-period trends per cluster),
 #'   `residual` (residual offsets per cluster and sensor), `level_dependence`, `model` (the model's median
 #'   pixel trends per cluster, if available) and `flags`.
+#' @examples
+#' \dontrun{
+#' fit_trends(cube)
+#' trend_diagnostics(cube)
+#' }
 #' @export
 trend_diagnostics <- function(cube, vars = "ndvi", season = c(1, 2) / 3, min_obs = 20, n_rows = 50, write = TRUE) {
   cube <- open_cube(cube)

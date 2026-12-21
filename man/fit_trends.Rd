@@ -182,3 +182,11 @@ the prior's share of the posterior) and of the sensor offsets.
 Multi-sensor cubes are harmonised with the sensor offsets of \code{\link[=sensor_offsets]{sensor_offsets()}} (sensors.rds, made by
 \code{\link[=cluster_priors]{cluster_priors()}} if missing) before fitting.
 }
+\examples{
+\dontrun{
+# Landsat: after sensor_offsets() and cluster_priors()
+tr <- fit_trends(cube, workers = 2, memmax = 3)
+tr$landscape                              # also summary/landscape_trends.csv
+fit_trends(cube, year_range = c(1999, 2026), pixels = 3000, suffix = "_y99")
+}
+}

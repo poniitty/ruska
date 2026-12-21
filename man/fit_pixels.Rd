@@ -250,3 +250,10 @@ interactive node other jobs take the cores (fewer workers do not help; a partiti
 cores does), or a slow disk (a long reading time; a cube on node-local disk helps).
 }
 
+\examples{
+\dontrun{
+cluster_priors(cube, workers = 8)
+fit_pixels(cube, workers = 8, memmax = 3, n_draws = 10)
+m <- terra::rast(ruska_file(cube, "metrics_ndvi.tif"))
+}
+}

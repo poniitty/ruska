@@ -22,3 +22,9 @@ and the per-year layers (\verb{relchange_<index>_years.tif}). Readers find old f
 anyway, so this is needed only to clean up or archive an old run. Run \code{\link[=site_report]{site_report()}} afterwards to
 write the summary tables.
 }
+\examples{
+\dontrun{
+organise_outputs(cube)                    # dry run: what would move
+organise_outputs(cube, dry_run = FALSE)
+}
+}

@@ -77,3 +77,9 @@ shape describes the seasonal dependence). Sun elevation and phenological stage c
 through the season, so the check tells how much seasonal dependence there is, not its cause.
 }
 }
+\examples{
+\dontrun{
+sensor_offsets(cube)
+rob <- sensor_robustness(cube)
+}
+}

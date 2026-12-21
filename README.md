@@ -24,14 +24,19 @@ Two workflows share the same code:
 
 ```r
 # install.packages("remotes")
-remotes::install_github("poniitty/snowman")   # download and classification
+remotes::install_github("poniitty/snowman")   # download, geolocation and classification
 remotes::install_github("poniitty/ruska")
+install.packages("mgcv")                       # optional: greening_drivers()
 ```
+
+Parallel steps run their blocks in `future` worker processes, which load the *installed* ruska:
+reinstall after updating the package, before running.
 
 ruska starts from the output files of [snowman](https://github.com/poniitty/snowman): Sentinel-2
 reflectance images with Sen2Cor's scene classification (SCL), or Landsat Collection 2 Level-2 surface
 reflectance with its quality bands, the scene table, and optionally snowman's per-pixel cloud, snow and
-water probabilities and its elevation model.
+water probabilities, its elevation model (Copernicus GLO-30, `predictors/COPDEM.tif`; ALOS World 3D in
+older runs) and land cover (ESA WorldCover, `predictors/ESALC.tif`).
 
 ## Running a landscape
 
@@ -39,11 +44,13 @@ water probabilities and its elevation model.
 both. The Sentinel-2 workflow is shown here; the Landsat workflow is under
 [Landsat trends](#landsat-trends).
 
-`inst/scripts/run_landscape.R` runs the whole workflow on one landscape, from the snowman files to the
-products, with comments on each step:
+`inst/scripts/run_landscape.R` runs the whole Sentinel-2 workflow on one landscape, from the snowman
+files to the products, with comments on each step. `inst/scripts/run_full_site.R` runs one Landsat site
+end to end, snowman included, timing every step and continuing where it stopped:
 
 ```r
 file.edit(system.file("scripts", "run_landscape.R", package = "ruska"))
+file.edit(system.file("scripts", "run_full_site.R", package = "ruska"))
 ```
 
 In short:
@@ -51,7 +58,7 @@ In short:
 ```r
 library(ruska)
 cube <- build_cube(site, base_dir, workers = 8)       # stage 0: data cube
-screen_cube(cube, workers = 8, memmax = 3)             # stages 1-2: baselines, screening, water mask
+screen_cube(cube, workers = 8, memmax = 3)             # stages 1-2: baselines, screening, masks
 cluster_pixels(cube, n_clusters = 8)                   # clusters of similar pixels
 cluster_priors(cube, workers = 8)                      # stage 3: season axis, cluster timing and levels
 tune_smoothing(cube, workers = 4)                      # smoothness per index and mode per cluster
@@ -63,7 +70,12 @@ ex <- extract_points(cube, "plots.gpkg", id = "plot") # daily curves and anomali
 
 Everything runs in R (base R and terra, with `future` for parallel blocks), interactively, for example
 in an RStudio Server session. `memmax` is the memory per worker in GB; plan for about
-`workers * memmax + 4` GB in the session.
+`workers * memmax + 4` GB in the session. The parallel steps lower `memmax` themselves when it would not
+fit the job's memory (Slurm or cgroup limit), start their workers single-threaded and spread them over
+the job's cores (HPC environments often pin every process to one core).
+
+Every step reads its inputs from the files of the earlier steps, so a session can stop between steps
+and continue later; `open_cube(cube_dir)` reopens a cube.
 
 ## Method
 
@@ -112,7 +124,11 @@ against the pixel's own data.
 - **Two passes**, so that runs of contaminated scenes do not hide each other as neighbours.
 - **Steps are kept**: a dark observation that stays dark in the following weeks (a fire scar, a
   harvest) is real change, not shadow.
-- **Water mask**: pixels mostly classed water, plus a one-pixel shore ring, are excluded downstream.
+- **Masks**: pixels mostly classed water, plus a one-pixel shore ring, are excluded downstream; so are
+  built-up land and fields (ESA WorldCover classes 50 and 40, each with a one-pixel ring;
+  `mask_built`, `mask_fields`, both on by default), because roads, buildings and crops are not the
+  natural vegetation the models assume. On an existing screening, `screen_cube()` renews only the mask
+  when its settings change (then rerun `cluster_pixels()` and the later steps).
 - **Low sun**: late-season observations with the sun below 20° and blue above red (a low-sun colour
   artefact over snow-free ground) are left out of the models.
 - **Darkness**: observations with NIR (B08) below 0.03, or for the colour indices green or red-edge
@@ -299,21 +315,30 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
 
 ### Output files
 
-All in `<base_dir>/<site>/ruska/cube`:
+Each site gets three folders under `<base_dir>/<site>/ruska/`:
 
-| File | Contents |
+| Folder | Contents |
 |---|---|
-| `screen.tif`, `codes.tif`, `baseline.tif`, `water.tif` | screening codes, baselines, water mask |
-| `cluster.tif`, `priors.rds`, `smoothing.rds` | clusters, cluster priors, smoothness and modes |
-| `metrics_<index>.tif` | annual and typical metrics |
-| `uncertainty_<index>.tif` | SEs and data shares |
-| `fit_<index>.tif`, `pixelfit.rds` | model coefficients (curves are rebuilt from them on demand) |
-| `support.tif`, `drops.tif`, `events.tif` | data support, drops, steps |
-| `snow.tif`, `colour.tif`, `colour_summary.csv`, `typical_features.tif` | products |
-| `report/` | report plots |
+| `cube/` | working data: image stacks, screening, baselines, clusters' priors, sensor corrections, smoothing, pixel model coefficients (`fit_<index>.tif`, `pixelfit.rds`) |
+| `results/` | products: `metrics_`, `uncertainty_`, `trend_`, `relchange_` and `drops_<source>_` per index, `support.tif`, `drops.tif`, `events.tif`, `snow.tif`, `colour.tif`, `typical_features.tif`, `cluster.tif`, `class.tif`, `water.tif`, `predictors.tif`, `treeline.tif`; side runs with a suffix in `results/sensitivity/` |
+| `summary/` | small tables with a `site` column (`site.csv`, `years.csv`, `landscape_trends.csv`, `sensor_offsets.csv`, `drop_area_*.csv`, `treeline*.csv`, `drivers/`), `site.json`, `warnings.txt`, `diagnostics/`, `figures/` (report plots) and `provenance/` (scene tables, screening, clusters, priors and the sensor correction as used) |
+
+`README.txt` in `results/` and `summary/` lists every file. `ruska_file(cube, name)` finds a file in
+any of the folders (and in the cube folder of runs from older versions; `organise_outputs()` moves such
+runs into this layout). `collect_summaries(paths)` binds the summary tables of many sites into one
+table each.
 
 Daily values are not stored for all pixels (about seven times the size of the coefficients);
 `extract_points()` and `pixel_fit()` rebuild any pixel's daily curves.
+
+**Keeping the archive small.** `clean_ruska(cube, what)` removes named parts only, after a dry run by
+default: `"intermediate"` (caches), `"sensitivity"` (side runs), `"yearly"` (the per-year layers of
+relative change, ~90 % of its size; `annual_drops()` needs them), `"models"` (pixel model
+coefficients), `"cube"` (the image stacks; only while snowman's images exist, so it can be rebuilt),
+`"workspace"` (the whole cube folder, after `site_report()` has written the summary and provenance)
+and `"archive"` (workspace and sensitivity runs: only `results/` and `summary/` remain). Results and
+summaries are never removed. Bylot subset (1408 scenes): 422 MB in all, 104 MB after `"archive"`,
+31 MB with `"yearly"` too.
 
 ### Validation and known limitations
 
@@ -355,19 +380,34 @@ fixed coefficients. Both steps are biased:
 
 ```r
 library(ruska)
-cube <- build_cube(site, base_dir, workers = 8)        # Landsat bands on the Sentinel-2 names and scale
-screen_cube(cube, workers = 8, memmax = 3)              # screening, centred per sensor
-terrain_layers(cube)                                    # slope, aspect, sun incidence from the DEM
+cube <- build_cube(site, base_dir, workers = 8)        # Landsat bands on the Sentinel-2 names and scale,
+                                                        # geometry check of every scene
+screen_cube(cube, workers = 8, memmax = 3)              # screening (centred per sensor) and masks
 cluster_pixels(cube, n_clusters = 8)
 sensor_offsets(cube)                                    # sensor correction: global model + local pairs
 sensor_pairs(cube)                                      # check: same-day pairs, observed vs predicted
 cluster_priors(cube, workers = 8)                       # yearly shifts and greenness anomalies
-fit_trends(cube, workers = 8)                           # pixel trends with standard errors
-fit_trends(cube, year_range = c(1999, 2026), suffix = "_y99")   # sensitivity: without the TM-only era
-fit_era_trends(cube)                                    # one trend per sensor: TM, ETM+, OLI
-trend_diagnostics(cube)                                 # within-era trends, residual offsets, flags
+fit_pixels(cube, workers = 8, n_draws = 10)             # yearly curves and metrics (as for Sentinel-2)
+fit_trends(cube, workers = 8)                           # pixel and landscape trends with standard errors
+fit_trends(cube, year_range = c(1999, 2026), pixels = 3000, suffix = "_y99")  # without the TM-only era
+sen_trends(cube)                                        # Theil-Sen trends of the yearly metrics
 relative_change(cube)                                   # correction-free relative change
+annual_drops(cube)                                      # yearly maps and area of significant drops
+trend_diagnostics(cube)                                 # within-era trends, residual offsets, flags
+modis_check(cube, "site_modis.rds")                     # optional: harmonisation against MODIS
+find_treeline(cube); site_predictors(cube)              # where greening happens:
+treeline_greening(cube); greening_drivers(cube)         #   treeline test, environmental drivers
+site_report(cube)                                       # warnings, summary tables, figures
 ```
+
+Before the cube, snowman's `locate_landsat()` checks every TM scene against the terrain, lakes and other
+sensors' scenes: displaced scenes are downloaded again at their true place, and Tier 2 scenes that match
+nowhere are dropped (run it after `calc_static_predictors()` and before the classification).
+`build_cube()` then fine-tunes: `geometry_check()` compares each scene's clear NDVI with nearby OLI
+Tier 1 scenes, drops scenes whose pattern does not match the landscape (Tier 2 scenes are kept when they
+pass), and moves passing scenes by whole pixels where they are off by one or more. A scrambled Tier 2 TM
+scene reads every pixel at about the landscape mean; at Kilpisjärvi such scenes alone made bare rock
+brown by -0.018 NDVI per decade.
 
 ### What the trend model does
 
@@ -421,6 +461,20 @@ its source (own pairs, shared years, global model only) and how far the site's d
 The global model predicts the pairs of 180 areas it had not seen as well as a model fitted on those
 areas (NDVI error 0.0269 vs 0.0268).
 
+**Sensor classes.** TM0 (Landsat 4-5 before 1999, with no pairs to check it), TM, ETM (Landsat 7 to
+2019), ETMd (Landsat 7 from 2020, after its orbit drifted to earlier overpasses), OLI (Landsat 8-9, the
+reference) and OLIe (evening OLI scenes, which exist only above about 74°N; their own offset from a
+pooled sample of 54 high-Arctic areas and the site's own evening-midday pairs).
+
+**Beyond the offset**, each observation also gets:
+- **Landsat 5 by period**: small calibration differences between 1999-2001, 2002-04, 2005-08 and
+  2009-11 from ETM+-TM pairs; TM0 inherits the earliest period with its spread as extra uncertainty.
+- **Sub-pixel geometry**: each sensor class's median position offset against OLI (a few metres), corrected
+  through the slope of the pixel's typical NDVI surface instead of resampling.
+- **Sharpness**: TM and ETM+ blur the landscape more than OLI, so as OLI takes over, edges next to dark
+  narrow features (roads, streams, snowbeds) seem to green and the features to brown. A term per sensor
+  class times the local curvature (Laplacian) of the typical NDVI surface removes 85-90 % of it.
+
 ### Checks and sensitivity runs
 
 - `sensor_pairs()`: model-free sensor differences in a site's own same-day pairs, against the model.
@@ -432,6 +486,14 @@ areas (NDVI error 0.0269 vs 0.0268).
 - `trend_diagnostics()`: within-era trends, residual offsets after correction and their dependence on
   greenness, with plain-language flags (`diagnostics/trend_diagnostics.json`).
 - `trend_sensitivity()`: trends with an alternative correction on a pixel sample.
+- `modis_check()`: compares every Landsat scene with MODIS NBAR of the same day (MCD43A4, from a
+  separate extraction), aggregated to 500 m cells; residual offsets per sensor and the trend of Landsat
+  minus MODIS test the harmonisation independently of the pairs. At Svalbard, Bylot and Kilpisjärvi the
+  harmonised Landsat trend agreed with MODIS within 0.003 NDVI per decade over 2000-2026.
+  `apply_modis_offsets()` can fold the MODIS evidence into the correction (off by default).
+- `fit_trends()` also reports **landscape trends** (`summary/landscape_trends.csv`): the mean pixel
+  trend per metric with a standard error that includes the errors shared by the whole site (sensor
+  offsets, cluster trends), and whether timing trends rest on enough determined early years.
 
 ### Relative change
 
@@ -443,6 +505,45 @@ periods, persistent breaks and one-year episodes (such as insect damage). Indice
 NBR, BITM, SWM and RGR. A change shared by the whole landscape cancels by design, so this maps where
 change was faster or slower, not how much the landscape changed. Where it agrees with the trend maps,
 a spatial pattern survives two independent treatments of the sensors.
+
+### Annual drop maps
+
+`annual_drops()` maps, for every season-year, the pixels whose index fell significantly below what was
+expected, and sums their area (`results/drops_<source>_<index>.tif`, `summary/drop_area_*.csv`,
+figures). Three definitions:
+
+| `source` | A drop is | Needs |
+|---|---|---|
+| `"relchange"` (default) | the year's departure from the pixel's own multi-year path, relative to the landscape: outbreaks, browning, disturbance; neither long-term trends nor landscape-wide years count | `relative_change()` |
+| `"anomaly"` | the year's season mean below the pixel's typical value: absolute, so a landscape-wide dry year counts too | `fit_pixels(n_draws > 0)` |
+| `"abrupt"` | the within-season drops of `drops.tif` (rare with Landsat's few images per season) | `fit_pixels()` |
+
+A drop must lie below `z` = 3 standard errors and be at least `min_drop` = 0.03 index units. Pixels with
+too few observations of their own in a year (Landsat 7's scan-line gaps after 2003, cloud edges) are
+judged together with the well-observed pixels of the same cluster within 3 pixels (empirical Bayes), so
+the maps are not striped; `drops_*_basis.tif` says which pixels were judged so. In quiet years such
+pixels are flagged as often as well-observed ones. Kilpisjärvi subset: 2004 202 ha (12 % of the tested
+pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain birch; other years below 3 %.
+
+### Where greening happens
+
+- `site_predictors()`: elevation, slope, aspect at pixel and hillside scale, topographic position,
+  wetness, potential summer radiation, distance to streams and water, land cover and tree cover around,
+  snowman's snow variables and kinos' snow trends where they exist, and elevation above the treeline
+  (`results/predictors.tif`).
+- `find_treeline()`: the elevational treeline, with the model of the sibling package kinos (forest share
+  by elevation, with aspect and, on sites of 10 km or more, a tilted plane).
+- `treeline_greening()`: greening in 25 m bands of elevation above and below the line; tests whether
+  greening differs above and below, just above and just below, peaks at the treeline, and where it
+  peaks. Pixels are weighted by the precision of their trends; confidence intervals come from a block
+  bootstrap over 1 km blocks.
+- `greening_drivers()`: per metric a GAM (mgcv) on a large pixel sample with all predictors and a smooth
+  of location, weighted by trend precision; reports model fit with spatial block cross-validation,
+  variable importance, response shapes in words and figures, and for trends also typical values as
+  responses. Predictors in a landscape overlap (forest, tree cover, elevation below the treeline and one
+  location), so a partial effect can even have the opposite sign of the raw pattern; the figures show the
+  raw weighted means beside each partial effect, and flag strongly overlapping terms. Own rasters
+  (grazing, geology) can be added with `extra`.
 
 ### Validation
 
@@ -456,7 +557,8 @@ a spatial pattern survives two independent treatments of the sensors.
   sites run so far; trend and relative change agree pixel by pixel at r 0.54-0.90.
 
 Known limitations: before about 2000 most sites have few images, all TM, so full-period trends and their
-spatial patterns can depend on the TM correction (report 1999-2026 beside them). Above about 72°N,
+spatial patterns can depend on the TM correction (report 1999-2026 beside them); the MODIS check cannot
+reach before 2000. Above about 72°N,
 Landsat 7 stopped imaging soon after Landsat 8 started, so ETM+ and OLI overlap in one or two summers
 only and those sites rely on the global model. The trend model assumes gradual change; fires and
 outbreaks are flagged, not modelled as breaks.

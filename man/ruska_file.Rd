@@ -19,3 +19,8 @@ Finds an output file by its name: in \verb{results/}, \verb{results/sensitivity/
 \verb{diagnostics/} and \verb{figures/}) and then the cube folder, where versions before 2026-12-21 wrote
 everything. A file that exists nowhere gets the path where ruska writes it.
 }
+\examples{
+\dontrun{
+terra::rast(ruska_file(cube, "trend_ndvi.tif"))
+}
+}

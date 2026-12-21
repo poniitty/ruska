@@ -12,7 +12,7 @@ fit_era_trends(
 )
 }
 \arguments{
-\item{cube}{A ruska cube.}
+\item{cube}{A ruska cube after \code{\link[=cluster_priors]{cluster_priors()}} (and, for Landsat, \code{\link[=sensor_offsets]{sensor_offsets()}}).}
 
 \item{eras}{Named list of sensor classes per era.}
 
@@ -29,4 +29,9 @@ drifted late Landsat 7, and OLI), each over the season-years in which the sensor
 offsets cancel within an era, so the era trends do not depend on them; the comparison of the eras with
 the full-period trend is a diagnostic of the correction, and in data-rich eras (OLI) a description of the
 recent trend. Outputs trend_\if{html}{\out{<var>}}\emph{era}\if{html}{\out{<name>}}.tif and trends_era_\if{html}{\out{<name>}}.rds.
+}
+\examples{
+\dontrun{
+fit_era_trends(cube)                     # after cluster_priors()
+}
 }

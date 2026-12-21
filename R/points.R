@@ -56,6 +56,12 @@
 #'   outside the cube or on unfitted pixels (water, no data) get no curves. Static pixels (class 1, bare
 #'   ground) get their stage-1 baseline as the typical curve, raised or lowered per season-year by its
 #'   level departure (all of it in `anom_level_local`), no state or shifts, and no colour curves.
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube)
+#' ex <- extract_points(cube, "plots.gpkg", id = "plot")
+#' per <- summarise_periods(ex, periods)    # periods: id, start, end
+#' }
 #' @export
 extract_points <- function(cube, points, layer = NULL, id = NULL, vars = NULL, step = 1, window = 15,
                            metrics = TRUE, obs = TRUE) {
@@ -291,6 +297,11 @@ point_obs <- function(st, cells, vars) {
 #' @return A list: `scenes` (date, season_year, n, median standardised residual `z`, median transient
 #'   blue `tblue`, `flag`) and `episodes` (season_year, start, end, number of flagged scenes, mean z,
 #'   share of the season-year's sampled kept observations in them).
+#' @examples
+#' \dontrun{
+#' fit_pixels(cube)
+#' hz <- scene_check(cube)
+#' }
 #' @export
 scene_check <- function(cube, n_pixels = 300, var = "ndvi", z = -2, min_obs = 20, gap = 7, min_scenes = 2) {
   cube <- open_cube(cube)

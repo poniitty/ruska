@@ -134,3 +134,11 @@ carries into the trend standard errors. Pixels are not the unit of replication: 
 departures (atmosphere, haze, phenology of the day) are shared by all pixels of a scene.
 }
 }
+\examples{
+\dontrun{
+# Landsat cubes: after screen_cube() and cluster_pixels(), before cluster_priors()
+so <- sensor_offsets(cube)              # global prior + the site's own pairs
+so$coef
+sensor_pairs(cube)                       # check against near-coincident pairs
+}
+}

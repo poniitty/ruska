@@ -1796,6 +1796,13 @@ not global linear coefficients. Long-term change is the priority; browning episo
   / sen / relchange / annual_drops / diagnostics / MODIS / predictors / treeline / drivers / site_report). Run end to
   end on a synthetic 20 x 20 Landsat site: found that find_treeline() failed on its own "no treeline" path (cbind
   with an empty parameter table); fixed, test added.
+- Documentation round (2026-12-21): README rewritten for the current workflow (Landsat block as in run_full_site.R,
+  output layout and clean_ruska(), masks, geolocation and geometry check, sensor classes / periods / geometry /
+  sharpness, MODIS check, landscape trends, annual drop maps, treeline and drivers). Every workflow function's help
+  has a `\dontrun` example showing the step and what runs before it (36 pages); `cube` arguments say which step
+  must come first where they did not. find_treeline() goes before site_predictors() (predictors.tif is rebuilt when
+  treeline.tif is newer, so greening_drivers() picks it up either way). Methods draft (Docs) updated: Copernicus DEM,
+  snowman geolocation, land-cover masks, sections 7.1-7.3 (drop maps, treeline, drivers), outputs.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

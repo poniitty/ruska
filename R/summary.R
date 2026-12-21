@@ -173,6 +173,11 @@ write_readmes <- function(cube) {
 #' @param cube A cube (or its directory).
 #' @param dry_run If `TRUE` (default), only lists the moves.
 #' @return A table of the moves (`from`, `to`), invisibly.
+#' @examples
+#' \dontrun{
+#' organise_outputs(cube)                    # dry run: what would move
+#' organise_outputs(cube, dry_run = FALSE)
+#' }
 #' @export
 organise_outputs <- function(cube, dry_run = TRUE) {
   cube <- open_cube(cube)

@@ -564,6 +564,13 @@ rc_outputs <- function(sm, an, F, years, periods, min_n_episode = 3) {
 #'   `relchange_<var><suffix>_years.tif` with the same per season-year (`<year>_rel`, `_se`, `_n`
 #'   (effective observations), `_anom` (the year's departure from the pixel's smooth path) and `_anom_z`
 #'   (that departure in standard errors; used by [annual_drops()])), about 90 % of the size.
+#' @examples
+#' \dontrun{
+#' cluster_pixels(cube)                      # needs the screening and clusters only
+#' relative_change(cube)
+#' relchange_diagnostics(cube)
+#' annual_drops(cube)
+#' }
 #' @export
 relative_change <- function(cube, vars = NULL, windows = NULL, periods = NULL, years = NULL,
                             terms = c("sensor", "level", "slope", "none"), k = 8, lambda = 1, nu = 4, tau = NULL,
@@ -759,11 +766,16 @@ relchange_year_pattern <- function() "^[0-9]{4}_(rel|se|n|anom|anom_z)$"
 #' terrain.tif), which the scene-wide terms should leave near zero unless real; and the landscape share
 #' of pixels whose total change is beyond 3 standard errors.
 #'
-#' @param cube A `ruska_cube` or its directory.
+#' @param cube A `ruska_cube` or its directory, after [relative_change()].
 #' @param suffix Suffix of the relative-change outputs.
 #' @return A list: `summary` (per index), `steps` (per index and season-year, with the sensors of the
 #'   year and the change of sensors); without a suffix also written to `summary/diagnostics/`
 #'   (`relchange_summary.csv`, `relchange_steps.csv`).
+#' @examples
+#' \dontrun{
+#' relative_change(cube)
+#' relchange_diagnostics(cube)
+#' }
 #' @export
 relchange_diagnostics <- function(cube, suffix = "") {
   cube <- open_cube(cube)
