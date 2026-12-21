@@ -1699,6 +1699,56 @@ not global linear coefficients. Long-term change is the priority; browning episo
   trend_sensitivity_*.csv tables stay (summary). Sizes, Kilpisjarvi Landsat subset (22 500 px, 1076 scenes): cube
   folder ~255 MB (stacks and QA 220, screening 14, baselines 17), relchange 110 MB in 7 indices, trends 2 MB per
   index; x20 at a 20 km site. Package workers load the installed ruska: reinstall before running.
+- Land-cover mask and post-hoc analyses (2026-12-21; maintainer: built-up land and fields masked from the start; a
+  treeline test of greening; which factors explain where greening happens, also for typical values):
+  - `water_mask(mask_built = TRUE, mask_fields = TRUE, landcover_buffer = 1)` (also screen_cube() arguments): ESA
+    WorldCover 50 / 40 (snowman's predictors/ESALC.tif, raw codes; `landcover_codes()` on the cube grid) with a 1-px
+    queen ring (`grow_mask()`) join the water / shore mask; water.tif layers water_share, water_mask (= the union read
+    by read_water_mask(), code 20), built_mask, field_mask. An existing screening renews only the mask when water.tif
+    has < 4 layers or the mask settings changed (then cluster_pixels() and the rest). site.csv masked_share,
+    built_share, field_share. Kilpisjarvi Landsat subset: 114 px built-up (road) incl. the ring, no fields.
+  - `site_predictors()` (R/predictors.R; results/predictors.tif, rebuilt when a source is newer): elevation, slope,
+    northness / eastness (pixel and hillside, `hill_m` 300), tpi_small / tpi_large (150 m / 1 km, on an aggregated
+    grid for wide windows: `smooth_mean()`), twi (D8 accumulation in R, `d8_accumulation()`, unfilled DEM), solar
+    (clear-sky direct beam on the slope over the season window relative to flat, no cast shadows), dist_stream
+    (upslope area >= 0.1 km2), dist_water, landcover, tree_share (300 m), snowman snow_variables.tif scd / melt / ns
+    (as snow_onset), kinos maps/trends_<y1>_<y2>.tif (longest period: kinos_scd_trend, _sdd_trend, _onset_trend),
+    dz_treeline. Kilpisjarvi subset: 15 layers in 1 s.
+  - `find_treeline()` (R/treeline.R): kinos' model and defaults on the cube grid (no sf); results/treeline.tif
+    (dz_treeline = elevation above the unlowered line, tundra) and summary/treeline.csv (with kinos' z_mean where
+    kinos/results/treeline.csv exists). The planar tilt (`spatial`) only on sites >= 10 km across: on the 4.5 km
+    Kilpisjarvi subset the tilt took the forest's location (x / y coefficients -27 / -43 per 10 km), the line ran
+    from -30 to 770 m (z_mean 366); without it 510 m (446-594, forest share by 50 m band 0.19 at 450 m, 0 by 650 m).
+    Guard `max_spread_m` 300: a tilted line spreading more is refitted untilted, a line still spreading more fails.
+  - `treeline_greening()`: 25 m bands of dz in `range_m` (-300, 400), zones by the fitted 10-90 % width W (far_below,
+    near_below, ecotone +-W/2, near_above, far_above; near zones 150 m), precision weights 1 / (SE_local^2 + tau^2)
+    (`local_se2()`: SE^2 minus its 2 % quantile, the shared site-level part; `bound_weights()` 0.2-5 x median),
+    spatial block bootstrap (1 km blocks, block x band sums `tab2()`, multinomial counts: fast), tests
+    above_minus_below, near_above_minus_near_below, ecotone_hump (ecotone vs the line between the far zones),
+    peak_dz_m (3-band smoothed profile, bootstrap shares per zone); "not testable" where a zone has < min_px.
+    summary/treeline_profile_<response>.csv, treeline_tests_<response>.csv, figures/treeline_<response>.png.
+    Kilpisjarvi subset (cube_g2 trends, 25 blocks; far_below empty: the forest belt is ~100 m between the lake and
+    the line): NDVI mean trend -0.005 / decade in the ecotone, +0.010..+0.014 above, maximum 210-260 m above the line
+    and falling higher up; above - below +0.012 [-0.001, +0.015]; NIRv +0.007 [+0.004, +0.008]; spring -1.9 d /
+    decade more above [-2.1, -0.7]; no peak at the treeline.
+  - `greening_drivers()` (R/drivers.R): per response mgcv::bam(y ~ landcover + s(x, k = 6) + ... + s(east, north,
+    k_spatial)) on `n` 30 000 sampled px, discrete fREML, weights as above (tau^2 from an unweighted fit's
+    residuals); `k_spatial` ~ site area / 4 km2 (10-60: at 60 the location smooth reproduced every predictor,
+    concurvity ~1); dz_treeline replaces elevation where a treeline was found; kinos trends only for trend-type
+    responses; for trend / sen / relchange responses the pixel's typical value of the same index and metric
+    (`typical_for()`); `extra` user rasters. Importance: deviance explained lost when a term is dropped (unique) and
+    of the term alone; spatial block CV (5 folds of 1 km blocks) of the full model, without location, location only;
+    response shapes (partial effects, 2-98 % range, 95 % bands) and words (flat / rising / falling / hump / valley,
+    x at the maximum); concurvity. summary/drivers/drivers_<response>_{fit,importance,shapes}.csv,
+    figures/drivers_<response>_<name>.png. `analysis_metrics()`, `analysis_responses()` shared with the treeline
+    test. mgcv in Suggests. Kilpisjarvi subset (18 300 px, 7 NDVI trend metrics 3 min, typical 43 s): deviance
+    explained 0.34-0.63, block-CV R2 mean 0.43, peak 0.30, integral 0.47, amplitude_rel 0.41, season length 0.18;
+    strongest unique terms: the typical value (mean trend: hump at typical NDVI 0.52) and dz_treeline (hump at
+    +115-125 m); typical peak NDVI R2 0.84 (CV 0.74). Spring / autumn trends: CV R2 -0.02 / 0.08 with location,
+    0.18 / 0.12 without (3 of 5 folds negative; 25 blocks are too few to judge, n_blocks reported).
+  - Test (test-analyses.R): synthetic Landsat site with a planted ramp DEM, forest below 600 m and a road: the road's
+    3 x 7 px masked, the line within 25 m of 600, a planted greening band 0..+100 m found (peak > 0 and < 110 m,
+    near-above minus near-below > 0.005), a planted TWI effect ranked first and "rising" (CV R2 > 0.5).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

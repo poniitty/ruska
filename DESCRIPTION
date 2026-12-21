@@ -30,6 +30,7 @@ Imports:
     tools,
     utils
 Suggests:
+    mgcv,
     snowman,
     testthat (>= 3.0.0)
 Remotes:

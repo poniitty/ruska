@@ -22,6 +22,9 @@ screen_cube(
   qa_args = list(),
   water_max = 0.5,
   water_buffer = 1,
+  mask_built = TRUE,
+  mask_fields = TRUE,
+  landcover_buffer = 1,
   passes = 2,
   keep_steps = TRUE,
   step_window = 30,
@@ -63,6 +66,9 @@ observations). They are for information: the flags applied are local (\code{\lin
 \item{water_max, water_buffer}{Water pixels: pixels classed as water in at least \code{water_max} of their
 clear snow-free observations, and the pixels within \code{water_buffer} pixels of them (shore mixels),
 are left out of all later stages (see \code{\link[=water_mask]{water_mask()}}).}
+
+\item{mask_built, mask_fields, landcover_buffer}{Leave out built-up land and fields (ESA WorldCover) with a
+ring of pixels around them; see \code{\link[=water_mask]{water_mask()}}.}
 
 \item{passes}{Passes of the transient tests (default 2): flagged observations are left out of the
 neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide

@@ -1,0 +1,74 @@
+test_that("land-cover mask, treeline, predictors, treeline greening and drivers recover planted patterns", {
+  skip_if_not_installed("mgcv")
+  b <- file.path(tempdir(), "ruska_test_analyses")
+  unlink(b, recursive = TRUE)
+  suppressMessages(simulate_landsat_site(b, nrow = 60, ncol = 60, years = 2021, revisit = 16, seed = 3,
+                                         sats = c("LC08")))
+  cb <- suppressMessages(build_cube("synthetic_ls", b, geometry = FALSE))
+  tmpl <- terra::rast(file.path(cb$dir, "SCL.tif"), lyrs = 1)
+  set.seed(4)
+  nr <- terra::nrow(tmpl); nc <- terra::ncol(tmpl)
+  rr <- row(matrix(0, nr, nc)); cc <- col(matrix(0, nr, nc))
+  # elevation ramp 300-900 m from south to north with gentle bumps; treeline at 600 m
+  z <- 900 - (rr - 1) * 10 + 15 * sin(cc / 4) + 10 * cos(rr / 3)
+  zv <- as.vector(t(z))
+  pdir <- file.path(b, "synthetic_ls", "predictors")
+  dir.create(pdir, showWarnings = FALSE)
+  terra::writeRaster(terra::rast(tmpl, vals = zv), file.path(pdir, "COPDEM.tif"), overwrite = TRUE)
+  p_tree <- 0.8 * stats::plogis(-(zv - 600) / 15)
+  lc <- ifelse(stats::runif(length(zv)) < p_tree, 10, 100)
+  built <- (rr == 30 & cc %in% 5:9)                       # a short road
+  lc[as.vector(t(built))] <- 50
+  terra::writeRaster(terra::rast(tmpl, vals = lc), file.path(pdir, "ESALC.tif"), overwrite = TRUE, datatype = "INT1U")
+  # mask: the road and a 1-px ring
+  w <- suppressMessages(water_mask(cb))
+  bm <- terra::values(w$built_mask, mat = FALSE)
+  expect_equal(sum(bm), 3 * 7)
+  expect_true(all(terra::values(w$water_mask, mat = FALSE)[bm == 1] == 1))
+  wm2 <- suppressMessages(water_mask(cb, mask_built = FALSE))
+  expect_equal(sum(terra::values(wm2$built_mask, mat = FALSE)), 0)
+  suppressMessages(water_mask(cb))
+  # treeline
+  tl <- suppressMessages(find_treeline(cb))
+  expect_true(tl$detected)
+  expect_lt(abs(tl$params$z_mean - 600), 25)
+  expect_false(tl$params$spatial)
+  # planted trends: peak trend 0.02 per decade in a band 0..+100 m above the line, 0 elsewhere; mean
+  # trend from the wetness index; typical values from elevation
+  dz <- terra::values(tl$dz$dz_treeline, mat = FALSE)
+  pr <- suppressMessages(site_predictors(cb))
+  expect_true(all(c("elevation", "twi", "solar", "dist_stream", "tree_share", "dz_treeline", "landcover") %in% names(pr)))
+  twi <- terra::values(pr$twi, mat = FALSE)
+  hump <- ifelse(dz > 0 & dz < 100, 0.02, 0)
+  mean_tr <- 0.01 * as.vector(scale(twi)) + stats::rnorm(length(twi), 0, 0.002)
+  vals <- cbind(peak_trend = hump + stats::rnorm(length(dz), 0, 0.004), peak_trend_se = 0.004,
+                mean_trend = mean_tr, mean_trend_se = 0.002 + 0.002 * stats::runif(length(dz)),
+                typical_peak = 0.7 - 0.0005 * (zv - 300), typical_mean = 0.4)
+  r <- terra::rast(tmpl, nlyrs = ncol(vals))
+  names(r) <- colnames(vals)
+  terra::values(r) <- vals
+  dir.create(ruska_dirs(cb)$results, showWarnings = FALSE)
+  terra::writeRaster(r, file.path(ruska_dirs(cb)$results, "trend_ndvi.tif"), overwrite = TRUE)
+  tg <- suppressMessages(treeline_greening(cb, metrics = c("peak", "mean"), block_m = 300, n_boot = 199,
+                                           range_m = c(-250, 280), plot = FALSE))
+  tt <- tg$tests
+  pk <- tt[tt$response == "ndvi_peak", ]
+  expect_gt(pk$estimate[pk$test == "peak_dz_m"], 0)
+  expect_lt(pk$estimate[pk$test == "peak_dz_m"], 110)
+  expect_gt(pk$lo[pk$test == "near_above_minus_near_below"], 0.005)
+  mn <- tt[tt$response == "ndvi_mean", ]
+  expect_true(file.exists(file.path(ruska_dirs(cb)$summary, "treeline_tests_trend.csv")))
+  # drivers: the mean trend is a function of the wetness index
+  gd <- suppressMessages(greening_drivers(cb, metrics = "mean", n = 3000, folds = 3, block_m = 300, plot = FALSE))
+  im <- gd$importance[gd$importance$response == "ndvi_mean", ]
+  expect_equal(im$term[which.max(im$unique_dev)], "twi")
+  expect_equal(im$shape[im$term == "twi"], "rising")
+  expect_gt(gd$fit$cv_r2, 0.5)
+  expect_true(file.exists(file.path(ruska_dirs(cb)$summary, "drivers", "drivers_trend_importance.csv")))
+  # typical values as the response: no `typical` predictor of itself
+  gt <- suppressMessages(greening_drivers(cb, response = "typical", metrics = "peak", n = 2000, folds = 3,
+                                          block_m = 300, importance = FALSE, plot = FALSE))
+  expect_false("typical" %in% gt$importance$term)
+  s <- collect_summaries(ruska_dirs(cb)$summary)
+  expect_true(all(c("drivers/drivers_trend_fit", "treeline", "treeline_tests_trend") %in% names(s)))
+})

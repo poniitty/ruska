@@ -132,6 +132,12 @@ plot(m[[paste0(yr, "_peak")]] - m[["typical_peak"]], main = paste("Peak NDVI ano
 plot(sn[["melt_median"]], main = "Median melt-out day")
 plot(rast(ruska_file(cube, "colour.tif"))[["typical_balance"]], main = "Red (+) / yellow (-) balance")
 
+# ---- Optional: treeline and environmental drivers (see run_landsat_trends.R) ------------------------
+# For Sentinel-2 the responses are typical values or relative change (no trends):
+# site_predictors(cube); find_treeline(cube)
+# treeline_greening(cube, response = "relchange", vars = "ndvi")
+# greening_drivers(cube, response = "typical", vars = c("ndvi", "psri", "mari"))
+
 # ---- Finish: summary and clean-up -------------------------------------------------------------------
 # The report again, now with every product in place: it (re)writes summary/ (tables, figures, provenance).
 # Then, once nothing else needs the observations (kinos, further runs), clean_ruska() can remove the cube
