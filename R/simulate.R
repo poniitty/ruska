@@ -118,6 +118,8 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
   tm <- sim_timing(p, yr, years, timing)
   ye <- tm$ye
   gmax <- p$gmax * if (isTRUE(ye$drought)) (1 - p$drought) else 1
+  if (!is.null(ye$level) && !is.na(ye$level) && ye$level != 0 && !is.null(p$level_sens))
+    gmax <- gmax * (1 + ye$level * p$level_sens)
   if (!is.null(p$tr_gmax)) gmax <- gmax * (1 + p$tr_gmax * (yr - p$tr_mid) / 10)
   eos <- tm$eos
   sos <- tm$sos
@@ -129,6 +131,14 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
     e <- ev[ev$year == yr, , drop = FALSE]
     i <- match(e$cell, p$cell)
     leaf[i] <- leaf[i] * (1 - e$severity * logistic((doy - e$doy) / 2))
+  }
+  # slow recovery after the event year: the lost share decays with the recovery time scale (years)
+  if (!is.null(ev) && nrow(ev) && !is.null(ev$recovery) && any(ev$year < yr & ev$recovery > 0)) {
+    e <- ev[ev$year < yr & ev$recovery > 0, , drop = FALSE]
+    i <- match(e$cell, p$cell)
+    ok <- !is.na(i)
+    loss <- e$severity * (1 - e$completeness) + e$severity * e$completeness * exp(-(yr - e$year) / e$recovery)
+    leaf[i[ok]] <- leaf[i[ok]] * (1 - loss[ok])
   }
   col <- logistic((doy - eos) / (4 * r_au))
   green <- leaf * (1 - col)
@@ -180,7 +190,10 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #' @param defoliation Abrupt drops to simulate (default none): a list with `year`, `doy` (day the leaves
 #'   are lost, +-2 days), `severity` (share of leaf cover lost, varying 0.7-1.3 times between pixels),
 #'   `type` (vegetation type, default "birch_forest") and `share` (share of that type's pixels, in a
-#'   patch). The truth's `events` lists the affected cells.
+#'   patch), and optionally `recovery` (default 0: back to normal the next year): the time scale (years)
+#'   over which the lost leaf cover returns in the following years, with `completeness` (default 1) the
+#'   share of the loss that returns (below 1: a lasting lower state). The truth's `events` lists the
+#'   affected cells.
 #' @param scene_noise Subtle scene-wide artefacts (default 0, none): in every scene the path radiance of
 #'   the atmospheric correction is off by a normal error with this standard deviation (in units of the
 #'   haze spectrum, whose blue reflectance is 0.07; e.g. 0.1 shifts blue by about 0.007 and NDVI of dense
@@ -191,6 +204,10 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #'   every season-year the time scales of green-up and of senescence and colouring are multiplied by
 #'   exp(N(0, rate_sd)) across the landscape, around unchanged half-way days (e.g. 0.2: a typical year's
 #'   green-up 20 % faster or slower). The factors are in `truth$years` (`spring_rate`, `autumn_rate`).
+#' @param year_effects Optional data frame of given year effects (`year` and any of `spring`, `autumn`:
+#'   landscape shifts in days, replacing the random ones; `level`: relative change of the peak leaf cover,
+#'   e.g. 0.1 for 10 % greener), for tests of climate responses. Pixels respond to the level with a
+#'   smoothly varying sensitivity (`truth$pixels$level_sens`, mean 1).
 #' @param trends Optional long-term linear trends (per decade, centred on the middle year), as a list with
 #'   any of `gmax` (relative change of peak greenness), `spring` and `autumn` (days), each c(mean, sd):
 #'   pixel values are mean + sd x a smooth random field (or a vector of per-pixel values, in row order). Saved in the truth's pixels as tr_gmax, tr_spring,
@@ -210,7 +227,7 @@ sim_surface <- function(p, date, years, include_snow = TRUE, timing = NULL) {
 #' @export
 simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol = 40, years = 2019:2023,
                              revisit = 2, drought_year = NULL, defoliation = NULL, scene_noise = 0, rate_sd = 0,
-                             trends = NULL, dates = NULL, cloud = NULL, seed = 1) {
+                             trends = NULL, dates = NULL, cloud = NULL, year_effects = NULL, seed = 1) {
   set.seed(seed)
   if (is.null(drought_year)) drought_year <- years[ceiling(length(years) / 2)]
   n <- nrow * ncol
@@ -249,6 +266,16 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   # types respond with their own sensitivities, plus small smooth pixel-level deviations
   yrs <- data.frame(year = years, spring = round(stats::rnorm(length(years), 0, 7)),
                     autumn = round(stats::rnorm(length(years), 0, 5)), drought = years %in% drought_year)
+  # given year effects (only when asked for, so other sites are unchanged): landscape spring and autumn
+  # shifts and a greenness level (relative change of the peak leaf cover), to which pixels respond with a
+  # smoothly varying sensitivity (level_sens, mean 1)
+  if (!is.null(year_effects)) {
+    m <- match(yrs$year, year_effects$year)
+    for (v in intersect(c("spring", "autumn", "level"), names(year_effects)))
+      yrs[[v]] <- ifelse(is.na(m), if (v == "level") 0 else yrs[[v]], year_effects[[v]][m])
+    if (is.null(yrs$level)) yrs$level <- 0
+    pixels$level_sens <- 1 + 0.5 * as.vector(t(sim_field(nrow, ncol, scale = 4)))
+  }
   yrs$shift <- yrs$spring
   ny <- length(years)
   timing <- list(spring = matrix(0, n, ny), autumn = matrix(0, n, ny))
@@ -281,13 +308,14 @@ simulate_s2_site <- function(base_dir, site_name = "synthetic", nrow = 40, ncol 
   events <- data.frame(cell = integer(0), year = integer(0), doy = numeric(0), severity = numeric(0))
   if (!is.null(defoliation)) {
     df <- utils::modifyList(list(year = years[length(years)], doy = 185, severity = 0.5, type = "birch_forest",
-                                 share = 0.4), defoliation)
+                                 share = 0.4, recovery = 0, completeness = 1), defoliation)
     f_patch <- as.vector(t(sim_field(nrow, ncol, scale = 4)))
     cand <- which(pixels$type %in% df$type)
     if (length(cand)) {
       hit <- cand[f_patch[cand] >= stats::quantile(f_patch[cand], 1 - df$share)]
       events <- data.frame(cell = hit, year = df$year, doy = df$doy + round(stats::rnorm(length(hit), 0, 2)),
-                           severity = pmin(0.9, df$severity * stats::runif(length(hit), 0.7, 1.3)))
+                           severity = pmin(0.9, df$severity * stats::runif(length(hit), 0.7, 1.3)),
+                           recovery = df$recovery, completeness = df$completeness)
     }
   }
   timing$events <- events

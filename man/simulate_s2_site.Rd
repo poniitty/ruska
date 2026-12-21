@@ -18,6 +18,7 @@ simulate_s2_site(
   trends = NULL,
   dates = NULL,
   cloud = NULL,
+  year_effects = NULL,
   seed = 1
 )
 }
@@ -37,7 +38,10 @@ simulate_s2_site(
 \item{defoliation}{Abrupt drops to simulate (default none): a list with \code{year}, \code{doy} (day the leaves
 are lost, +-2 days), \code{severity} (share of leaf cover lost, varying 0.7-1.3 times between pixels),
 \code{type} (vegetation type, default "birch_forest") and \code{share} (share of that type's pixels, in a
-patch). The truth's \code{events} lists the affected cells.}
+patch), and optionally \code{recovery} (default 0: back to normal the next year): the time scale (years)
+over which the lost leaf cover returns in the following years, with \code{completeness} (default 1) the
+share of the loss that returns (below 1: a lasting lower state). The truth's \code{events} lists the
+affected cells.}
 
 \item{scene_noise}{Subtle scene-wide artefacts (default 0, none): in every scene the path radiance of
 the atmospheric correction is off by a normal error with this standard deviation (in units of the
@@ -62,6 +66,11 @@ degrees are dropped.}
 
 \item{cloud}{Optional cloud cover (0-1) for each of \code{dates}, e.g. a real site's cloud fractions (default
 NULL: drawn at random).}
+
+\item{year_effects}{Optional data frame of given year effects (\code{year} and any of \code{spring}, \code{autumn}:
+landscape shifts in days, replacing the random ones; \code{level}: relative change of the peak leaf cover,
+e.g. 0.1 for 10 \% greener), for tests of climate responses. Pixels respond to the level with a
+smoothly varying sensitivity (\code{truth$pixels$level_sens}, mean 1).}
 
 \item{seed}{Random seed.}
 }
