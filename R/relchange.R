@@ -554,11 +554,13 @@ rc_outputs <- function(sm, an, F, years, periods, min_n_episode = 3) {
 #' @param suffix Suffix of the output files (default "").
 #' @return Invisibly, the settings and estimates (saved as `relchange<suffix>.rds`): `vars`, `years`,
 #'   `periods`, `tau`, scene terms (`scene`), `windows`, and per variable the share of pixels with a large
-#'   step per season-year (`steps`). Writes `relchange_<var><suffix>.tif` with per season-year
-#'   `<year>_rel` (relative position, index units, centred on the pixel's mean over its observed years),
-#'   `_se`, `_n` (effective observations), per period the same, changes between consecutive periods and
-#'   in total with z values, `break_z` / `break_year` / `break_step` (the largest step between
-#'   consecutive years), `typical_mean` and `n_total`.
+#'   step per season-year (`steps`). Writes to the results folder ([ruska_dirs()]; with a `suffix` to
+#'   `results/sensitivity/`) `relchange_<var><suffix>.tif` with per period `<first>_<last>_rel` (relative
+#'   position, index units, centred on the pixel's mean over its observed years), `_se`, `_n`, changes
+#'   between consecutive periods and in total with z values, `break_z` / `break_year` / `break_step` (the
+#'   largest step between consecutive years), `episode_*`, `typical_mean` and `n_total`; and
+#'   `relchange_<var><suffix>_years.tif` with the same per season-year (`<year>_rel`, `_se`, `_n`
+#'   (effective observations), `_anom`), about 90 % of the size.
 #' @export
 relative_change <- function(cube, vars = NULL, windows = NULL, periods = NULL, years = NULL,
                             terms = c("sensor", "level", "slope", "none"), k = 8, lambda = 1, nu = 4, tau = NULL,
@@ -714,19 +716,37 @@ relative_change <- function(cube, vars = NULL, windows = NULL, periods = NULL, y
     nvalid <- sum(is.finite(M[, "n_total"]))
     steps[[v]] <- data.frame(year = years[-1], share = big / max(1, nvalid),
                              episodes = epi[-1] / max(1, nvalid))
-    rr <- terra::rast(tmpl, nlyrs = length(nm))
-    terra::values(rr) <- M
-    names(rr) <- nm
-    terra::writeRaster(rr, file.path(cube$dir, paste0("relchange_", v, suffix, ".tif")), overwrite = TRUE,
-                       datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
+    write_relchange(cube, tmpl, M, v, suffix)
   }
   res <- list(vars = vars, years = years, periods = pdef, tau = unlist(tau), tau_ml = unlist(tau_ml), eta = unlist(eta), scene = scene, terms = terms,
               windows = win, centre = unlist(centre), scale = unlist(scl), steps = steps, k = k,
               lambda = lambda, nu = nu, sensors = tapply(rc_sensors(cube), sy, function(x)
                 paste(sort(unique(x)), collapse = "+")))
-  saveRDS(res, file.path(cube$dir, paste0("relchange", suffix, ".rds")))
+  saveRDS(res, out_path(cube, paste0("relchange", suffix, ".rds"), result_where(suffix)))
   invisible(res)
 }
+
+# Internal: the layers of one index as two files: relchange_<v><suffix>.tif (periods, changes, breaks,
+# episodes, typical level, counts) and relchange_<v><suffix>_years.tif (per season-year position, SE,
+# effective observations and anomaly: ~90 % of the size, and what clean_ruska(what = "yearly") removes)
+write_relchange <- function(cube, tmpl, M, v, suffix = "") {
+  nm <- colnames(M)
+  yr <- grepl(relchange_year_pattern(), nm)
+  where <- result_where(suffix)
+  for (part in c("main", "years")) {
+    cols <- if (part == "main") which(!yr) else which(yr)
+    name <- paste0("relchange_", v, suffix, if (part == "years") "_years", ".tif")
+    if (!length(cols)) next
+    rr <- terra::rast(tmpl, nlyrs = length(cols))
+    terra::values(rr) <- M[, cols, drop = FALSE]
+    names(rr) <- nm[cols]
+    terra::writeRaster(rr, out_path(cube, name, where), overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
+  }
+  invisible(NULL)
+}
+
+# Internal: names of the per season-year layers of relative change
+relchange_year_pattern <- function() "^[0-9]{4}_(rel|se|n|anom)$"
 
 #' Diagnostics of relative change
 #'
@@ -739,11 +759,12 @@ relative_change <- function(cube, vars = NULL, windows = NULL, periods = NULL, y
 #' @param cube A `ruska_cube` or its directory.
 #' @param suffix Suffix of the relative-change outputs.
 #' @return A list: `summary` (per index), `steps` (per index and season-year, with the sensors of the
-#'   year and the change of sensors).
+#'   year and the change of sensors); without a suffix also written to `summary/diagnostics/`
+#'   (`relchange_summary.csv`, `relchange_steps.csv`).
 #' @export
 relchange_diagnostics <- function(cube, suffix = "") {
   cube <- open_cube(cube)
-  rc <- readRDS(file.path(cube$dir, paste0("relchange", suffix, ".rds")))
+  rc <- readRDS(ruska_file(cube, paste0("relchange", suffix, ".rds")))
   pole <- NULL
   tf <- file.path(cube$dir, "terrain.tif")
   if (!file.exists(tf)) try(terrain_layers(cube), silent = TRUE)
@@ -758,7 +779,7 @@ relchange_diagnostics <- function(cube, suffix = "") {
   S <- list()
   St <- list()
   for (v in rc$vars) {
-    f <- file.path(cube$dir, paste0("relchange_", v, suffix, ".tif"))
+    f <- ruska_file(cube, paste0("relchange_", v, suffix, ".tif"))
     if (!file.exists(f)) next
     r <- terra::rast(f)
     x <- terra::values(r[[c("change_total", "change_total_z", "typical_mean")]])
@@ -783,5 +804,10 @@ relchange_diagnostics <- function(cube, suffix = "") {
                          steps_max_year = st$year[which.max(st$share)],
                          flag_sensor_steps = any(st$flag & st$sensor_change))
   }
-  list(summary = do.call(rbind, S), steps = do.call(rbind, St))
+  out <- list(summary = do.call(rbind, S), steps = do.call(rbind, St))
+  if (!nzchar(suffix)) {
+    write_summary_csv(cube, out$summary, "relchange_summary.csv", "diagnostics")
+    write_summary_csv(cube, out$steps, "relchange_steps.csv", "diagnostics")
+  }
+  out
 }

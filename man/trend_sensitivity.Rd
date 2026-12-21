@@ -29,7 +29,7 @@ trend_sensitivity(
 }
 \value{
 A data frame per index and metric: median main and variant trend, median difference, its
-p10 / p90, correlation, and the median main trend SE (also saved as trend_sensitivity_\if{html}{\out{<variant>}}.csv).
+p10 / p90, correlation, and the median main trend SE (also saved as summary/trend_sensitivity_\if{html}{\out{<variant>}}.csv).
 }
 \description{
 Refits the cluster priors and the trends with another harmonisation on a sample of pixels and compares

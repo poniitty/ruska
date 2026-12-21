@@ -22,13 +22,13 @@
 #' @param workers,memmax Parallel workers and memory per worker (GB).
 #' @param ... Passed to [cluster_priors()] (use the main run's settings, e.g. `general`).
 #' @return A data frame per index and metric: median main and variant trend, median difference, its
-#'   p10 / p90, correlation, and the median main trend SE (also saved as trend_sensitivity_<variant>.csv).
+#'   p10 / p90, correlation, and the median main trend SE (also saved as summary/trend_sensitivity_<variant>.csv).
 #' @export
 trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pixels = 2e4, workers = 1,
                               memmax = 2, ...) {
   cube <- open_cube(cube)
   variant <- match.arg(variant, c("global", "terrain"))
-  tr <- file.path(cube$dir, "trends.rds")
+  tr <- ruska_file(cube, "trends.rds")
   if (!file.exists(tr)) stop("Run fit_trends() first", call. = FALSE)
   main <- readRDS(tr)
   so <- sensor_table(cube)
@@ -64,7 +64,7 @@ trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pix
   fit_trends(cube, vars = main$vars, t0 = main$t0, year_range = main$year_range, pixels = pixels,
              pilot_pixels = max(500, round(pixels / 2)), em_steps = 2, workers = workers, memmax = memmax,
              priors_file = paste0("priors", sfx, ".rds"), suffix = sfx)
-  rows <- readRDS(file.path(cube$dir, paste0("trends", sfx, ".rds")))$rows
+  rows <- readRDS(ruska_file(cube, paste0("trends", sfx, ".rds")))$rows
   out <- list()
   tf <- file.path(cube$dir, "terrain.tif")
   pole_all <- NULL
@@ -75,8 +75,8 @@ trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pix
     pole_all <- sin(te[, 1]) * cos(asp)
   }
   for (v in main$vars) {
-    a <- terra::rast(file.path(cube$dir, paste0("trend_", v, ".tif")))
-    b <- terra::rast(file.path(cube$dir, paste0("trend_", v, sfx, ".tif")))
+    a <- terra::rast(ruska_file(cube, paste0("trend_", v, ".tif")))
+    b <- terra::rast(ruska_file(cube, paste0("trend_", v, sfx, ".tif")))
     cells <- unlist(lapply(rows, function(r) (r - 1) * cube$meta$ncol + seq_len(cube$meta$ncol)))
     va <- a[cells]
     vb <- b[cells]
@@ -91,7 +91,7 @@ trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pix
       pd <- NA_real_
       if (!is.null(pole_all)) {
         pl <- pole_all[cells][ok]
-        cl <- terra::values(terra::rast(file.path(cube$dir, "cluster.tif")), mat = FALSE)[cells][ok]
+        cl <- terra::values(terra::rast(ruska_file(cube, "cluster.tif")), mat = FALSE)[cells][ok]
         k <- is.finite(pl) & is.finite(cl)
         if (sum(k) > 50 && stats::sd(pl[k]) > 0.05) {
           f <- stats::lm(dlt[k] ~ factor(cl[k]) + pl[k])
@@ -106,7 +106,7 @@ trend_sensitivity <- function(cube, variant = "global", pixels = 3000, prior_pix
     }
   }
   out <- do.call(rbind, out)
-  utils::write.csv(out, file.path(cube$dir, paste0("trend_sensitivity_", variant, ".csv")), row.names = FALSE)
+  write_summary_csv(cube, out, paste0("trend_sensitivity_", variant, ".csv"))
   message("Sensitivity run (", variant, ") took ", format_minutes(as.numeric(difftime(Sys.time(), t_start, units = "mins"))))
   out
 }

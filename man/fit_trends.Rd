@@ -141,8 +141,10 @@ landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak tr
 season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.}
 }
 \value{
-Invisibly, the file names. Writes trend_\if{html}{\out{<var>}}.tif (layers named by metric_trend,
-metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
+Invisibly, the file names. Writes to the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}; with a \code{suffix} to
+\verb{results/sensitivity/}) trend_\if{html}{\out{<var>}}.tif (layers named by metric_trend, metric_trend_se, typical_metric,
+and n_obs, n_years, first_year, last_year) and trends.rds; without a suffix also the landscape trends
+and their timing support to \verb{summary/} (landscape_trends.csv, timing_support.csv).
 }
 \description{
 For multi-decadal (Landsat) cubes: per pixel and index, the typical seasonal curve is allowed to change

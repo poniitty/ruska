@@ -26,7 +26,7 @@ typical_features(
 
 \item{min_support}{Least kept observations in a season-year for it to count in the SDs.}
 
-\item{file}{Output file name in the cube folder.}
+\item{file}{Output file name in the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}).}
 
 \item{rows}{Rows per chunk.}
 }

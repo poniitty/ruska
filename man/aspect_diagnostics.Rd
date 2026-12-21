@@ -24,7 +24,7 @@ aspect_diagnostics(
 \item{harmonised}{Use the corrected observations (default TRUE; FALSE: raw departures).}
 }
 \value{
-A list of class ruska_aspect_diagnostics; also saved in diagnostics/aspect_\if{html}{\out{<var>}}.rds and .csv.
+A list of class ruska_aspect_diagnostics; also saved in summary/diagnostics/ (aspect_\if{html}{\out{<var>}}.rds and .csv).
 }
 \description{
 A sensor correction that is the same on every slope can create artificial differences between the trends

@@ -56,8 +56,8 @@ neighbours (default 0.02), so that the number of clusters can be smaller than \c
 years: its yearly shifts oscillated by up to 20 days and kept the priors from settling.}
 }
 \value{
-A SpatRaster with the cluster of every pixel, also written to \code{cluster.tif} in the cube
-directory (the centres and the grid of days in \code{clusters.rds}).
+A SpatRaster with the cluster of every pixel, also written to \code{cluster.tif} in the results
+folder (\code{\link[=ruska_dirs]{ruska_dirs()}}; the centres and the grid of days in \code{clusters.rds} in the cube folder).
 }
 \description{
 Groups pixels with similar baselines (stage 1 of \code{\link[=screen_cube]{screen_cube()}}): the baseline curves of the chosen

@@ -36,7 +36,7 @@ ignored (and a short snow episode between snow-free runs at most twice this far 
 
 \item{min_years}{Least bracketed years for \code{melt_median} (\code{melt_n} holds the count either way).}
 
-\item{file}{Output file name in the cube folder.}
+\item{file}{Output file name in the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}).}
 
 \item{rows}{Rows per block.}
 }

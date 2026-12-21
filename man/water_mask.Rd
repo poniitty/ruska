@@ -16,8 +16,8 @@ water_mask(cube, water_max = 0.5, buffer = 1, max_cells = 20000)
 \item{max_cells}{Pixels read at a time (default 20000).}
 }
 \value{
-A two-layer SpatRaster (\code{water_share}, \code{water_mask}), also written to \code{water.tif} in the cube
-directory.
+A two-layer SpatRaster (\code{water_share}, \code{water_mask}), also written to \code{water.tif} in the
+results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}).
 }
 \description{
 Marks pixels that are water most of the time, and the shore pixels next to them, so that they are

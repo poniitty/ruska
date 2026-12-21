@@ -46,7 +46,7 @@ signature_codes <- c(11L, 12L, 15L)
 #' buffer) are kept only if they pass stricter thresholds. Scenes where most observations fail are
 #' flagged as a whole.
 #'
-#' Writes into the cube directory:
+#' Writes into the cube directory (the water mask into the results folder, [ruska_dirs()]):
 #' \itemize{
 #'   \item `screen.tif`: one layer per scene with the code of every observation: 0 rejected by
 #'   [qa_classes()], 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),
@@ -528,8 +528,8 @@ read_screen <- function(cube, row = 1, nrows = NULL, local = TRUE, radius = 300,
 #' @param water_max Share of clear observations classed as water from which a pixel is water (default 0.5).
 #' @param buffer Shore pixels left out around water pixels, in pixels (default 1).
 #' @param max_cells Pixels read at a time (default 20000).
-#' @return A two-layer SpatRaster (`water_share`, `water_mask`), also written to `water.tif` in the cube
-#'   directory.
+#' @return A two-layer SpatRaster (`water_share`, `water_mask`), also written to `water.tif` in the
+#'   results folder ([ruska_dirs()]).
 #' @export
 water_mask <- function(cube, water_max = 0.5, buffer = 1, max_cells = 20000) {
   cube <- open_cube(cube)
@@ -569,16 +569,17 @@ water_mask <- function(cube, water_max = 0.5, buffer = 1, max_cells = 20000) {
     m <- g
   }
   terra::values(out) <- cbind(share, as.vector(t(m)) * 1)
-  terra::writeRaster(out, file.path(d, "water.tif"), overwrite = TRUE, datatype = "FLT4S")
+  wf <- out_path(cube, "water.tif")
+  terra::writeRaster(out, wf, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
   n <- sum(m)
   message("Water: ", sum(share >= water_max), " water pixels and ", n - sum(share >= water_max),
           " shore pixels left out (", round(100 * n / length(share), 1), " % of the pixels)")
-  invisible(terra::rast(file.path(d, "water.tif")))
+  invisible(terra::rast(wf))
 }
 
 # Internal: water mask (TRUE = left out) of whole rows of the cube, NULL without water.tif
 read_water_mask <- function(cube, row, nrows) {
-  f <- file.path(cube$dir, "water.tif")
+  f <- ruska_file(cube, "water.tif")
   if (!file.exists(f)) return(NULL)
   v <- terra::values(terra::rast(f, lyrs = 2), row = row, nrows = nrows, mat = FALSE)
   !is.na(v) & v > 0
@@ -650,8 +651,8 @@ box_sum3 <- function(a, r, rows = NULL) {
 #'   (snow regime, exposure) better than the greenness level.
 #' @param terrain Add elevation, slope and northness (from snowman's DEM, [site_dem()]) as features
 #'   (default FALSE); together they weigh as much as one curve.
-#' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the cube
-#'   directory (the centres and the grid of days in `clusters.rds`).
+#' @return A SpatRaster with the cluster of every pixel, also written to `cluster.tif` in the results
+#'   folder ([ruska_dirs()]; the centres and the grid of days in `clusters.rds` in the cube folder).
 #' @export
 cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                            min_kept = 20, n_sample = 20000, seed = 1, static_peak = 0.15, static_amp = 0.04,
@@ -759,11 +760,11 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
   # pass 2: every pixel to the nearest centre
   out <- terra::rast(bas, nlyrs = 1)
   names(out) <- "cluster"
-  terra::writeStart(out, file.path(cube$dir, "cluster.tif"), overwrite = TRUE, datatype = "INT1U",
+  terra::writeStart(out, out_path(cube, "cluster.tif"), overwrite = TRUE, datatype = "INT1U",
                     NAflag = 255)
   cout <- terra::rast(bas, nlyrs = 2)
   names(cout) <- c("class", "class_stage1")
-  terra::writeStart(cout, file.path(cube$dir, "class.tif"), overwrite = TRUE, datatype = "INT1U",
+  terra::writeStart(cout, out_path(cube, "class.tif"), overwrite = TRUE, datatype = "INT1U",
                     NAflag = 255)
   for (b in seq_len(nrow(blocks))) {
     fb <- feat_block(blocks$row[b], blocks$nrows[b])
@@ -782,7 +783,7 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
                features = features, terrain = !is.null(ter),
                class_settings = list(static_peak = static_peak, static_amp = static_amp, weak_rel = weak_rel)),
           file.path(cube$dir, "clusters.rds"))
-  invisible(terra::rast(file.path(cube$dir, "cluster.tif")))
+  invisible(terra::rast(ruska_file(cube, "cluster.tif")))
 }
 
 #' Summarise the screening of a cube
@@ -801,6 +802,13 @@ cluster_pixels <- function(cube, n_clusters = 12, vars = NULL, n_doy = 12,
 #' @export
 screen_summary <- function(cube, ..., max_cells = 50000) {
   cube <- open_cube(cube)
+  # with the default arguments the result is kept (screen_summary.rds in the cube folder) until the screening
+  # or the water mask change: it reads every observation (a 20 km Landsat site: several minutes)
+  cf <- file.path(cube$dir, "screen_summary.rds")
+  deps <- c(file.path(cube$dir, c("screen.tif", "screen_scenes.csv", "tblue.tif")), ruska_file(cube, "water.tif"))
+  deps <- deps[file.exists(deps)]
+  use_cache <- !...length()
+  if (use_cache && file.exists(cf) && (!length(deps) || all(file.mtime(deps) <= file.mtime(cf)))) return(readRDS(cf))
   lab <- c(`0` = "qa_rejected", `11` = "bright", `12` = "dark", `13` = "other", `15` = "overcorrected",
            `16` = "snow_mixed", `17` = "local_share", `18` = "local_blue", `19` = "whole_scene",
            `20` = "water", `1` = "kept", `2` = "kept")
@@ -813,7 +821,9 @@ screen_summary <- function(cube, ..., max_cells = 50000) {
     t <- table(factor(rep(month, each = nrow(m)), levels = 1:12), factor(o, levels = outcomes))
     tab <- tab + unclass(t)
   }
-  list(overall = colSums(tab), by_month = tab)
+  out <- list(overall = colSums(tab), by_month = tab)
+  if (use_cache) saveRDS(out, cf)
+  out
 }
 
 # Internal: the screening settings of a cube, with a clear message when the screening has not finished
@@ -871,7 +881,7 @@ screen_cache_valid <- function(cube, args) {
   if (!identical(info$args[names(args)], args)) return(NULL)
   t0 <- file.mtime(f)
   for (g in c("screen.tif", "water.tif", "screen_scenes.csv")) {
-    gf <- file.path(cube$dir, g)
+    gf <- ruska_file(cube, g)
     if (file.exists(gf) && file.mtime(gf) > t0) return(NULL)
   }
   f

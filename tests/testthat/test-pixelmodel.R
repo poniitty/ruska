@@ -44,12 +44,12 @@ test_that("the season-year basis is a partition of unity and the banded solver i
 })
 
 test_that("pixel models write metrics, coefficients and support", {
-  m <- terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif"))
+  m <- terra::rast(ruska_file(test_cube, "metrics_ndvi.tif"))
   expect_true(all(c("typical_mean", "typical_peak_doy", "2021_peak", "2022_up_doy", "2021_spring_shift",
                     "2022_autumn_shift") %in% names(m)))
   f <- terra::rast(file.path(test_cube$dir, "fit_mari.tif"))
   expect_equal(names(f)[1:3], c("b", "tau", "t01"))
-  sup <- terra::values(terra::rast(file.path(test_cube$dir, "support.tif")))
+  sup <- terra::values(terra::rast(ruska_file(test_cube, "support.tif")))
   expect_equal(colnames(sup), c("2021_n", "2022_n"))
   expect_true(all(sup >= 0))
   v <- terra::values(m)
@@ -58,7 +58,7 @@ test_that("pixel models write metrics, coefficients and support", {
 })
 
 test_that("the drought year shows as a negative anomaly in sensitive vegetation", {
-  v <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  v <- terra::values(terra::rast(ruska_file(test_cube, "metrics_ndvi.tif")))
   sens <- test_truth$pixels$type %in% c("heath", "meadow")
   skip_if(sum(sens) < 10, "too few heath and meadow pixels")
   dy <- test_truth$years$year[test_truth$years$drought]
@@ -167,7 +167,7 @@ test_that("drops are runs of low residuals after normal greenness, not droughts"
 })
 
 test_that("pixel models write the drops layer", {
-  f <- file.path(test_cube$dir, "drops.tif")
+  f <- ruska_file(test_cube, "drops.tif")
   expect_true(file.exists(f))
   expect_equal(names(terra::rast(f))[1:3], c("2021_drop_doy", "2021_drop_size", "2021_drop_n"))
 })
@@ -204,7 +204,7 @@ test_that("autumn colour curves get one summer minimum and one autumn maximum", 
     sum(diff(sign(d[abs(d) > 1e-5])) != 0)
   })
   expect_true(all(tp <= 2))
-  m <- terra::rast(file.path(test_cube$dir, "metrics_psri.tif"))
+  m <- terra::rast(ruska_file(test_cube, "metrics_psri.tif"))
   expect_true(all(c("typical_summer", "typical_amp", "2021_amp", "2022_up_doy", "2022_days") %in% names(m)))
 })
 
@@ -232,7 +232,7 @@ test_that("posterior factors give the exact covariance of the shifts and draws o
 })
 
 test_that("pixel models write standard errors and data shares", {
-  ur <- terra::rast(file.path(test_cube$dir, "uncertainty_ndvi.tif"))
+  ur <- terra::rast(ruska_file(test_cube, "uncertainty_ndvi.tif"))
   expect_true(all(c("2021_peak_se", "2021_up_doy_se", "2022_spring_shift_se", "2022_spring_share",
                     "2021_level_share") %in% names(ur)))
   u <- terra::values(ur)
@@ -241,7 +241,7 @@ test_that("pixel models write standard errors and data shares", {
   expect_true(all(u[, "2021_spring_shift_se"] <= 5 + 1e-6, na.rm = TRUE))
   expect_true(all(abs(ruska:::table_eval(ruska:::curve_table(matrix(sin(1:36 / 6), 1)), matrix(c(-5, 100.5, 370), 1)) -
                         ruska:::cyclic_eval(matrix(sin(1:36 / 6), 1), matrix(c(-5, 100.5, 370), 1), deriv = FALSE)$val) < 1e-3))
-  um <- terra::rast(file.path(test_cube$dir, "uncertainty_mari.tif"))
+  um <- terra::rast(ruska_file(test_cube, "uncertainty_mari.tif"))
   expect_true("2021_amp_se" %in% names(um))
 })
 
@@ -274,9 +274,9 @@ test_that("experimental rates and scene offsets run through the priors and the p
   expect_equal(dim(pr$offset$ndvi), c(pr$n_clusters + 1, nrow(cb$scenes)))
   expect_true(all(abs(pr$timing$ndvi[, , 3:4]) < 1))
   suppressMessages(fit_pixels(cb, max_cells = 100, n_draws = 5))
-  m <- terra::rast(file.path(d, "metrics_ndvi.tif"))
+  m <- terra::rast(ruska_file(d, "metrics_ndvi.tif"))
   # with enough data the green-up date is defined (the plausibility rules may leave out a few pixels)
-  up <- terra::values(m[["2021_up_doy"]])[terra::values(terra::rast(file.path(d, "support.tif"))[["2021_n"]]) > 3]
+  up <- terra::values(m[["2021_up_doy"]])[terra::values(terra::rast(ruska_file(d, "support.tif"))[["2021_n"]]) > 3]
   expect_gt(mean(is.finite(up)), 0.8)
   pf <- pixel_fit(cb, cell = 50)
   expect_true(all(is.finite(pf$curves$fitted)))
@@ -285,15 +285,15 @@ test_that("experimental rates and scene offsets run through the priors and the p
 })
 
 test_that("water pixels and their shores are left out", {
-  w <- terra::values(terra::rast(file.path(test_cube$dir, "water.tif")))
+  w <- terra::values(terra::rast(ruska_file(test_cube, "water.tif")))
   lake <- test_truth$pixels$type == "lake"
   skip_if(!any(lake), "no lake on the test site")
   expect_true(all(w[lake, "water_mask"] == 1))
   expect_true(median(w[lake, "water_share"]) > 0.8)
   expect_true(mean(w[!lake, "water_mask"]) < 0.3)
-  cl <- terra::values(terra::rast(file.path(test_cube$dir, "cluster.tif")))[, 1]
+  cl <- terra::values(terra::rast(ruska_file(test_cube, "cluster.tif")))[, 1]
   expect_true(all(is.na(cl[w[, "water_mask"] == 1])))
-  m <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  m <- terra::values(terra::rast(ruska_file(test_cube, "metrics_ndvi.tif")))
   expect_true(all(is.na(m[w[, "water_mask"] == 1, "2021_peak"])))
   scr <- read_screen(test_cube)
   expect_true(all(scr[w[, "water_mask"] == 1, ] == 20L))
@@ -383,13 +383,17 @@ test_that("clusters in the general mode get no timing and still get curves", {
       file.copy(file.path(test_cube$dir, f), d2, overwrite = TRUE)
     }
   }
+  # water, clusters and classes are in the results folder
+  dir.create(ruska_dirs(d2)$results, showWarnings = FALSE)
+  file.copy(list.files(ruska_dirs(test_cube)$results, "^(water|cluster|class)\\.tif$", full.names = TRUE),
+            ruska_dirs(d2)$results, overwrite = TRUE)
   pr <- suppressMessages(cluster_priors(d2, max_cells = 100, general = 1))
   expect_equal(pr$general, c(TRUE, FALSE, FALSE))
   expect_true(all(pr$timing$ndvi[2, , ] == 0))
   expect_false(all(pr$timing$ndvi[3, , 1] == 0))
   suppressMessages(fit_pixels(d2, max_cells = 100, n_draws = 0, general_weight = 3))
-  m <- terra::values(terra::rast(file.path(d2, "metrics_ndvi.tif")))
-  cl <- terra::values(terra::rast(file.path(d2, "cluster.tif")))[, 1]
+  m <- terra::values(terra::rast(ruska_file(d2, "metrics_ndvi.tif")))
+  cl <- terra::values(terra::rast(ruska_file(d2, "cluster.tif")))[, 1]
   expect_true(all(abs(m[cl %in% 1, "2021_spring_shift"]) < 0.1, na.rm = TRUE))
   expect_true(mean(is.finite(m[cl %in% 1, "2021_peak"])) > 0.9)
   expect_true(all(c("2021_n_peaks", "2022_trough_doy") %in% colnames(m)))
@@ -412,10 +416,14 @@ test_that("continuous own curves join the season-years and keep the metrics clos
       file.copy(file.path(test_cube$dir, f), d3, overwrite = TRUE)
     }
   }
+  # water, clusters and classes are in the results folder
+  dir.create(ruska_dirs(d3)$results, showWarnings = FALSE)
+  file.copy(list.files(ruska_dirs(test_cube)$results, "^(water|cluster|class)\\.tif$", full.names = TRUE),
+            ruska_dirs(d3)$results, overwrite = TRUE)
   suppressMessages(fit_pixels(d3, max_cells = 100, n_draws = 0, continuous = TRUE, events = FALSE))
   expect_true(isTRUE(readRDS(file.path(d3, "pixelfit.rds"))$continuous))
-  m3 <- terra::values(terra::rast(file.path(d3, "metrics_ndvi.tif")))
-  m0 <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  m3 <- terra::values(terra::rast(ruska_file(d3, "metrics_ndvi.tif")))
+  m0 <- terra::values(terra::rast(ruska_file(test_cube, "metrics_ndvi.tif")))
   ok <- is.finite(m3[, "2021_peak"]) & is.finite(m0[, "2021_peak"])
   expect_gt(mean(ok), 0.9)
   expect_lt(median(abs(m3[ok, "2021_peak"] - m0[ok, "2021_peak"])), 0.02)
@@ -430,14 +438,14 @@ test_that("peak day and end of season are left out where the season is weak (eve
   expect_equal(r[1, c("peak", "up_doy")], m[1, c("peak", "up_doy")])
   expect_equal(r[2:3, ], m[2:3, ])
   expect_equal(ruska:::mask_low_season(m, c(0.1, 0.3, NA), 0), m)
-  mr <- terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif"))
+  mr <- terra::rast(ruska_file(test_cube, "metrics_ndvi.tif"))
   expect_true("typical_ndvi_rel_amp" %in% names(mr))
   ra <- terra::values(mr[["typical_ndvi_rel_amp"]])
   expect_true(all(ra[is.finite(ra)] > 0 & ra[is.finite(ra)] < 1))
 })
 
 test_that("bare ground is static: level metrics only, no timing, no part in the priors", {
-  cls0 <- terra::values(terra::rast(file.path(test_cube$dir, "class.tif"), lyrs = 1))[, 1]
+  cls0 <- terra::values(terra::rast(ruska_file(test_cube, "class.tif"), lyrs = 1))[, 1]
   p <- test_truth$pixels
   # vegetation is never static (the synthetic "barren" type is sparse vegetation, NDVI peak ~0.26)
   expect_lt(mean(cls0[p$type %in% c("birch_forest", "heath", "meadow")] == 1, na.rm = TRUE), 0.02)
@@ -448,23 +456,23 @@ test_that("bare ground is static: level metrics only, no timing, no part in the 
   file.copy(list.files(test_cube$dir, full.names = TRUE, pattern = "\\.(tif|rds|csv)$"), d, overwrite = TRUE)
   cb <- open_cube(d)
   suppressMessages(cluster_pixels(cb, n_clusters = 3, n_sample = 1000, static_peak = 0.3))
-  cls <- terra::values(terra::rast(file.path(d, "class.tif"), lyrs = 1))[, 1]
+  cls <- terra::values(terra::rast(ruska_file(d, "class.tif"), lyrs = 1))[, 1]
   expect_gt(mean(cls[p$type == "barren"] == 1, na.rm = TRUE), 0.8)
-  cl <- terra::values(terra::rast(file.path(d, "cluster.tif")))[, 1]
+  cl <- terra::values(terra::rast(ruska_file(d, "cluster.tif")))[, 1]
   st <- !is.na(cls) & cls == 1
   expect_true(all(is.na(cl[st])))
   suppressMessages(cluster_priors(cb, max_cells = 100, passes = 3))
   suppressMessages(fit_pixels(cb, max_cells = 100, n_draws = 5))
-  m <- terra::values(terra::rast(file.path(d, "metrics_ndvi.tif")))
+  m <- terra::values(terra::rast(ruska_file(d, "metrics_ndvi.tif")))
   expect_true(all(is.finite(m[st, "2022_mean"])))
   expect_true(all(is.finite(m[st, "2022_peak"])))
   expect_true(all(is.na(m[st, "2022_up_doy"])))
   expect_true(all(is.na(m[st, "2022_spring_shift"])))
   # the level follows the observations: the year's peak near the observed values
   expect_lt(max(abs(m[st, "2022_peak"] - m[st, "typical_peak"])), 0.1)
-  mc <- terra::values(terra::rast(file.path(d, "metrics_psri.tif")))
+  mc <- terra::values(terra::rast(ruska_file(d, "metrics_psri.tif")))
   expect_true(all(is.na(mc[st, "2022_amp"])))
-  u <- terra::values(terra::rast(file.path(d, "uncertainty_ndvi.tif")))
+  u <- terra::values(terra::rast(ruska_file(d, "uncertainty_ndvi.tif")))
   expect_gt(mean(is.finite(u[st, "2022_mean_se"])), 0.8)
   # the vegetation keeps its timing
   expect_gt(mean(is.finite(m[!st & p$type != "lake", "2022_up_doy"])), 0.8)

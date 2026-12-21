@@ -17,7 +17,7 @@ if (!file.exists(file.path(test_cube$dir, "pixelfit.rds"))) {
 }
 
 test_that("extract_points() returns the curves of pixel_fit() and the kept observations", {
-  w <- terra::values(terra::rast(file.path(test_cube$dir, "water.tif")))[, "water_mask"]
+  w <- terra::values(terra::rast(ruska_file(test_cube, "water.tif")))[, "water_mask"]
   fitted <- pt_cells[w[pt_cells] == 0]
   skip_if(length(fitted) < 2, "test points on water")
   cells <- pt_cells

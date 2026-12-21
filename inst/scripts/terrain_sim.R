@@ -44,11 +44,11 @@ suppressMessages(sensor_offsets(cube, vars = "ndvi"))
 suppressMessages(cluster_priors(cube, workers = 1, memmax = 1.5))
 suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10, workers = 1, memmax = 1.5))
 ad <- tryCatch(suppressMessages(aspect_diagnostics(cube, n_rows = npx, min_slope = 15)), error = function(e) NULL)
-v <- terra::values(terra::rast(file.path(cube$dir, "trend_ndvi.tif")))
+v <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
 te <- tr$terrain
 pole <- sin(te$slope) * cos(te$aspect)
 px <- tr$pixels
-cl <- terra::values(terra::rast(file.path(cube$dir, "cluster.tif")), mat = FALSE)
+cl <- terra::values(terra::rast(ruska_file(cube, "cluster.tif")), mat = FALSE)
 d <- data.frame(pole = pole, type = px$type, cluster = cl, real_amp = if (is.null(px$tr_gmax)) 0 else px$tr_gmax,
                 peak = v[, "peak_trend"], mean = v[, "mean_trend"], amp = v[, "amplitude_rel_trend"],
                 sp = v[, "spring_shift_trend"], au = v[, "autumn_shift_trend"], peak_se = v[, "peak_trend_se"])

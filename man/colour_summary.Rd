@@ -22,11 +22,11 @@ colour_summary(
 
 \item{snow_days}{Days after the colour peak within which snow-on still counts as cutting it short.}
 
-\item{file}{Output raster in the cube folder (per season-year \verb{<year>_balance}, \verb{<year>_balance_se},
+\item{file}{Output raster in the results folder (per season-year \verb{<year>_balance}, \verb{<year>_balance_se},
 \verb{<year>_reliable}, \verb{<year>_snow_cut}, and \code{typical_balance}).}
 }
 \value{
-A data frame (invisibly also written as colour_summary.csv in the cube folder): per season-year
+A data frame (invisibly also written as colour_summary.csv in the summary folder): per season-year
 and cluster (0 = landscape) the pixels, the share with a reliable estimate, the share cut short by
 snow, and over the reliable pixels the median and quartiles of the onsets (yellow and red \code{up_doy}),
 intensities and balance, and the median SEs.

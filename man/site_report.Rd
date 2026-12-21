@@ -6,18 +6,19 @@
 \usage{
 site_report(
   cube,
-  dir = file.path(cube$dir, "report"),
+  dir = ruska_dirs(cube)$figures,
   var = "ndvi",
   screening = TRUE,
   min_support = 5,
   sample = 1e+05,
-  haze = TRUE
+  haze = TRUE,
+  summary = TRUE
 )
 }
 \arguments{
 \item{cube}{A processed \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory.}
 
-\item{dir}{Directory for the plots (default \code{report} in the cube directory); NULL for no plots.}
+\item{dir}{Directory for the plots (default \code{summary/figures}, see \code{\link[=ruska_dirs]{ruska_dirs()}}); NULL for no plots.}
 
 \item{var}{Variable of the year tables and maps (default "ndvi").}
 
@@ -31,6 +32,13 @@ are flagged as data-poor (default 5).}
 
 \item{haze}{Look for haze episodes with \code{\link[=scene_check]{scene_check()}} (about 20 s; table \code{haze}, columns
 \code{haze_scenes}, \code{haze_share} of \code{years}, a warning per episode).}
+
+\item{summary}{Write the summary folder (default TRUE): \code{site.csv} / \code{site.json} (key facts, versions),
+\code{years.csv}, \code{clusters.csv}, \code{classes.csv}, \code{shifts.csv}, \code{warnings.txt}, the sensor correction used
+(\code{sensor_offsets.csv}, \code{sensor_sharpness.csv}), the landscape trends (\code{landscape_trends.csv},
+\code{timing_support.csv}), diagnostics (convergence, haze, MODIS) and \verb{provenance/} (scene tables,
+screening, clusters, priors and sensor corrections as used, ~1 MB). Every CSV has a \code{site} column, so
+\code{\link[=collect_summaries]{collect_summaries()}} binds them over sites.}
 }
 \value{
 A \code{ruska_report} (list): \code{site} (key facts), \code{years} (one row per season-year), \code{clusters}

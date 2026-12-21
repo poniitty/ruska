@@ -91,7 +91,8 @@ message at |z| > 2.5).
 **B3-B4. Priors and trends.** `cluster_priors()` (cluster-year timing shifts and level anomalies; the
 landscape shifts shrink towards a line for long records), `fit_trends()` (per pixel spring / autumn
 timing, amplitude and level trends around a typical curve; equal weight per season-year; SEs from draws
-incl. sensor-offset uncertainty). Outputs `trend_<index>.tif`, `trends.rds`.
+incl. sensor-offset uncertainty). Outputs `results/trend_<index>.tif`, `results/trends.rds`,
+`summary/landscape_trends.csv`.
 
 **B5. Diagnostics and sensitivity.**
 - `trend_diagnostics()`: within-sensor era trends (no correction) vs the harmonised trend; residual
@@ -107,6 +108,23 @@ incl. sensor-offset uncertainty). Outputs `trend_<index>.tif`, `trends.rds`.
 
 **B6. Report per landscape.** Median trends and shares with |z| > 2 per index and metric, the correction
 (prior version, offsets, sources, prior_z), sensitivity differences, diagnostics flags.
+
+**B7. What is kept (2026-12-21).** Per site, three folders under `<base>/<site>/ruska/` (`?ruska_dirs`):
+
+| Folder | Holds | Kept? |
+|---|---|---|
+| `cube/` | per-scene stacks, screening layers and caches, baselines, priors, sensor corrections, pixel fits | working data: removable, rebuildable from snowman's files |
+| `results/` | `trend_<index>.tif`, `trends.rds`, `relchange_<index>.tif` (periods, changes, breaks, episodes), `relchange_<index>_years.tif` (per year, ~90 % of relchange), `cluster.tif`, `class.tif`, `water.tif`; Sentinel-2: `metrics_*`, `uncertainty_*`, `support`, `drops`, `snow`, `colour`, `typical_features` | yes (per-year relchange optional) |
+| `results/sensitivity/` | side runs with a suffix (`_y99`, `_global`, era trends) | removable |
+| `summary/` | `site.csv` / `site.json`, `years.csv`, `landscape_trends.csv`, `timing_support.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `clusters.csv`, `classes.csv`, `shifts.csv`, `trend_sensitivity_*.csv`, `warnings.txt`; `diagnostics/`, `figures/`, `provenance/` (scene tables, priors, sensor corrections as used, ~1 MB) | yes |
+
+`site_report()` writes the summary (every CSV with a `site` column); `collect_summaries()` binds the tables of many
+sites. `clean_ruska(cube, "archive")` removes `cube/` and `results/sensitivity/` and keeps the rest
+(guarded: summary written, snowman's imagery there for a rebuild, unless `force = TRUE`); `"yearly"` also drops
+the per-year relchange layers. Runs before this layout wrote everything into `cube/`: they stay readable, and
+`organise_outputs(cube, dry_run = FALSE)` moves them (then `site_report()`).
+Sizes (Kilpisjarvi Landsat subset, 150 x 150 px, 1076 scenes; x20 at 20 km): cube folder ~255 MB, relchange 110 MB
+(per-year ~95), trends 2 MB per index, summary ~1 MB.
 
 ## Status of the draft (2026-12-14)
 

@@ -101,7 +101,7 @@ buffer) are kept only if they pass stricter thresholds. Scenes where most observ
 flagged as a whole.
 }
 \details{
-Writes into the cube directory:
+Writes into the cube directory (the water mask into the results folder, \code{\link[=ruska_dirs]{ruska_dirs()}}):
 \itemize{
 \item \code{screen.tif}: one layer per scene with the code of every observation: 0 rejected by
 \code{\link[=qa_classes]{qa_classes()}}, 1 clear and kept, 2 uncertain and kept, 11 rejected as bright (haze, thin cloud),

@@ -44,7 +44,7 @@ test_that("phenological state and rates of curves", {
 })
 
 test_that("point anomalies split exactly into shared and local timing and level parts", {
-  w <- terra::values(terra::rast(file.path(test_cube$dir, "water.tif")))[, "water_mask"]
+  w <- terra::values(terra::rast(ruska_file(test_cube, "water.tif")))[, "water_mask"]
   cells <- which(w == 0)[c(20, 150)]
   r <- terra::rast(file.path(test_cube$dir, "baseline.tif"), lyrs = 1)
   pts <- terra::vect(terra::xyFromCell(r, cells), crs = terra::crs(r))
@@ -72,7 +72,7 @@ test_that("typical features hold the typical curves, metrics, between-year SDs a
   expect_true(any(grepl("^ndvi_d[0-9]+$", nm)))
   v <- terra::values(tf)
   expect_true(all(v[, "n_years"] >= 0 & v[, "n_years"] <= length(readRDS(file.path(test_cube$dir, "priors.rds"))$axis$years)))
-  m <- terra::values(terra::rast(file.path(test_cube$dir, "metrics_ndvi.tif")))
+  m <- terra::values(terra::rast(ruska_file(test_cube, "metrics_ndvi.tif")))
   expect_equal(v[, "ndvi_typ_peak"], m[, "typical_peak"], tolerance = 1e-6)
 })
 
@@ -110,7 +110,7 @@ test_that("snow_dates() recovers the simulated melt-out", {
     expect_lt(sqrt(mean(e^2)), 6)
     expect_gt(mean(tm$melt[ok] >= v[ok, paste0(yr, "_melt_lo")] - 4 & tm$melt[ok] <= v[ok, paste0(yr, "_melt_hi")] + 4), 0.9)
   }
-  file.copy(file.path(test_cube$dir, "snow_test.tif"), file.path(test_cube$dir, "snow.tif"), overwrite = TRUE)
+  file.copy(ruska_file(test_cube, "snow_test.tif"), file.path(ruska_dirs(test_cube)$results, "snow.tif"), overwrite = TRUE)
   ex <- extract_points(test_cube, terra::vect(terra::xyFromCell(terra::rast(file.path(test_cube$dir, "SCL.tif"), lyrs = 1), 100),
                                               crs = terra::crs(terra::rast(file.path(test_cube$dir, "SCL.tif"), lyrs = 1))),
                        vars = "ndvi", metrics = FALSE, obs = FALSE)
@@ -121,7 +121,7 @@ test_that("colour_summary() gives balance layers and per-year summaries", {
   cs <- colour_summary(test_cube, file = "colour_test.tif")
   expect_true(all(c("season_year", "cluster", "reliable", "balance", "red_onset", "yellow_intensity") %in% names(cs)))
   expect_true(all(cs$reliable >= 0 & cs$reliable <= 1))
-  r <- terra::rast(file.path(test_cube$dir, "colour_test.tif"))
+  r <- terra::rast(ruska_file(test_cube, "colour_test.tif"))
   expect_true("typical_balance" %in% names(r))
   # red heath vs yellow birch on the synthetic site
   tb <- terra::values(r[["typical_balance"]])[, 1]

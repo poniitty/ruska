@@ -2,20 +2,20 @@
 % Please edit documentation in R/clean.R
 \name{clean_ruska}
 \alias{clean_ruska}
-\title{Remove data of a cube that are no longer needed}
+\title{Remove data of a site that are no longer needed}
 \usage{
 clean_ruska(cube, what = "intermediate", dry_run = TRUE, force = FALSE)
 }
 \arguments{
 \item{cube}{A cube (or its directory).}
 
-\item{what}{One or more of \code{"intermediate"}, \code{"models"}, \code{"sensitivity"}, \code{"cube"}, \code{"imagery"},
-\code{"predictors"}.}
+\item{what}{One or more of \code{"intermediate"}, \code{"models"}, \code{"sensitivity"}, \code{"yearly"}, \code{"cube"},
+\code{"workspace"}, \code{"imagery"}, \code{"predictors"}, \code{"archive"}.}
 
 \item{dry_run}{If \code{TRUE} (default), only lists what would be removed and how much space it takes.}
 
-\item{force}{Remove the cube without snowman's imagery, the imagery without the cube's stacks, or the
-predictors without \code{terrain.tif}.}
+\item{force}{Remove the cube or workspace without snowman's imagery or without a summary, the imagery
+without the cube's stacks, or the predictors without \code{terrain.tif}.}
 }
 \value{
 A table of the files (or folders), their part and sizes (MB), invisibly; with
@@ -23,24 +23,37 @@ A table of the files (or folders), their part and sizes (MB), invisibly; with
 }
 \description{
 Nothing in ruska deletes data by itself: when everything that needs the data is done (ruska, but also
-kinos or other work on the same snowman folder), \code{clean_ruska()} removes the parts you name.
+kinos or other work on the same snowman folder), \code{clean_ruska()} removes the parts you name. A site
+has three folders (\code{\link[=ruska_dirs]{ruska_dirs()}}): the cube folder (working data), \verb{results/} (per-pixel products) and
+\verb{summary/} (small tables, figures, diagnostics, provenance). Results and summary are meant to be kept;
+the cube folder can go once the work is done.
 }
 \details{
 What can be removed:
 \itemize{
 \item \code{"intermediate"}: caches and working files that the steps rebuild when they need them (\code{codes.tif},
-\code{codes.rds}, \code{modis_bridge.rds}, \code{priors_holdout.rds}, temporary files).
+\code{codes.rds}, \code{modis_bridge.rds}, \code{priors_holdout.rds}, \code{screen_summary.rds}, temporary files).
 \item \code{"models"}: the stored pixel fits (\code{pixelfit.rds}, \verb{fit_<index>.tif}). Needed by \code{\link[=pixel_fit]{pixel_fit()}},
 \code{\link[=extract_points]{extract_points()}} and the haze check of \code{\link[=site_report]{site_report()}}; \code{\link[=fit_pixels]{fit_pixels()}} remakes them.
-\item \code{"sensitivity"}: side runs of \code{\link[=fit_trends]{fit_trends()}} with a \code{suffix} (\verb{trends_<suffix>.rds},
-\verb{trend_<index>_<suffix>.tif}), of \code{\link[=relative_change]{relative_change()}} with a suffix, and the tables of
-\code{\link[=trend_sensitivity]{trend_sensitivity()}} (\code{trend_sensitivity_*.csv}, \code{sensors_global.rds}).
+\item \code{"sensitivity"}: side runs with a suffix (\verb{results/sensitivity/}: \code{\link[=fit_trends]{fit_trends()}} and
+\code{\link[=relative_change]{relative_change()}} with a \code{suffix}, \code{\link[=trend_sensitivity]{trend_sensitivity()}}) and their priors and sensor files in the
+cube folder (\verb{priors_<variant>.rds}, \verb{sensors_<variant>.rds}). Their comparison tables
+(\code{summary/trend_sensitivity_*.csv}) are kept.
+\item \code{"yearly"}: the per season-year layers of relative change (\verb{relchange_<index>_years.tif}, about 90 \%
+of its size); the period means, changes, breaks and episodes stay in \verb{relchange_<index>.tif}.
 \item \code{"cube"}: the per-scene stacks (reflectance bands, SCL, snowman probabilities and distances) and the
 per-scene screening layers (\code{screen.tif}, \code{tblue.tif}, \code{codes.tif}). This is most of the space. Every
 step that reads observations needs them: \code{\link[=cluster_priors]{cluster_priors()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=fit_trends]{fit_trends()}},
 \code{\link[=relative_change]{relative_change()}}, \code{\link[=sensor_offsets]{sensor_offsets()}}, \code{\link[=extract_points]{extract_points()}}, \code{\link[=modis_check]{modis_check()}}, \code{\link[=snow_dates]{snow_dates()}}.
 \code{\link[=build_cube]{build_cube()}} and \code{\link[=screen_cube]{screen_cube()}} remake them from the snowman files, so they are removed only
 while snowman's imagery is still there (or with \code{force = TRUE}).
+\item \code{"workspace"}: the whole cube folder (the parts above plus the baselines, priors, sensor corrections
+and settings). Afterwards only \verb{results/} and \verb{summary/} remain: maps and tables can be read, nothing
+can be refitted without rebuilding the cube. The files that describe how the results were made
+(scene tables, screening, clusters, priors, sensor corrections; ~1 MB) are first copied to
+\verb{summary/provenance/}. Needs the summary written by \code{\link[=site_report]{site_report()}} and no outputs of earlier
+versions left in the cube folder (\code{\link[=organise_outputs]{organise_outputs()}}), and snowman's imagery for a rebuild (or
+\code{force = TRUE}).
 \item \code{"imagery"}: snowman's raw images (\verb{imagery/*.tif}) whose classification exists. Needed to rebuild
 the cube, by kinos (e.g. its geolocation check), by \code{snowman::calc_predictors()} and a
 reclassification. Removed only while the cube's stacks are there (or with \code{force = TRUE}), so that
@@ -48,16 +61,19 @@ one copy of the observations always remains.
 \item \code{"predictors"}: snowman's predictor rasters (\verb{predictors/}). Needed for a reclassification, for
 \code{\link[=cluster_pixels]{cluster_pixels()}} with \code{terrain = TRUE} and for a new \code{terrain.tif}; removed only once \code{terrain.tif}
 exists in a Landsat cube (or with \code{force = TRUE}).
+\item \code{"archive"}: shorthand for \code{c("workspace", "sensitivity")}: what stays is the permanent record,
+\verb{results/} and \verb{summary/}.
 }
 
-The scene table, \code{cube.rds}, the screening summary (\code{screen.rds}, \code{screen_scenes.csv}), the stage-1
-baselines, clusters, priors, sensor corrections, the geometry check, the MODIS check and all results
-(metrics, uncertainties, trends, relative change, typical features, snow dates, diagnostics, reports)
-are never removed. Without the \code{"cube"} part the results can be read and mapped but not refitted.
+Sizes, Kilpisjarvi Landsat subset (150 x 150 px, 1076 scenes; scale by the pixels for other sites, a
+20 km site has 20 x as many): cube folder ~255 MB (stacks and quality layers 220, screening layers 14,
+baselines 17), relative change 110 MB in 7 indices (per-year layers ~95), trends 2 MB per index,
+summary ~1 MB.
 }
 \examples{
 \dontrun{
 clean_ruska(cube, c("intermediate", "sensitivity"))                  # what would go, and how much
 clean_ruska(cube, c("intermediate", "sensitivity"), dry_run = FALSE) # remove it
+clean_ruska(cube, "archive", dry_run = FALSE)  # keep only results/ and summary/
 }
 }

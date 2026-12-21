@@ -11,7 +11,7 @@ sen_trends(
   min_support = 3,
   min_years = 10,
   year_range = NULL,
-  snow = file.exists(file.path(open_cube(cube)$dir, "snow.tif")),
+  snow = file.exists(ruska_file(cube, "snow.tif")),
   rows_per_block = 20
 )
 }

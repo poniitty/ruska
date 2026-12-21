@@ -1,4 +1,4 @@
-# Crop an existing ruska cube (and the snowman predictors) to the polygons of a GeoPackage, one small cube
+# Crop an existing ruska cube (its results folder and the snowman predictors) to the polygons of a GeoPackage, one small cube
 # per polygon, with every per-scene stack and every product (baseline, screening codes, clusters, priors,
 # sensors, metrics, trends, snow dates, relative change ...). The crops are complete ruska cubes:
 # open_cube(), read_screen(), pixel_fit(), extract_points() etc. work on them, and the model inputs of
@@ -49,6 +49,26 @@ crop_cube <- function(cube_dir, poly, out_dir, buffer = 450) {
   # keep the source files' times: the screening cache (codes.tif) is valid only while newer than
   # screen.tif / water.tif / screen_scenes.csv
   for (f in tifs) Sys.setFileTime(file.path(out_dir, f), file.mtime(file.path(cube_dir, f)))
+  # the results folder (ruska 2026-12-21 and later: water, clusters, classes, metrics, trends ... beside the
+  # cube), cropped alike into <out_dir>/results; side runs (results/sensitivity) are left out
+  rs <- ruska_dirs(cube_dir)$results
+  if (dir.exists(rs)) {
+    rd <- ruska_dirs(out_dir)$results
+    dir.create(rd, recursive = TRUE, showWarnings = FALSE)
+    for (f in list.files(rs, pattern = "\\.tif$")) {
+      r <- rast(file.path(rs, f))
+      dt <- datatype(r)[1]
+      if (is.na(dt) || !nzchar(dt)) dt <- "FLT4S"
+      na <- ruska:::file_nodata(file.path(rs, f))
+      args <- list(crop(r, e, snap = "out"), file.path(rd, f), datatype = dt, gdal = c("COMPRESS=DEFLATE", "BIGTIFF=IF_SAFER"),
+                   overwrite = TRUE)
+      if (is.finite(na)) args$NAflag <- na
+      do.call(writeRaster, args)
+      Sys.setFileTime(file.path(rd, f), file.mtime(file.path(rs, f)))
+    }
+    ro <- list.files(rs, pattern = "\\.(rds|txt)$")
+    file.copy(file.path(rs, ro), rd, overwrite = TRUE, copy.date = TRUE)
+  }
   # the cube's description for its new extent
   meta$nrow <- nrow(rc); meta$ncol <- ncol(rc)
   meta$extent <- c(xmin = xmin(rc), xmax = xmax(rc), ymin = ymin(rc), ymax = ymax(rc))

@@ -109,8 +109,10 @@
 #'   are too few. In sampling replays on the Svalbard calendar (2-4 determined springs before the middle) the
 #'   landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak trend with it, while the
 #'   season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.
-#' @return Invisibly, the file names. Writes trend_<var>.tif (layers named by metric_trend,
-#'   metric_trend_se, typical_metric, and n_obs, n_years, first_year, last_year).
+#' @return Invisibly, the file names. Writes to the results folder ([ruska_dirs()]; with a `suffix` to
+#'   `results/sensitivity/`) trend_<var>.tif (layers named by metric_trend, metric_trend_se, typical_metric,
+#'   and n_obs, n_years, first_year, last_year) and trends.rds; without a suffix also the landscape trends
+#'   and their timing support to `summary/` (landscape_trends.csv, timing_support.csv).
 #' @export
 fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_trend = FALSE,
                        pilot_pixels = 2000, em_steps = 3, year_weight = TRUE, year_weight_cap = 4,
@@ -229,7 +231,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   subset <- !is.null(pixels)
   blocks <- if (subset) data.frame(row = pilot_rows(cube, pixels), nrows = 1L) else
     pm_blocks(cube, memmax, 520, 5000, ny, screen_args, max_cells)
-  files <- file.path(cube$dir, paste0("trend_", vars, suffix, ".tif"))
+  files <- unname(vapply(paste0("trend_", vars, suffix, ".tif"), function(n) out_path(cube, n, result_where(suffix)), ""))
   tmpl <- terra::rast(file.path(cube$dir, "baseline.tif"))[[1]]
   nc <- cube$meta$ncol
   if (subset) {
@@ -239,7 +241,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     outs <- lapply(files, function(f) {
       r <- terra::rast(tmpl, nlyrs = length(lnames))
       names(r) <- lnames
-      terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "INTERLEAVE=PIXEL"))
+      terra::writeStart(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = c(result_gdal(), "INTERLEAVE=PIXEL"))
       r
     })
     names(outs) <- vars
@@ -281,7 +283,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
       r <- terra::rast(tmpl, nlyrs = length(lnames))
       terra::values(r) <- acc[[v]]
       names(r) <- lnames
-      terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = "COMPRESS=DEFLATE")
+      terra::writeRaster(r, files[match(v, vars)], overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
     }
   } else for (v in vars) terra::writeStop(outs[[v]])
   land_tab <- landscape_trend_table(land_acc, amplitude = priors$amplitude)
@@ -308,7 +310,11 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
                sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,
-               created = Sys.time()), file.path(cube$dir, paste0("trends", suffix, ".rds")))
+               created = Sys.time()), out_path(cube, paste0("trends", suffix, ".rds"), result_where(suffix)))
+  if (!nzchar(suffix)) {
+    write_summary_csv(cube, land_tab, "landscape_trends.csv")
+    write_summary_csv(cube, timing_support_table(tsup), "timing_support.csv")
+  }
   message("Trends written: ", paste(basename(files), collapse = ", "))
   invisible(files)
 }
@@ -810,6 +816,14 @@ timing_support <- function(priors, inyr = NULL) {
   ok <- which(share >= 0.75)
   list(early = stats::setNames(e, c("spring", "autumn")), late = stats::setNames(l, c("spring", "autumn")),
        period = per, first_det = if (length(ok)) ys[min(ok)] else per[1])
+}
+
+# Internal: timing_support() as a table (summary/timing_support.csv)
+timing_support_table <- function(tsup) {
+  data.frame(phase = c("spring", "autumn"), period_start = tsup$period[1], period_end = tsup$period[2],
+             determined_first_half = unname(tsup$early[c("spring", "autumn")]),
+             determined_second_half = unname(tsup$late[c("spring", "autumn")]),
+             first_mostly_determined_year = tsup$first_det)
 }
 
 # Internal: determined early years behind each landscape metric (sampling replays on the Svalbard calendar,

@@ -1671,6 +1671,34 @@ not global linear coefficients. Long-term change is the priority; browning episo
   stacks + screen.tif / tblue.tif; only while snowman's imagery exists), "imagery" (snowman images with a classification;
   only while the cube's stacks exist, never together with "cube"), "predictors" (Landsat: only once terrain.tif exists).
   Results, baselines, priors, sensors, scene tables are never removed. Kilpisjarvi Landsat subset: cube 238 of 364 MB.
+- Output layout (2026-12-21; maintainer: all results in "results", key summary in "summary", keep the permanently
+  saved files manageable over hundreds of areas): per site `<base>/<site>/ruska/cube/` (working data: stacks,
+  screening, baselines, priors, sensor corrections, smoothing, pixel fits `fit_<v>.tif` / `pixelfit.rds`),
+  `ruska/results/` (products: metrics_, uncertainty_, support, drops, events, typical_features, colour, snow, sen_,
+  trend_<v>.tif + trends.rds, relchange_<v>.tif + relchange.rds, cluster.tif, class.tif, water.tif; side runs with
+  a suffix in `results/sensitivity/`) and `ruska/summary/` (CSV tables with a `site` column, site.json,
+  warnings.txt, `diagnostics/`, `figures/` (report plots), `provenance/` (scene tables, screening, clusters, priors,
+  sensor corrections as used, ~1 MB)). A cube folder `cube<tag>` gets `results<tag>` / `summary<tag>`; another name
+  gets results/ and summary/ inside it. R/paths.R: `ruska_dirs()`, `ruska_file()` (finds a file in results,
+  sensitivity, summary, then the cube folder: runs of earlier versions stay readable), internal `out_path()` (creates
+  the folder, removes an old copy of the same name from the cube folder), `write_summary_csv()`. R/summary.R:
+  `write_site_summary()` (by `site_report(summary = TRUE)`: site.csv / site.json, years, clusters, classes, shifts,
+  sensor_offsets (with prior version), sensor_sharpness, landscape_trends + timing_support from trends.rds, convergence,
+  haze, MODIS offsets), README.txt in results/ and summary/, `organise_outputs()` (moves an old run's outputs, splits
+  old relchange files), `collect_summaries(paths, tables)` (binds the CSVs of many sites). fit_trends() also writes
+  summary/landscape_trends.csv and timing_support.csv; relchange_diagnostics() its tables to summary/diagnostics.
+  relative_change() writes the per-year layers (`<year>_rel/_se/_n/_anom`) to `relchange_<v>_years.tif`: 88 % of the
+  file (Kilpisjarvi Landsat subset 12.9 of 14.7 MB per index), the period / change / break / episode layers stay in
+  relchange_<v>.tif. Result rasters DEFLATE + PREDICTOR=3 (~10 % smaller; ZSTD and band interleave no better).
+  screen_summary() caches its default result (screen_summary.rds, until the screening changes; it was most of
+  site_report()'s 9 min at Rastigaisa); summary/diagnostics/screening_by_month.csv. Bylot subset (1408 scenes): 422 MB in
+  all; "archive" keeps 104 MB, with "yearly" 31 MB. `clean_ruska()` parts now also "yearly" (relchange_*_years.tif), "workspace" (the whole cube folder; guarded:
+  site_report() summary written, no old outputs left in the cube folder, snowman imagery present, unless force;
+  provenance copied first) and "archive" (= workspace + sensitivity: results/ and summary/ remain); "sensitivity" =
+  results/sensitivity/ + priors_/sensors_<variant>.rds (+ old suffixed files in the cube folder); the
+  trend_sensitivity_*.csv tables stay (summary). Sizes, Kilpisjarvi Landsat subset (22 500 px, 1076 scenes): cube
+  folder ~255 MB (stacks and QA 220, screening 14, baselines 17), relchange 110 MB in 7 indices, trends 2 MB per
+  index; x20 at a 20 km site. Package workers load the installed ruska: reinstall before running.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
