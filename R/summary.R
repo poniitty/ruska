@@ -101,8 +101,9 @@ write_site_summary <- function(cube, rep) {
     tr <- readRDS(tf)
     if (!is.null(tr$landscape)) {
       lt <- tr$landscape
-      lt$period_start <- if (!is.null(tr$year_range)) tr$year_range[1] else NA
-      lt$period_end <- if (!is.null(tr$year_range)) tr$year_range[2] else NA
+      per <- trend_period_of(tr)
+      lt$period_start <- per[1]
+      lt$period_end <- per[2]
       write_summary_csv(cube, lt, "landscape_trends.csv")
     }
     if (!is.null(tr$timing_support)) write_summary_csv(cube, timing_support_table(tr$timing_support), "timing_support.csv")

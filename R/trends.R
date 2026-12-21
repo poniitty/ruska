@@ -297,8 +297,11 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   tsup <- timing_support(priors, inyr)
   if (!is.null(land_tab)) {
     land_tab <- add_timing_support(land_tab, tsup, min_early_years)
-    message("Landscape trends (mean over pixels; SE with the shared errors: cluster years, landscape prior, ",
-            "sensor offsets):")
+    # the season-years the trends describe: every table of trends says its period
+    land_tab$period_start <- tsup$period[1]
+    land_tab$period_end <- tsup$period[2]
+    message("Landscape trends ", tsup$period[1], "-", tsup$period[2], " per decade (mean over pixels; SE with the shared ",
+            "errors: cluster years, landscape prior, sensor offsets):")
     show <- land_tab[land_tab$metric %in% c("mean", "peak", "amplitude_rel", "spring_shift", "autumn_shift"), ]
     for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px%s",
       show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i],
@@ -313,7 +316,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                     tsup$early[1], tsup$early[2], paste(tsup$period, collapse = "-"), tsup$first_det, tsup$period[2]),
             call. = FALSE)
   saveRDS(list(t0 = t0, prior_sd = prior_sd, prior_mean = trend$mean0, em = em, cluster_trend = cluster_trend,
-               landscape = land_tab, timing_support = tsup,
+               landscape = land_tab, timing_support = tsup, period = tsup$period,
                lambda = lambda, mu = mu, cluster = ctr, vars = vars, year_range = year_range,
                sensors_used = sensors, weak_mode = weak_mode, min_rel_amp = min_rel_amp,
                sensors = sensor_table(cube), rows = if (subset) blocks$row else NULL, priors_file = priors_file,

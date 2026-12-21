@@ -165,7 +165,8 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
     res <- landscape_select(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block, max_vif)
     perm <- perm_skill(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block,
                        n_perm, seed)
-    res$table <- cbind(response = resp, res$table, n_years = sum(keep),
+    res$table <- cbind(response = resp, period_start = min(years[keep]), period_end = max(years[keep]),
+                       res$table, n_years = sum(keep),
                        perm_p = (1 + sum(perm >= max(res$skill))) / (1 + length(perm)))
     landscape[[resp]] <- res
     cv_store[[resp]] <- data.frame(year = years, y = y_land, share = share, used = keep, Xl)
@@ -253,6 +254,9 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
   terra::writeRaster(R, out_path(cube, paste0("climate_", var, suffix, ".tif"), rf), overwrite = TRUE,
                      gdal = result_gdal())
   terms_tab <- do.call(rbind, terms_tab); pix <- do.call(rbind, pix)
+  # the season-years the pixel models could use (each pixel: its own years with data within them)
+  terms_tab <- cbind(terms_tab[, 1, drop = FALSE], period_start = min(years), period_end = max(years), terms_tab[, -1, drop = FALSE])
+  pix <- cbind(pix[, 1, drop = FALSE], period_start = min(years), period_end = max(years), pix[, -1, drop = FALSE])
   write_summary_csv(cube, land_tab, paste0("climate_landscape_", var, suffix, ".csv"))
   write_summary_csv(cube, terms_tab, paste0("climate_terms_", var, suffix, ".csv"))
   write_summary_csv(cube, pix, paste0("climate_pixels_", var, suffix, ".csv"))

@@ -157,6 +157,8 @@ recovery <- function(cube, var = "ndvi", pre_years = 5, min_post = 3, max_years 
                rec_1_2 = med(d$rec_1_2), rec_4_6 = med(d$rec_4_6), rec_9_11 = med(d$rec_9_11),
                rec_14_16 = med(d$rec_14_16))))
   sm <- sm[order(sm$event_start, sm$cluster), ]
+  # the record the recovery is followed in (later horizons are missing where it ends)
+  sm <- cbind(sm[, 1, drop = FALSE], period_start = min(years), period_end = max(years), sm[, -1, drop = FALSE])
   write_summary_csv(cube, sm, paste0("recovery_", var, suffix, ".csv"))
   invisible(out)
 }

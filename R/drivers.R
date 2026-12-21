@@ -19,6 +19,7 @@ analysis_metrics <- function(response = c("trend", "typical", "relchange", "sen"
 analysis_responses <- function(cube, response = "trend", vars = "ndvi", metrics = NULL) {
   if (is.null(metrics)) metrics <- analysis_metrics(response)
   vals <- list(); ses <- list(); nm <- character(0); units <- character(0)
+  per <- response_period(cube, response)
   for (v in vars) {
     f <- switch(response, trend = paste0("trend_", v, ".tif"), relchange = paste0("relchange_", v, ".tif"),
                 sen = paste0("sen_", v, ".tif"),
@@ -51,7 +52,35 @@ analysis_responses <- function(cube, response = "trend", vars = "ndvi", metrics 
   }
   if (!length(nm)) stop("No ", response, " layers found for ", paste(vars, collapse = ", "), ": run the step that makes them",
                         call. = FALSE)
-  list(names = nm, values = vals, se = ses, units = units, response = response)
+  list(names = nm, values = vals, se = ses, units = units, response = response, period = per)
+}
+
+# Internal: the season-years a trend run describes (trends.rds `period`, else its year_range, else the season
+# axis of its priors)
+trend_period_of <- function(tr, cube = NULL) {
+  if (length(tr$period) == 2) return(as.integer(tr$period))
+  if (length(tr$year_range) == 2) return(as.integer(tr$year_range))
+  if (!is.null(cube)) {
+    pf <- ruska_file(cube, "priors.rds")
+    if (file.exists(pf)) return(as.integer(range(readRDS(pf)$axis$years)))
+  }
+  c(NA_integer_, NA_integer_)
+}
+
+# Internal: the season-years behind a response of greening_drivers() / treeline_greening(): trends and relative
+# change from their own runs, Sen slopes and typical values from the season-years of the pixel fits
+response_period <- function(cube, response = "trend") {
+  if (response %in% c("trend", "typical")) {
+    tf <- ruska_file(cube, "trends.rds")
+    if (file.exists(tf)) return(trend_period_of(readRDS(tf), cube))
+  }
+  if (response == "relchange") {
+    rf <- ruska_file(cube, "relchange.rds")
+    if (file.exists(rf)) return(as.integer(range(readRDS(rf)$years)))
+  }
+  pf <- ruska_file(cube, "priors.rds")
+  if (file.exists(pf)) return(as.integer(range(readRDS(pf)$axis$years)))
+  c(NA_integer_, NA_integer_)
 }
 
 # Internal: units of a response, for tables and figures
@@ -263,7 +292,8 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     imp <- imp[order(-imp$unique_dev), ]
     # spatial block cross-validation
     cv <- block_cv(D, terms, labels, spatial, folds, fit_w, k_spatial)
-    fit_row <- data.frame(response = rn, response_type = response, units = resp$units[j], n = nrow(D), k_spatial = if (spatial) k_spatial else NA,
+    fit_row <- data.frame(response = rn, response_type = response, period_start = resp$period[1],
+                          period_end = resp$period[2], units = resp$units[j], n = nrow(D), k_spatial = if (spatial) k_spatial else NA,
                           n_available = sum(ok), n_blocks = length(unique(D$block)), dev_expl = dev_full, r2_adj = sm$r.sq, cv_r2 = cv["full"],
                           cv_r2_no_location = cv["no_location"], cv_r2_location_only = cv["location_only"],
                           weighted = has_se, tau = sqrt(tau2), mean_se = if (has_se) mean(D$se) else NA,
@@ -276,8 +306,8 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     if (!is.null(mg)) shapes <- rbind(shapes, cbind(response = rn, kind = "marginal", mg))
     out_fit[[rn]] <- fit_row; out_imp[[rn]] <- imp; out_sh[[rn]] <- shapes; models[[rn]] <- m
     top <- head(imp$term[imp$term != "location"], 3)
-    message(sprintf("%s: n %d, deviance explained %.2f, block-CV R2 %.2f (without location %.2f); strongest: %s",
-                    rn, nrow(D), dev_full, cv["full"], cv["no_location"], paste(top, collapse = ", ")))
+    message(sprintf("%s (%d-%d): n %d, deviance explained %.2f, block-CV R2 %.2f (without location %.2f); strongest: %s",
+                    rn, resp$period[1], resp$period[2], nrow(D), dev_full, cv["full"], cv["no_location"], paste(top, collapse = ", ")))
   }
   fit <- do.call(rbind, out_fit); imp <- do.call(rbind, out_imp); sh <- do.call(rbind, out_sh)
   scr <- do.call(rbind, out_scr)
@@ -622,8 +652,8 @@ drivers_plot <- function(cube, sh, imp, fit, response) {
       graphics::abline(h = 0, col = "grey60")
     }
     fr <- fit[fit$response == rn, ]
-    graphics::mtext(sprintf("%s %s: deviance explained %.2f, block-CV R2 %.2f (%s)", rn, response, fr$dev_expl, fr$cv_r2,
-                            fr$units), outer = TRUE, cex = 0.85)
+    graphics::mtext(sprintf("%s %s %d-%d: deviance explained %.2f, block-CV R2 %.2f (%s)", rn, response, fr$period_start,
+                            fr$period_end, fr$dev_expl, fr$cv_r2, fr$units), outer = TRUE, cex = 0.85)
     graphics::mtext(paste("blue: partial effect (other predictors held fixed); grey circles: raw weighted means",
                           "(bins of the predictor; land cover against the reference class)"),
                     side = 1, outer = TRUE, cex = 0.6, line = -0.4, col = "grey30")
