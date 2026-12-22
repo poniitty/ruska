@@ -74,3 +74,6 @@ fit_pixels(cube)                          # or fit_trends() for Landsat
 site_report(cube)                         # summary/, figures/, warnings
 }
 }
+\seealso{
+\code{\link[=report_results]{report_results()}} for one readable report of the kinos and ruska results of a site.
+}

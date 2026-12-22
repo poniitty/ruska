@@ -1911,6 +1911,16 @@ not global linear coefficients. Long-term change is the priority; browning episo
   per decade, SEs that leave out shared errors), a question-to-file guide, reading examples and interpretation
   pitfalls. Layer names checked against real runs (synthetic full-script run, test outputs, Alps / Kilpisjarvi
   Sentinel-2 colour metrics); update it with any change of layer or column names.
+- Results report (maintainer's PRs #81-83, documented 2026-12-22): `report_results(site)` (R/reportresults.R) reads the
+  kinos and ruska result tables and maps of one site (`<site>/kinos/`, `<site>/ruska/summary|results/`, optional
+  `<site>/pipeline/timing.csv` and `versions.txt`, or a gathered folder with raster previews in `pipeline/preview/`)
+  and writes `<site>/report/report.md`, `report.html` (self-contained, base64 figures) and `figures/`: headlines,
+  quality flags (OK / CHECK / PROBLEM / info, thresholds in rr_flags_ruska() / rr_flags_kinos()), site and data, snow
+  and its drivers (kinos), greenness trends and eras, browning and recovery, treeline and drivers, weather and the
+  greenness trend, appendix, "Not available". Nothing recomputed; missing files skip a section, errors are noted.
+  Returns the path with attributes html, flags, missing. Documented in README (Weather, recovery and the results
+  report) and OUTPUTS.md 11.6; run_full_site.R copies timing.csv and writes versions.txt to `<site>/pipeline/` and
+  runs it last (plus a fit_era_trends() step, `run_eras`).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

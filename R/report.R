@@ -45,6 +45,7 @@
 #' fit_pixels(cube)                          # or fit_trends() for Landsat
 #' site_report(cube)                         # summary/, figures/, warnings
 #' }
+#' @seealso [report_results()] for one readable report of the kinos and ruska results of a site.
 #' @export
 site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", screening = TRUE,
                         min_support = 5, sample = 1e5, haze = TRUE, summary = TRUE) {

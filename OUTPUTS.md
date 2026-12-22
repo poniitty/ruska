@@ -37,6 +37,9 @@ Each site gets three folders under `<base_dir>/<site>/ruska/`:
 | `results/sensitivity/` | Side runs with a suffix in the name (e.g. `_y99`, `_era_OLI`) | Optional |
 | `summary/` | Small tables (CSV) with a `site` column, `site.json`, `warnings.txt`, `figures/`, `diagnostics/`, `provenance/` | Yes |
 
+`report_results()` writes a combined kinos and ruska report one level up, in `<base_dir>/<site>/report/`
+(see [11.6](#116-the-results-report-report_results)).
+
 A cube folder named `cube<tag>` writes to `results<tag>/` and `summary<tag>/`. Every folder has a
 `README.txt` that lists its files.
 
@@ -137,6 +140,7 @@ is not blurred by early and late years). In trend files it is the typical year a
 | How intense and how red or yellow was the autumn? (Sentinel-2) | `metrics_psri.tif`, `metrics_mari.tif`, `colour.tif`, `summary/colour_summary.csv` |
 | Does greening differ across the treeline? | `summary/treeline_tests_*.csv`, `treeline_profile_*.csv` |
 | What explains where greening happens? | `summary/drivers/drivers_*` |
+| What did the whole site show, in one document? | `<site>/report/report.html` (`report_results()`) |
 | Can the results of a year or period be trusted? | `support.tif`, `uncertainty_<index>.tif`, `summary/years.csv`, `summary/warnings.txt`, `summary/timing_support.csv` |
 
 ---
@@ -807,6 +811,68 @@ says where `k` came from.
   `determined`.
 - `warnings.txt`: the report's plain-language warnings. **Read it first** for every new site.
 - `README.txt`: the file list.
+
+### 11.6 The results report (`report_results()`)
+
+`report_results(<base_dir>/<site>)` reads the result tables and maps of kinos and ruska for one site and
+writes `<site>/report/`:
+
+| File | Contents |
+|---|---|
+| `report.md` | The report in markdown |
+| `report.html` | The same as one self-contained page with the figures embedded (share it alone, print it to PDF from a browser) |
+| `figures/*.png` | Its figures: maps aggregated to about 240 px across, time series, and copies of the figures ruska and kinos made |
+
+Sections, in order:
+
+1. Headlines (snow, greenness, weather, browning).
+2. Quality at a glance.
+3. Site and data.
+4. Snow, and what drives the snow change (kinos).
+5. Greenness trends and their sensor eras.
+6. Browning and recovery.
+7. Treeline and where greening happens.
+8. Weather and the greenness trend.
+9. Appendix (sensor offsets, warnings in full, run times, versions).
+10. "Not available": the parts left out and the files they needed.
+
+A section is skipped when its files are missing, and noted when it fails, so the report works for kinos
+alone, ruska alone and partial runs. Nothing is recomputed: every number is from a result table, with its
+period. The greenness sections use one index (`var`, default NDVI).
+
+**Quality flags.** Each check has the status OK (within the usual range), CHECK (read the note before
+relying on the related results), PROBLEM (do not use the related results as they are) or info. The
+ruska checks are:
+
+| Check | Status rule (from) |
+|---|---|
+| Scenes flagged as a whole | CHECK at >= 15 %, PROBLEM at >= 30 % (`site.csv`) |
+| Scenes rejected by the geometry check | CHECK at >= 15 %, PROBLEM at >= 30 % (`provenance/geometry.csv`) |
+| Landscape timing model converged | CHECK if the cluster priors did not converge (`site.csv`) |
+| Season-years with few observations | CHECK at >= 20 %, PROBLEM at >= 60 % of the years (`years.csv`) |
+| Yearly timing shifts determined | CHECK at >= 25 % undetermined, PROBLEM at >= 50 % (`years.csv`) |
+| Timing trends supported by early years | CHECK if any metric of the index is not `reliable` in `landscape_trends.csv` (fewer than 5 determined early years); notes the first mostly determined spring (`timing_support.csv`) |
+| Sensor offsets | CHECK if an offset comes from the global prior only, or the site's pairs differ from the prior by |z| > 2.5 (`sensor_offsets.csv`) |
+| Harmonisation diagnostics | CHECK if `trend_diagnostics()` raised flags |
+| Possible haze episodes | CHECK if `scene_check()` found any (`diagnostics/haze_episodes.csv`) |
+| Warnings of the site report | CHECK if `warnings.txt` has any |
+
+Scene, pixel-date and mask shares are given as info. The kinos checks are the share of the landscape
+mapped, the out-of-fold skill of the daily snow model (also its worst fold), the melt-out timing check,
+the annual maps against the pixel trends, the sensor corrections of the snow maps, and the treeline.
+
+The function returns the path of `report.md`, with the attributes `html` (path), `flags` (the table
+above as a data frame) and `missing` (the parts left out).
+
+Files read (all optional): from ruska `summary/site.csv`, `years.csv`, `landscape_trends.csv`,
+`timing_support.csv`, `era_trends.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `warnings.txt`,
+`drop_area_relchange_<var>.csv`, `recovery_<var>.csv`, `treeline_tests_trend.csv`,
+`drivers/drivers_trend_*.csv`, `climate_landscape_<var>.csv`, `diagnostics/` (convergence, haze,
+relative change, trend diagnostics), `provenance/geometry.csv`, and the result rasters for the maps;
+from kinos `summary/key_numbers.csv`, `results/landscape_trends.csv`, its map, driver and diagnostic
+tables. Run times and versions come from `<site>/pipeline/timing.csv` and `<site>/pipeline/versions.txt`
+when they exist (`inst/scripts/run_full_site.R` writes them). A folder gathered for sharing can hold
+large rasters as small previews in `pipeline/preview/`, named by their path with `/` replaced by `__`.
 
 ---
 
