@@ -96,3 +96,14 @@ test_that("find_treeline() reports a missing treeline without failing", {
   expect_false(as.logical(utils::read.csv(f)$detected[1]))
   expect_null(suppressMessages(treeline_greening(cb)))
 })
+
+test_that("treeline zones stay in order for wide transitions", {
+  for (W in c(0, 100, 300, 350, 400, 600)) {
+    zr <- ruska:::treeline_range(W, c(-300, 400), 150)
+    edges <- c(zr[1], -W / 2 - 150, -W / 2, W / 2, W / 2 + 150, zr[2])
+    expect_false(is.unsorted(edges))
+    expect_gte(edges[2] - edges[1], 100)
+    expect_gte(edges[6] - edges[5], 100)
+  }
+  expect_equal(ruska:::treeline_range(100, c(-300, 400), 150), c(-300, 400))
+})

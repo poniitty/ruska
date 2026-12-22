@@ -91,12 +91,13 @@ recovery <- function(cube, var = "ndvi", pre_years = 5, min_post = 3, max_years 
       if (sum(okp) < 2) next
       wp <- 1 / pmax(ps[okp], 1e-4)^2
       pre <- sum(wp * pv[okp]) / sum(wp)
+      # trough: the lowest observed year of the run (drops judged with neighbours in Landsat 7 scan-line gaps
+      # can have no position of their own in any year of the run: no event to follow then)
       tr <- r[which.min(P[i, r])]
-      if (!is.finite(P[i, tr])) next
+      if (!length(tr) || !is.finite(P[i, tr])) next
       drop <- unname(pre - P[i, tr])
       if (drop <= 0) next
-      post <- (tr + 1):min(length(years), tr + max_years)
-      post <- post[post <= length(years)]
+      post <- if (tr < length(years)) (tr + 1):min(length(years), tr + max_years) else integer(0)
       k <- post - tr
       y <- P[i, post]; s <- S[i, post]
       ok <- is.finite(y) & is.finite(s)
@@ -115,12 +116,12 @@ recovery <- function(cube, var = "ndvi", pre_years = 5, min_post = 3, max_years 
           g <- 1 - exp(-k / tau)
           A <- sum(w * g * y) / sum(w * g^2)
           sse <- sum(w * (y - A * g)^2)
-          if (sse < best[1]) best <- c(sse, A, tau)
+          if (is.finite(sse) && sse < best[1]) best <- c(sse, A, tau)
         }
         A <- best[2]; tau <- best[3]
         comp <- A / drop
         rec5 <- comp * (1 - exp(-5 / tau))
-        y80 <- if (comp > 0.8) -tau * log(1 - 0.8 / comp) else NA
+        y80 <- if (is.finite(comp) && comp > 0.8) -tau * log(1 - 0.8 / comp) else NA
         res <- c(tau = tau, completeness = comp, recovered_5 = rec5, years_to_80 = y80)
       }
       rows[[length(rows) + 1]] <- data.frame(cell = ev_cells[i], cluster = cl[ev_cells[i]],

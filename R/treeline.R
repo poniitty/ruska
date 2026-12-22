@@ -192,7 +192,8 @@ treeline_kinos_columns <- function(p, site_dir) {
 #'   (relative_change(): total change) or `"sen"` (sen_trends()).
 #' @param vars Indices.
 #' @param metrics Metrics (default: those of [analysis_metrics()] present).
-#' @param band_m,range_m Bands of elevation above the line (m) and the range used.
+#' @param band_m,range_m Bands of elevation above the line (m) and the range used; widened where the
+#'   transition is so wide that the far zones would have less than 100 m (W / 2 + `near_m` + 100).
 #' @param near_m Width of the near zones (m).
 #' @param block_m,n_boot Bootstrap blocks (m) and replicates.
 #' @param min_px Bands with fewer pixels are left out of the peak search.
@@ -225,6 +226,11 @@ treeline_greening <- function(cube, response = c("trend", "typical", "relchange"
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
   xy <- terra::xyFromCell(tmpl, seq_len(terra::ncell(tmpl)))
   blk <- paste(floor(xy[, 1] / block_m), floor(xy[, 2] / block_m))
+  # a wide transition (W / 2 + near_m beyond range_m: alpine lines up to 400 m wide) widens the range, so that the
+  # zone edges stay in order and the far zones keep at least `far_min_m` of their own
+  zr <- treeline_range(W, range_m, near_m)
+  if (any(zr != range_m)) message(sprintf("Treeline transition %.0f m wide: range widened to %.0f..%.0f m", W, zr[1], zr[2]))
+  range_m <- zr
   edges <- c(range_m[1], -W / 2 - near_m, -W / 2, W / 2, W / 2 + near_m, range_m[2])
   zones <- c("far_below", "near_below", "ecotone", "near_above", "far_above")
   set.seed(1)
@@ -364,4 +370,10 @@ treeline_plot <- function(cube, prof, tests, par, response, edges) {
     graphics::box()
   }
   invisible(f)
+}
+
+# Internal: range of heights around the treeline (m) wide enough for the five zones of treeline_greening():
+# each far zone keeps at least far_min_m beyond the near zones (default range_m -300..400 m)
+treeline_range <- function(W, range_m, near_m, far_min_m = 100) {
+  c(min(range_m[1], -W / 2 - near_m - far_min_m), max(range_m[2], W / 2 + near_m + far_min_m))
 }

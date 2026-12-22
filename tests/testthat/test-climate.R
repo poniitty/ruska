@@ -95,4 +95,14 @@ test_that("climate_response() and recovery() run on a synthetic site with kinos 
   expect_gt(md(e$rec_9_11), 0.4)
   expect_lt(md(e$completeness), 1)
   expect_true(file.exists(ruska_file(cube, "recovery_ndvi.tif")))
+  # drops judged with neighbours only (scan-line gaps) have no own position in the drop year: skipped, no error
+  yf <- ruska_file(cube, "relchange_ndvi_years.tif")
+  ry <- terra::rast(yf); vals <- terra::values(ry)
+  vals[ev[1:5], c("2008_rel", "2008_anom")] <- NA
+  tmp <- tempfile(fileext = ".tif")
+  terra::writeRaster(terra::rast(ry, vals = vals), tmp)
+  file.copy(tmp, yf, overwrite = TRUE)
+  rec2 <- suppressMessages(recovery(cube))
+  expect_false(any(rec2$cell %in% ev[1:5] & rec2$event_start == 2008))
+  expect_gt(nrow(rec2), 10)
 })
