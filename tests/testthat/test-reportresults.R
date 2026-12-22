@@ -24,3 +24,21 @@ test_that("report_results() plans the report from the files that exist", {
   expect_true(any(attr(res2, "flags")$area == "Greenness (ruska)"))
   expect_error(report_results(file.path(tempdir(), "nothing_here")), "Neither")
 })
+
+test_that("report_results() writes a self-contained html file", {
+  d <- file.path(tempdir(), "rr_site2")
+  unlink(d, recursive = TRUE)
+  dir.create(file.path(d, "kinos", "summary"), recursive = TRUE)
+  utils::write.csv(data.frame(section = "site", metric = c("n_scenes", "skill_oof"), value = c(10, 0.5), unit = "",
+                              series = "", first = NA, last = NA, description = ""),
+                   file.path(d, "kinos", "summary", "key_numbers.csv"), row.names = FALSE)
+  res <- report_results(d, out_dir = file.path(tempdir(), "rr_out2"), quiet = TRUE)
+  h <- attr(res, "html")
+  expect_true(file.exists(h))
+  x <- paste(readLines(h), collapse = "\n")
+  expect_match(x, "<table>")
+  expect_false(grepl("src='figures/", x, fixed = TRUE))
+  f <- tempfile(fileext = ".png"); grDevices::png(f, 20, 20); graphics::plot(1); grDevices::dev.off()
+  ref <- gsub("\n", "", system2("base64", f, stdout = TRUE))
+  if (nzchar(Sys.which("base64"))) expect_identical(ruska:::rr_b64(f), paste(ref, collapse = ""))
+})

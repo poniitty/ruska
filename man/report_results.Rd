@@ -13,6 +13,7 @@ report_results(
   figures = TRUE,
   maps = TRUE,
   map_px = 240,
+  html = TRUE,
   quiet = FALSE
 )
 }
@@ -34,10 +35,14 @@ cube, its folder or the \verb{kinos/} or \verb{ruska/} folder of the site also w
 
 \item{map_px}{Longest side of the maps in pixels (rasters are aggregated to this; default 240).}
 
+\item{html}{Also write a single self-contained html file next to the markdown (default TRUE): the
+figures are embedded in the page, so it can be emailed or shared on its own, and printed to PDF
+from a browser.}
+
 \item{quiet}{Do not print progress messages.}
 }
 \value{
-The path of the report (invisibly), with attributes \code{flags} (the quality flags as a data
+The path of the markdown report (invisibly), with attributes \code{html} (the html file or NULL), \code{flags} (the quality flags as a data
 frame) and \code{missing} (the sections that were left out and the files they needed).
 }
 \description{
