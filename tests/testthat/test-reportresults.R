@@ -38,7 +38,7 @@ test_that("report_results() writes a self-contained html file", {
   x <- paste(readLines(h), collapse = "\n")
   expect_match(x, "<table>")
   expect_false(grepl("src='figures/", x, fixed = TRUE))
-  f <- tempfile(fileext = ".png"); grDevices::png(f, 20, 20); graphics::plot(1); grDevices::dev.off()
+  f <- tempfile(fileext = ".png"); grDevices::png(f, 200, 200); graphics::plot(1); grDevices::dev.off()
   ref <- gsub("\n", "", system2("base64", f, stdout = TRUE))
   if (nzchar(Sys.which("base64"))) expect_identical(ruska:::rr_b64(f), paste(ref, collapse = ""))
 })
