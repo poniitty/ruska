@@ -28,7 +28,8 @@ treeline_greening(
 
 \item{metrics}{Metrics (default: those of \code{\link[=analysis_metrics]{analysis_metrics()}} present).}
 
-\item{band_m, range_m}{Bands of elevation above the line (m) and the range used.}
+\item{band_m, range_m}{Bands of elevation above the line (m) and the range used; widened where the
+transition is so wide that the far zones would have less than 100 m (W / 2 + \code{near_m} + 100).}
 
 \item{near_m}{Width of the near zones (m).}
 

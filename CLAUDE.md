@@ -1899,6 +1899,13 @@ not global linear coefficients. Long-term change is the priority; browning episo
   20 % of pixels). `era_trend_maps()` (called by `fit_era_trends(maps = TRUE)`): results/trend_<var>_eras.tif with
   `<era>_<metric>_trend`, `_trend_se` (mean, integral, peak) and `<era>_first_year` / `_last_year`, and
   summary/era_trends.csv (landscape trends per era with periods); each era is one fit_trends() run.
+- Two crashes on the maintainer's sites (2026-12-22): (1) treeline_greening() at an Alpine site: "'vec' must be sorted"
+  in findInterval(): with a transition wider than 300 m (W / 2 + near_m > -range_m[1]; find_treeline() allows up to
+  400 m) the zone edges were out of order. `treeline_range()` widens range_m so each far zone keeps >= 100 m (message);
+  test in test-analyses.R. (2) recovery() in northern Norway: "argument is of length zero": a drop run whose years had no
+  own relative position (pixels judged with their neighbours in Landsat 7 scan-line gaps, annual_drops(spatial = TRUE))
+  gave which.min() of all-NA = integer(0); such runs are skipped. Also a trough in the last year no longer makes a
+  backwards post-period, and NA fits no longer reach if(). Test in test-climate.R.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
