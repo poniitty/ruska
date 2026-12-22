@@ -643,7 +643,8 @@ rr_sec_snow <- function(cx) {
   rr_h3(cx, "Landscape trends")
   rr_p(cx, "Snow of the whole landscape per hydrological year. `recon` is reconstructed from the satellite scenes (",
        min(sel$first[sel$series == "recon"]), "-", max(sel$last[sel$series == "recon"]),
-       "); `model` is the daily model run over the longer weather record. Trends are per decade; in the Sen column the Theil-Sen slope, a check that does not depend on single years.")
+       "); `model` is the daily model run over the longer weather record; `combined` joins the two.")
+  rr_p(cx, "Trends are per decade. The Sen column is the Theil-Sen slope, a check that does not depend on single years.")
   rr_tab(cx, data.frame(Metric = lab[sel$metric], Series = sel$series, Years = paste0(sel$first, "-", sel$last),
                         Mean = sel$mean, `Trend / decade` = sel$trend_per_decade, SE = sel$se, `Sen / decade` = sel$sen_per_decade,
                         `Mann-Kendall z` = sel$mk_z, Unit = sel$unit, check.names = FALSE), 3)
@@ -775,7 +776,7 @@ rr_sec_snow_drivers <- function(cx) {
   if (length(at)) {
     a <- utils::read.csv(at[1], check.names = FALSE); w <- a$design_w
     wm <- function(x) stats::weighted.mean(x, w, na.rm = TRUE)
-    rr_p(cx, "Attribution (", sub("_", "-", sub("^attribution_|\\.csv$", "", basename(at[1]))), ", daily model, per decade): melt-out trend ", rr_fmt(wm(a$sdd_actual), 2),
+    rr_p(cx, "Attribution (", sub("_", "-", gsub("^attribution_|\\.csv$", "", basename(at[1]))), ", daily model, per decade): melt-out trend ", rr_fmt(wm(a$sdd_actual), 2),
          " days of which ", rr_fmt(wm(a$sdd_due_T), 2), " due to temperature and ", rr_fmt(wm(a$sdd_due_P), 2), " due to precipitation.")
   }
 }
@@ -942,7 +943,7 @@ rr_sec_treeline <- function(cx) {
       if (length(rows)) rr_tab(cx, do.call(rbind, rows), 2, "Strongest factors (deviance explained by the factor alone, beyond the others)")
     }
     for (r in c(paste0("drivers_trend_", cx$var, "_mean.png"), paste0("drivers_trend_", cx$var, "_spring_shift.png")))
-      rr_copyfig(cx, file.path("ruska/summary/figures", r), paste("Partial effects of the factors on the pixel trends:", sub("^drivers_trend_|\\.png$", "", r)))
+      rr_copyfig(cx, file.path("ruska/summary/figures", r), paste0("Partial effects of the factors on the pixel trend of ", gsub("_", " ", gsub("^drivers_trend_|\\.png$", "", r)), "."))
   }
 }
 
@@ -1019,7 +1020,7 @@ rr_sec_appendix <- function(cx) {
   ts <- rr_csv(cx, "ruska/summary/timing_support.csv")
   if (!is.null(ts)) rr_tab(cx, data.frame(Phase = ts$phase, Period = paste0(ts$period_start, "-", ts$period_end),
                                           `Years determined, first half` = ts$determined_first_half, `Years determined, second half` = ts$determined_second_half,
-                                          `First year with most determined` = ts$first_mostly_determined_year, check.names = FALSE), 3, "Timing support")
+                                          `First year with most determined` = as.character(ts$first_mostly_determined_year), check.names = FALSE), 3, "Timing support")
   cv <- rr_csv(cx, "ruska/summary/diagnostics/convergence.csv")
   if (!is.null(cv) && nrow(cv)) {
     l <- cv[nrow(cv), ]
