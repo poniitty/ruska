@@ -9,6 +9,8 @@ site_predictors(
   hill_m = 300,
   tpi_m = c(150, 1000),
   share_m = 300,
+  belt_m = 200,
+  belt_dz = 50,
   force = FALSE
 )
 }
@@ -16,6 +18,9 @@ site_predictors(
 \item{cube}{A cube (or its directory).}
 
 \item{hill_m, tpi_m, share_m}{Scales (m): hillside aspect, topographic position (two scales), tree share.}
+
+\item{belt_m, belt_dz}{Treeline belt: horizontal distance to the line (m) and vertical distance to its
+elevation (m) at most.}
 
 \item{force}{Build again even if \code{results/predictors.tif} is newer than its sources.}
 }
@@ -49,8 +54,10 @@ maps, \code{snow_sdd} (mean melt-out day of the year). kinos leaves out forests 
 so their snow values and kinos' SCD trend are filled from a regression on elevation, solar radiation
 and topographic position plus the residuals of the nearby open ground (\code{snow_imputed} = 1 where filled):
 the snow such a pixel would have without its canopy, not a measurement under it;
-\item \code{dz_treeline} (m above the elevational treeline) and \code{treeline_dist} (log10 of its absolute value
-plus 1 m: 0 at the line, 1 at 10 m, 2 at 100 m) where \code{\link[=find_treeline]{find_treeline()}} found one.
+\item \code{dz_treeline} (m above the elevational treeline) and \code{treeline_belt} (1 within \code{belt_m} horizontally of
+the line and within \code{belt_dz} vertically of it, else 0) where \code{\link[=find_treeline]{find_treeline()}} found one. The line is
+where \code{dz_treeline} changes sign between neighbouring pixels; a site without it (forest only below the
+window, or no forest) has no belt.
 }
 }
 \examples{

@@ -102,7 +102,14 @@ response_units <- function(v, m, response) {
 #' them already describe are left out first ([screen_predictors()]), so that every effect in the model can
 #' be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 #'
-#' `y = intercept + landcover + s(x1) + ... + s(xp) [+ s(easting, northing)] + e`
+#' `y = intercept + landcover [+ treeline_belt] + s(x1) + ... + s(xp) [+ s(easting, northing)] + e`
+#'
+#' The treeline belt (`treeline_belt` of [site_predictors()]: within 200 m horizontally and 50 m vertically of
+#' the line) is a 0 / 1 term beside the smooth of elevation: its coefficient is how much greening in the belt
+#' differs from what elevation (and the other predictors) give there. It is kept out of the screening (on a
+#' small site with a flat line it is nearly an elevation band, so the screening would drop it; judge it by its
+#' standard error and its concurvity instead) and left out where the sample has fewer than `min_belt` belt
+#' pixels (no treeline in the window, or forest only below it).
 #'
 #' on a random sample of `n` pixels. Uncertainty: each pixel is weighted by its precision, 1 / (SE^2 +
 #' tau^2), with tau^2 the spread of the true values around the model (estimated from the residuals) and
@@ -129,12 +136,12 @@ response_units <- function(v, m, response) {
 #' response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 #' others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
 #'
-#' @param cube A cube (or its directory) after the step that made the responses ([fit_trends()], [fit_pixels()], [sen_trends()] or [relative_change()]). [site_predictors()] runs when its file is missing or stale; run [find_treeline()] first to have `treeline_dist`.
+#' @param cube A cube (or its directory) after the step that made the responses ([fit_trends()], [fit_pixels()], [sen_trends()] or [relative_change()]). [site_predictors()] runs when its file is missing or stale; run [find_treeline()] first to have the treeline belt.
 #' @param response `"trend"` (default), `"typical"`, `"relchange"` or `"sen"`.
 #' @param vars Indices (e.g. `c("ndvi", "nirv")`).
 #' @param metrics Metrics (default [analysis_metrics()]).
 #' @param predictors Predictor names in priority order (default [default_driver_predictors()]: one per aspect
-#'   of the environment, on the scale on which it is expected to act; `treeline_dist` where a treeline was
+#'   of the environment, on the scale on which it is expected to act; the treeline belt where a treeline was
 #'   found; for trend-type responses also the pixel's typical value of the same index and metric). Those that
 #'   the ones before them already describe are left out ([screen_predictors()]).
 #' @param extra Named list of extra predictor rasters (SpatRaster or file), resampled to the cube grid
@@ -149,6 +156,7 @@ response_units <- function(v, m, response) {
 #' @param block_m,folds Spatial block cross-validation.
 #' @param importance Refit without each term (unique importance) and with each term alone.
 #' @param min_share Land-cover classes with fewer pixels are pooled as "other".
+#' @param min_belt Fewest sampled pixels in the treeline belt (and outside it) for the belt term.
 #' @param plot Write the response shapes to `summary/figures/`.
 #' @param screen,max_r2_pair,max_r2 Leave out predictors that the ones before them already describe
 #'   ([screen_predictors()]; table `drivers_<response>_screening.csv`).
@@ -166,7 +174,7 @@ response_units <- function(v, m, response) {
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                              metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = FALSE,
                              k_spatial = NULL, block_m = 1000, folds = 5, importance = TRUE, min_share = 0.01,
-                             screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, plot = TRUE, seed = 1) {
+                             screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, min_belt = 50, plot = TRUE, seed = 1) {
   if (!requireNamespace("mgcv", quietly = TRUE)) stop("greening_drivers() needs the mgcv package", call. = FALSE)
   response <- match.arg(response)
   cube <- open_cube(cube)
@@ -190,11 +198,11 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
   }
   masked <- read_water_mask(cube, 1, cube$meta$nrow)
   if (is.null(masked)) masked <- rep(FALSE, nrow(P))
-  has_tl <- "treeline_dist" %in% names(P) && file.exists(ruska_file(cube, "treeline.csv")) &&
+  has_tl <- "treeline_belt" %in% names(P) && file.exists(ruska_file(cube, "treeline.csv")) &&
     isTRUE(as.logical(utils::read.csv(ruska_file(cube, "treeline.csv"))$detected[1]))
   if (is.null(predictors)) {
     predictors <- default_driver_predictors(trend = response %in% c("trend", "sen"))
-    if (!has_tl) predictors <- setdiff(predictors, "treeline_dist")
+    if (!has_tl) predictors <- setdiff(predictors, "treeline_belt")
     # one snow variable: kinos' (or snowman's) snow-cover duration, else the mean melt-out day
     if ("snow_scd" %in% names(P)) predictors <- setdiff(predictors, "snow_sdd")
     predictors <- c(intersect(predictors, names(P)), names(extra))
@@ -210,7 +218,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     X <- P[, intersect(predictors, names(P)), drop = FALSE]
     if (!is.null(typ) && !is.null(typ[[rn]])) X$typical <- typ[[rn]]
     ok <- is.finite(y) & !masked
-    cont <- setdiff(names(X), "landcover")
+    cont <- setdiff(names(X), c("landcover", "treeline_belt"))
     # predictors missing for most pixels or (nearly) constant are left out
     keep <- vapply(cont, function(v) {
       x <- X[[v]][ok]
@@ -221,6 +229,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     cont <- unique(c(intersect("elevation", cont), intersect("typical", cont), cont))
     ok <- ok & stats::complete.cases(X[, cont, drop = FALSE])
     if ("landcover" %in% names(X)) ok <- ok & !is.na(X$landcover)
+    if ("treeline_belt" %in% names(X)) ok <- ok & !is.na(X$treeline_belt)
     idx <- which(ok)
     if (length(idx) < 500) {
       message(rn, ": only ", length(idx), " pixels with data: left out")
@@ -240,14 +249,24 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
       lc[lc %in% names(tb)[tb < min_share]] <- "other"
       if (length(unique(lc)) < 2) use_lc <- FALSE else D$landcover <- stats::relevel(factor(lc), ref = names(which.max(table(lc))))
     }
+    # the treeline belt: a 0 / 1 term beside the smooth of elevation, kept out of the screening
+    use_belt <- "treeline_belt" %in% names(X)
+    if (use_belt) {
+      nb <- sum(X$treeline_belt[idx] == 1)
+      if (nb < min_belt || length(idx) - nb < min_belt) {
+        message(rn, ": ", nb, " sampled pixels in the treeline belt: belt term left out")
+        use_belt <- FALSE
+      } else D$treeline_belt <- factor(ifelse(X$treeline_belt[idx] == 1, "belt", "outside"), levels = c("outside", "belt"))
+    }
+    facs <- c(if (use_lc) "landcover", if (use_belt) "treeline_belt")
     # predictors that the ones before them (in priority order, with land cover) already describe are left out
     scr <- screen_predictors(D, cont, factor_var = if (use_lc) "landcover", max_r2_pair = max_r2_pair,
                              max_r2 = max_r2, enabled = screen)
     out_scr[[rn]] <- cbind(response = rn, scr)
     cont <- scr$term[scr$kept]
-    terms <- c(if (use_lc) "landcover", paste0("s(", cont, ", k = ", k, ")"),
+    terms <- c(facs, paste0("s(", cont, ", k = ", k, ")"),
                if (spatial) paste0("s(east, north, k = ", k_spatial, ")"))
-    labels <- c(if (use_lc) "landcover", cont, if (spatial) "location")
+    labels <- c(facs, cont, if (spatial) "location")
     form <- function(tt) stats::as.formula(paste("y ~", if (length(tt)) paste(tt, collapse = " + ") else "1"))
     # precision weights: 1 / (SE^2 + tau^2), tau^2 from an unweighted fit's residuals
     has_se <- mean(is.finite(D$se)) > 0.5
@@ -278,7 +297,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     } else {
       imp <- data.frame(response = rn, term = labels, unique_dev = NA, alone_dev = NA)
     }
-    st <- term_table(sm, labels, use_lc)
+    st <- term_table(sm, labels, facs)
     imp <- merge(imp, st, by = "term", all.x = TRUE, sort = FALSE)
     # concurvity: mgcv's "estimate" (how much of the term the other terms can reproduce; the "worst"
     # measure is near 1 for almost every term once the location smooth is in, kept as concurvity_worst)
@@ -287,6 +306,16 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
       cn <- sub("^s\\((.*)\\)$", "\\1", colnames(cm)); cn[cn == "east,north"] <- "location"
       imp$concurvity <- unname(cm["estimate", match(imp$term, cn)])
       imp$concurvity_worst <- unname(cm["worst", match(imp$term, cn)])
+    }
+    # the belt's concurvity (mgcv gives one value for all parametric terms): R2 of the belt indicator from
+    # splines of the smooth terms' predictors, i.e. how far it is just a band of elevation and the rest
+    if (use_belt) {
+      zb <- as.numeric(D$treeline_belt == "belt")
+      sp <- vapply(cont, function(v) if (length(unique(D[[v]])) > 6) paste0("splines::ns(", v, ", 4)") else v, "")
+      r2b <- tryCatch(summary(stats::lm(stats::as.formula(paste("zb ~", paste(sp, collapse = " + "))),
+                                        data = cbind(zb = zb, D)))$r.squared, error = function(e) NA)
+      if (!"concurvity" %in% names(imp)) imp$concurvity <- NA
+      imp$concurvity[imp$term == "treeline_belt"] <- r2b
     }
     imp$unique_share <- imp$unique_dev / sum(pmax(imp$unique_dev, 0), na.rm = TRUE)
     imp <- imp[order(-imp$unique_dev), ]
@@ -297,12 +326,12 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
                           n_available = sum(ok), n_blocks = length(unique(D$block)), dev_expl = dev_full, r2_adj = sm$r.sq, cv_r2 = cv["full"],
                           cv_r2_no_location = cv["no_location"], cv_r2_location_only = cv["location_only"],
                           weighted = has_se, tau = sqrt(tau2), mean_se = if (has_se) mean(D$se) else NA,
-                          predictors = paste(c(if (use_lc) "landcover", cont), collapse = ";"), row.names = NULL)
-    shapes <- response_shapes(m, D, cont, use_lc)
+                          predictors = paste(c(facs, cont), collapse = ";"), row.names = NULL)
+    shapes <- response_shapes(m, D, cont, facs)
     shapes <- cbind(response = rn, kind = "partial", shapes)
     # the raw (marginal) pattern beside each partial effect: with collinear predictors (land cover, tree cover,
     # elevation above the treeline, location) a partial effect can have the opposite sign of the raw pattern
-    mg <- marginal_shapes(D, cont, use_lc)
+    mg <- marginal_shapes(D, cont, facs)
     if (!is.null(mg)) shapes <- rbind(shapes, cbind(response = rn, kind = "marginal", mg))
     out_fit[[rn]] <- fit_row; out_imp[[rn]] <- imp; out_sh[[rn]] <- shapes; models[[rn]] <- m
     top <- head(imp$term[imp$term != "location"], 3)
@@ -334,7 +363,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
 #' | predictor | what it stands for |
 #' |---|---|
 #' | `elevation` | elevation (m): temperature, exposure, everything that changes with height |
-#' | `treeline_dist` | log10 of the vertical distance to the treeline (m, either side) + 1: the treeline zone vs the rest; with `elevation` in the model it tells whether the zone itself differs |
+#' | `treeline_belt` | 0 / 1: within 200 m horizontally and 50 m vertically of the treeline (where one was found in the window); a parametric term beside the smooth of elevation, so its coefficient is the belt's own difference |
 #' | `slope` | steepness (degrees): soil depth, disturbance, drainage |
 #' | `solar` | clear-sky direct radiation on the slope over the season relative to flat ground: the energy side of aspect (it replaces northness, r ~0.99 with it) |
 #' | `eastness_hill` | east-west orientation of the hillside (300 m): morning vs afternoon sun, prevailing winds |
@@ -354,7 +383,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
 #' default_driver_predictors()
 #' @export
 default_driver_predictors <- function(trend = TRUE) {
-  c("elevation", "treeline_dist", "slope", "solar", "eastness_hill", "tpi_large", "tpi_small", "twi",
+  c("elevation", "treeline_belt", "slope", "solar", "eastness_hill", "tpi_large", "tpi_small", "twi",
     "log_dist_water", "snow_scd", "snow_sdd", "tree_share", if (trend) "kinos_scd_trend",
     "landcover")
 }
@@ -457,13 +486,13 @@ typical_for <- function(cube, resp) {
 }
 
 # Internal: edf, F / chi2 and p of each term (smooths), and the land-cover test
-term_table <- function(sm, labels, use_lc) {
+term_table <- function(sm, labels, facs = character(0)) {
   st <- as.data.frame(sm$s.table)
   nm <- sub("^s\\((.*)\\)$", "\\1", rownames(st)); nm[nm == "east,north"] <- "location"
   out <- data.frame(term = nm, edf = st$edf, stat = st[, 3], p = st[, 4])
-  if (use_lc && !is.null(sm$pTerms.table) && "landcover" %in% rownames(sm$pTerms.table)) {
-    pt <- sm$pTerms.table["landcover", ]
-    out <- rbind(out, data.frame(term = "landcover", edf = pt[["df"]], stat = pt[[2]], p = pt[[3]]))
+  for (f in facs) if (!is.null(sm$pTerms.table) && f %in% rownames(sm$pTerms.table)) {
+    pt <- sm$pTerms.table[f, ]
+    out <- rbind(out, data.frame(term = f, edf = pt[["df"]], stat = pt[[2]], p = pt[[3]]))
   }
   out
 }
@@ -486,7 +515,7 @@ block_cv <- function(D, terms, labels, spatial, folds, fit_w, k_spatial = 10) {
       mm <- tryCatch(fit_w(tt, D[tr, ], D$w[tr]), error = function(e) NULL)
       if (is.null(mm)) next
       te <- D[!tr, ]
-      if ("landcover" %in% names(te)) te$landcover[!te$landcover %in% levels(droplevels(D$landcover[tr]))] <- NA
+      for (f in intersect(c("landcover", "treeline_belt"), names(te))) te[[f]][!te[[f]] %in% levels(droplevels(D[[f]][tr]))] <- NA
       pred[!tr] <- tryCatch(stats::predict(mm, te), error = function(e) NA)
     }
     k <- is.finite(pred)
@@ -496,9 +525,9 @@ block_cv <- function(D, terms, labels, spatial, folds, fit_w, k_spatial = 10) {
 
 # Internal: partial effects of each smooth over the 2-98 % range of its predictor (others at their
 # medians), with 95 % bands; land-cover effects against the reference class
-response_shapes <- function(m, D, cont, use_lc) {
+response_shapes <- function(m, D, cont, facs = character(0)) {
   base <- as.data.frame(lapply(D[, c(cont, "east", "north"), drop = FALSE], stats::median))
-  if (use_lc) base$landcover <- factor(levels(D$landcover)[1], levels(D$landcover))
+  for (f in facs) base[[f]] <- factor(levels(D[[f]])[1], levels(D[[f]]))
   out <- list()
   for (v in cont) {
     g <- seq(stats::quantile(D[[v]], 0.02), stats::quantile(D[[v]], 0.98), length.out = 50)
@@ -510,15 +539,14 @@ response_shapes <- function(m, D, cont, use_lc) {
     out[[v]] <- data.frame(term = v, x = g, effect = pt$fit[, col], lo = pt$fit[, col] - 1.96 * pt$se.fit[, col],
                            hi = pt$fit[, col] + 1.96 * pt$se.fit[, col], level = NA_character_)
   }
-  if (use_lc) {
-    lv <- levels(D$landcover)
+  for (f in facs) {
+    lv <- levels(D[[f]])
     nd <- base[rep(1, length(lv)), , drop = FALSE]
-    nd$landcover <- factor(lv, lv)
+    nd[[f]] <- factor(lv, lv)
     pt <- stats::predict(m, nd, type = "terms", se.fit = TRUE)
-    if ("landcover" %in% colnames(pt$fit)) {
-      out$landcover <- data.frame(term = "landcover", x = NA, effect = pt$fit[, "landcover"],
-                                  lo = pt$fit[, "landcover"] - 1.96 * pt$se.fit[, "landcover"],
-                                  hi = pt$fit[, "landcover"] + 1.96 * pt$se.fit[, "landcover"], level = lv)
+    if (f %in% colnames(pt$fit)) {
+      out[[f]] <- data.frame(term = f, x = NA, effect = pt$fit[, f], lo = pt$fit[, f] - 1.96 * pt$se.fit[, f],
+                             hi = pt$fit[, f] + 1.96 * pt$se.fit[, f], level = lv)
     }
   }
   do.call(rbind, out)
@@ -527,7 +555,7 @@ response_shapes <- function(m, D, cont, use_lc) {
 # Internal: raw pattern of the response along each predictor: weighted means in 10 quantile bins (classes for
 # land cover), centred as the partial effects are (smooths on the weighted mean, land cover on the reference
 # class), with 95 % bands from the weighted SD
-marginal_shapes <- function(D, cont, use_lc, bins = 10) {
+marginal_shapes <- function(D, cont, facs = character(0), bins = 10) {
   wm <- function(y, w) sum(w * y) / sum(w)
   mu <- wm(D$y, D$w)
   one <- function(g) {
@@ -550,13 +578,13 @@ marginal_shapes <- function(D, cont, use_lc, bins = 10) {
                            lo = st[, "m"] - mu - 1.96 * st[, "se"], hi = st[, "m"] - mu + 1.96 * st[, "se"],
                            level = NA_character_)
   }
-  if (use_lc) {
-    st <- one(D$landcover)
-    ref <- st[levels(D$landcover)[1], "m"]
-    lv <- intersect(levels(D$landcover), rownames(st))
-    res$landcover <- data.frame(term = "landcover", x = NA, effect = st[lv, "m"] - ref,
-                                lo = st[lv, "m"] - ref - 1.96 * st[lv, "se"], hi = st[lv, "m"] - ref + 1.96 * st[lv, "se"],
-                                level = lv)
+  for (f in facs) {
+    st <- one(D[[f]])
+    ref <- st[levels(D[[f]])[1], "m"]
+    lv <- intersect(levels(D[[f]]), rownames(st))
+    res[[f]] <- data.frame(term = f, x = NA, effect = st[lv, "m"] - ref,
+                           lo = st[lv, "m"] - ref - 1.96 * st[lv, "se"], hi = st[lv, "m"] - ref + 1.96 * st[lv, "se"],
+                           level = lv)
   }
   if (!length(res)) return(NULL)
   out <- do.call(rbind, res)
@@ -586,7 +614,7 @@ merge_rows_csv <- function(f, x, key = "response") {
 # Internal: shape of each smooth in words: flat (band includes 0 everywhere), rising, falling, hump,
 # valley, with the predictor value at the maximum
 shape_description <- function(sh) {
-  sh <- sh[sh$term != "landcover", ]
+  sh <- sh[is.na(sh$level), ]
   if (!nrow(sh)) return(data.frame(response = character(0), term = character(0), shape = character(0),
                                    effect_range = numeric(0), x_at_max = numeric(0)))
   do.call(rbind, lapply(split(sh, list(sh$response, sh$term), drop = TRUE), function(s) {
@@ -628,7 +656,7 @@ drivers_plot <- function(cube, sh, imp, fit, response) {
       u <- im$unique_dev[im$term == t]
       cc <- if ("concurvity" %in% names(im)) im$concurvity[im$term == t] else NA
       main <- sprintf("%s (%.1f %%)%s", t, 100 * u, if (isTRUE(cc > 0.9)) sprintf(", concurvity %.2f", cc) else "")
-      if (t == "landcover") {
+      if (all(!is.na(s$level))) {
         x <- seq_len(nrow(s))
         graphics::plot(x, s$effect, ylim = yl, xlim = c(0.6, length(x) + 0.4), xaxt = "n", pch = 19, xlab = "",
                        ylab = "effect", main = main, cex.main = 0.9, font.main = 1, col = "#1565C0")

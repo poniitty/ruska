@@ -1921,6 +1921,18 @@ not global linear coefficients. Long-term change is the priority; browning episo
   Returns the path with attributes html, flags, missing. Documented in README (Weather, recovery and the results
   report) and OUTPUTS.md 11.6; run_full_site.R copies timing.csv and writes versions.txt to `<site>/pipeline/` and
   runs it last (plus a fit_era_trends() step, `run_eras`).
+- Treeline belt in the drivers (2026-12-22, maintainer: distance to the treeline was collinear with elevation; keep
+  plain elevation and a binary belt, easy to read within and across areas; solar carries aspect): `site_predictors(
+  belt_m = 200, belt_dz = 50)` writes `treeline_belt` (1 within 200 m horizontally of the line, where dz_treeline
+  changes sign between 4-neighbours, and within 50 m vertically of it; 0 elsewhere; all 0 when no line crosses the
+  window) instead of treeline_dist; older predictors.tif files are rebuilt. `greening_drivers()` puts it in as a
+  parametric factor (outside / belt) beside s(elevation): its coefficient is the belt's difference beyond the
+  elevation gradient (a step that the k = 6 smooth cannot make). Exempt from the screening; left out when fewer
+  than `min_belt` 50 sampled px are in the belt or outside it (sites wholly above or below the line); concurvity =
+  R2 of the indicator on splines (ns, df 4) of the kept smooth predictors. Kilpisjarvi 10 km subset (cube_g2 NDVI
+  trends, line z_mean 512 m): belt 11.5 % of land (2592 px), concurvity 0.55; partial effect mean -0.0041 (95 %
+  -0.0045..-0.0037), peak -0.0060 / decade (raw -0.011 / -0.013), unique deviance 0.010 / 0.014; block-CV R2 mean
+  0.45 -> 0.49, peak 0.43 -> 0.46; elevation still rising (unique 0.061 / 0.063).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

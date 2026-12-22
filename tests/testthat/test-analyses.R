@@ -37,7 +37,13 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   # trend from the wetness index; typical values from elevation
   dz <- terra::values(tl$dz$dz_treeline, mat = FALSE)
   pr <- suppressMessages(site_predictors(cb))
-  expect_true(all(c("elevation", "twi", "solar", "tree_share", "dz_treeline", "landcover") %in% names(pr)))
+  expect_true(all(c("elevation", "twi", "solar", "tree_share", "dz_treeline", "treeline_belt", "landcover") %in%
+                  names(pr)))
+  # treeline belt: within 50 m vertically of the line, and present on both sides of it
+  belt <- terra::values(pr$treeline_belt, mat = FALSE)
+  expect_true(all(abs(dz[which(belt == 1)]) <= 50))
+  expect_true(any(belt == 1 & dz > 0, na.rm = TRUE) && any(belt == 1 & dz < 0, na.rm = TRUE))
+  expect_true(all(belt[which(abs(dz) > 50)] == 0))
   twi <- terra::values(pr$twi, mat = FALSE)
   hump <- ifelse(dz > 0 & dz < 100, 0.02, 0)
   mean_tr <- 0.01 * as.vector(scale(twi)) + stats::rnorm(length(twi), 0, 0.002)
@@ -64,6 +70,9 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   expect_equal(im$term[which.max(im$unique_dev)], "twi")
   expect_equal(im$shape[im$term == "twi"], "rising")
   expect_gt(gd$fit$cv_r2, 0.5)
+  # the belt enters as a factor beside elevation, with its own concurvity
+  expect_true("treeline_belt" %in% im$term)
+  expect_false(is.na(im$concurvity[im$term == "treeline_belt"]))
   expect_true(file.exists(file.path(ruska_dirs(cb)$summary, "drivers", "drivers_trend_importance.csv")))
   # raw (marginal) pattern beside the partial effects: the planted TWI effect rises in both
   mg <- gd$shapes[gd$shapes$kind == "marginal" & gd$shapes$term == "twi", ]
