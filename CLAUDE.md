@@ -1906,6 +1906,11 @@ not global linear coefficients. Long-term change is the priority; browning episo
   own relative position (pixels judged with their neighbours in Landsat 7 scan-line gaps, annual_drops(spatial = TRUE))
   gave which.min() of all-NA = integer(0); such runs are skipped. Also a trough in the last year no longer makes a
   backwards post-period, and NA fits no longer reach if(). Test in test-climate.R.
+- Output documentation (2026-12-22): OUTPUTS.md at the repository root (in .Rbuildignore, linked from the README):
+  every result file, layer and summary-table column with units and meaning, conventions (season-years, days of year,
+  per decade, SEs that leave out shared errors), a question-to-file guide, reading examples and interpretation
+  pitfalls. Layer names checked against real runs (synthetic full-script run, test outputs, Alps / Kilpisjarvi
+  Sentinel-2 colour metrics); update it with any change of layer or column names.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
