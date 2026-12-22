@@ -70,6 +70,7 @@ report_results <- function(site, out_dir = NULL, file = "report.md", title = NUL
   for (s in secs) {
     if (!cx$quiet) message("report_results: ", s[[2]])
     cx$sec <- character()
+    cx$why <- NULL
     cx$cur <- s[[2]]
     err <- tryCatch({ s[[3]](cx); NULL }, error = function(e) conditionMessage(e))
     if (!is.null(err)) {
@@ -159,8 +160,19 @@ rr_need <- function(cx, part, rels) {
   all(ok)
 }
 
-rr_add <- function(cx, ...) { cx$sec <- c(cx$sec, ...); invisible(NULL) }
-rr_h3 <- function(cx, txt) rr_add(cx, paste0("### ", txt), "")
+rr_add <- function(cx, ...) {
+  if (!is.null(cx$why)) { cx$sec <- c(cx$sec, paste0("_Why: ", cx$why, "_"), ""); cx$why <- NULL }
+  cx$sec <- c(cx$sec, ...); invisible(NULL)
+}
+# a motivation line is held back and written just before the next content, so it only appears when
+# the result it introduces exists
+rr_why <- function(cx, txt) { cx$why <- txt; invisible(NULL) }
+rr_h3 <- function(cx, txt) {
+  w <- cx$why; cx$why <- NULL
+  rr_add(cx, paste0("### ", txt), "")
+  cx$why <- w
+  invisible(NULL)
+}
 rr_p <- function(cx, ...) rr_add(cx, paste0(...), "")
 
 rr_fmt <- function(x, d = 3) {
@@ -338,7 +350,7 @@ rr_quality <- function(cx) {
   nbad <- sum(fl$status %in% c("check", "fail"))
   out <- c(out, if (nbad == 0) "All checks passed."
                 else paste0(nbad, " of ", sum(fl$status != "info"), " checks need attention (marked **CHECK** or **PROBLEM**)."),
-           "", "OK means within the usual range; CHECK means read the note before relying on the related results; PROBLEM means the related results should not be used as they are.", "")
+           "", "_Why: results are only as good as the data and corrections behind them, so these checks come first; a flag tells which results to read with care._", "", "OK means within the usual range; CHECK means read the note before relying on the related results; PROBLEM means the related results should not be used as they are.", "")
   for (a in unique(fl$area)) {
     f <- fl[fl$area == a, , drop = FALSE]
     out <- c(out, paste0("**", a, "**"), "",
@@ -580,10 +592,12 @@ rr_sec_site <- function(cx) {
                                 " (season-years start on day ", s$season_start_doy[1], "; ", s$unobserved_days[1], " days without usable data)"))
   }
   if (!is.na(rr_kn(cx, "n_scenes"))) add("Scenes used for snow", format(rr_kn(cx, "n_scenes"), big.mark = " "))
-  rr_add(cx, rr_table(do.call(rbind, rows)))
+rr_why(cx, "The basic facts of the site and of the imagery that all results rest on.")
+    rr_add(cx, rr_table(do.call(rbind, rows)))
 
   # scenes per year and median observations
-  ls <- rr_csv(cx, "imagery/lss_final.csv"); yr <- rr_csv(cx, "ruska/summary/years.csv")
+rr_why(cx, "Few observations make the yearly curves, and especially early-year results, less certain; the figure shows where the data are thin.")
+    ls <- rr_csv(cx, "imagery/lss_final.csv"); yr <- rr_csv(cx, "ruska/summary/years.csv")
   if (!is.null(ls) || !is.null(yr)) {
     rr_png(cx, "data_per_year", 7.2, if (!is.null(ls) && !is.null(yr)) 5.4 else 3.0, function() {
       op <- graphics::par(mfrow = c(if (!is.null(ls) && !is.null(yr)) 2 else 1, 1), mar = c(3, 4, 1.5, 0.5), mgp = c(2.2, 0.7, 0))
@@ -604,7 +618,8 @@ rr_sec_site <- function(cx) {
     }, "Data behind the results: scenes per year, and kept observations per pixel in the season window.")
   }
   cl <- rr_csv(cx, "ruska/summary/clusters.csv"); cs <- rr_csv(cx, "ruska/summary/classes.csv")
-  if (!is.null(cl)) {
+rr_why(cx, "Pixels are grouped by the shape of their seasonal greenness curve; the groups are the units of the landscape-level timing model and of the trend priors.")
+    if (!is.null(cl)) {
     rr_tab(cx, data.frame(Cluster = cl$cluster, `Share of land` = cl$share, `Typical peak` = cl$typical_peak,
                           `Green-up day` = cl$typical_up_doy, `Peak day` = cl$typical_peak_doy,
                           `Senescence day` = cl$typical_down_doy, Mode = cl$mode, check.names = FALSE),
@@ -624,6 +639,7 @@ rr_sec_snow <- function(cx) {
            min_cover = "Minimum snow cover (share)")
   sel <- lt[lt$metric %in% names(lab), , drop = FALSE]
   sel <- sel[order(match(sel$metric, names(lab)), match(sel$series, c("recon", "model", "combined"))), , drop = FALSE]
+  rr_why(cx, "How much snow cover has changed over the record. Snow timing is the main control of when vegetation can start growing, so this frames the greenness results.")
   rr_h3(cx, "Landscape trends")
   rr_p(cx, "Snow of the whole landscape per hydrological year. `recon` is reconstructed from the satellite scenes (",
        min(sel$first[sel$series == "recon"]), "-", max(sel$last[sel$series == "recon"]),
@@ -631,6 +647,7 @@ rr_sec_snow <- function(cx) {
   rr_tab(cx, data.frame(Metric = lab[sel$metric], Series = sel$series, Years = paste0(sel$first, "-", sel$last),
                         Mean = sel$mean, `Trend / decade` = sel$trend_per_decade, SE = sel$se, `Sen / decade` = sel$sen_per_decade,
                         `Mann-Kendall z` = sel$mk_z, Unit = sel$unit, check.names = FALSE), 3)
+  rr_why(cx, "Year-to-year variation against the long-term trend; the longer daily model shows whether the satellite period is typical of the longer record.")
   rr_png(cx, "snow_landscape", 7.2, 5.2, function() {
     op <- graphics::par(mfrow = c(2, 1), mar = c(3, 4, 1.6, 0.5), mgp = c(2.2, 0.7, 0))
     on.exit(graphics::par(op))
@@ -665,6 +682,7 @@ rr_sec_snow <- function(cx) {
                    `Pixels with significant decrease (%)` = 100 * g(paste0(m, "_mk_share_neg")),
                    `Pixels with significant increase (%)` = 100 * g(paste0(m, "_mk_share_pos")), check.names = FALSE)
       }))
+      rr_why(cx, "Shows how uniform the change is across the landscape and in how many pixels it is statistically clear.")
       rr_tab(cx, df, 3, "Trends of the individual pixels (reconstruction)")
     }
   }
@@ -686,10 +704,12 @@ rr_sec_snow <- function(cx) {
           list(layer = paste0("scd_trend_", pick), title = paste0("Trend in snow-covered days ", sub("_", "-", pick)), pal = "snow", sym = TRUE, unit = "d/decade"),
           list(layer = paste0("sdd_trend_", pick), title = paste0("Trend in melt-out day ", sub("_", "-", pick)), pal = "snow", sym = TRUE, unit = "d/decade"),
           list(layer = paste0("onset_trend_", pick), title = paste0("Trend in snow onset day ", sub("_", "-", pick)), pal = "warm", sym = TRUE, unit = "d/decade"))
+        rr_why(cx, "Where in the landscape the snow season is shortening most.")
         rr_maps(cx, "snow_maps", "kinos/results/maps/snow_summary.tif", specs, "Snow maps: mean snow-covered days and trends per decade (red: less snow, later onset).")
         per <- pick
       }
     }
+    rr_why(cx, "Separates landscapes with a stable snowpack from those with repeated melting and re-freezing, which affects soil and plants differently.")
     cc <- rr_raster(cx, "kinos/results/maps/continuity_recon.tif")
     if (!is.null(cc)) rr_maps(cx, "snow_continuity", "kinos/results/maps/continuity_recon.tif",
                               list(list(layer = names(cc)[1], title = "Snow continuity (share of winter days with snow)", pal = "seq", sym = FALSE)),
@@ -708,6 +728,7 @@ rr_sec_snow_drivers <- function(cx) {
   cc <- rr_csv(cx, "kinos/results/climate_controls_summary.csv")
   if (is.null(cc)) { rr_missing(cx, "What drives the snow change (kinos)", "kinos/results/climate_controls_summary.csv"); return() }
   cc <- cc[1, ]
+  rr_why(cx, "To see whether the snow change follows from the weather (temperature, precipitation) and which season of weather matters.")
   rr_p(cx, "Melt-out timing explained by the weather of each pixel (", cc$first, "-", cc$last, ", ", format(cc$n_pixels, big.mark = " "),
        " sampled pixels). The weather explains ", rr_fmt(100 * cc$r2, 2), " % of the variation in melt-out between years. Of that, ",
        rr_fmt(100 * cc$temperature_share, 2), " % is temperature and ", rr_fmt(100 * cc$precipitation_share, 2),
@@ -720,6 +741,7 @@ rr_sec_snow_drivers <- function(cx) {
     f <- Sys.glob(file.path(cx$root, "kinos/results/drivers/weather_trends_*.csv"))
     if (length(f)) wt <- utils::read.csv(f[1], check.names = FALSE)
   }
+  rr_why(cx, "Splits the melt-out trend into the parts caused by each weather component.")
   rr_png(cx, "snow_drivers", 7.2, if (!is.null(wt)) 3.4 else 3.0, function() {
     op <- graphics::par(mfrow = c(1, if (!is.null(wt)) 2 else 1), mar = c(6, 4, 1.8, 0.5), mgp = c(2.2, 0.7, 0))
     on.exit(graphics::par(op))
@@ -732,12 +754,14 @@ rr_sec_snow_drivers <- function(cx) {
                         main = "Temperature trend by month", cex.main = 0.75, cex.names = 0.7)
     }
   }, "What the weather trends contribute to the melt-out trend, and the monthly temperature trends (kinos).")
+  rr_why(cx, "What the earlier melt means for plants: a longer snow-free season and more accumulated warmth, and how much of it is from earlier melt versus warmer weather.")
   ex <- rr_csv(cx, "kinos/results/exposure_summary_recon.csv")
   if (!is.null(ex) && nrow(ex)) {
     e <- ex[1, ]
     rr_p(cx, "Snow-free season: ", rr_fmt(e$mean_free_days, 3), " days on average, ", rr_fmt(e$trend_free_days, 2), " days per decade longer; warmth sums over the snow-free season (growing degree days) rise by ",
          rr_fmt(e$trend_gdd_free, 2), " per decade, of which ", rr_fmt(e$gdd_free_snow, 2), " come from earlier snow melt and ", rr_fmt(e$gdd_free_climate, 2), " from warmer weather.")
   }
+  rr_why(cx, "Which landscape properties (elevation, terrain, mean snow) decide where the snow change is stronger.")
   cr <- rr_csv(cx, "kinos/results/change_relations.csv")
   if (!is.null(cr)) {
     top <- cr[order(-cr$partial_r2), , drop = FALSE]
@@ -746,6 +770,7 @@ rr_sec_snow_drivers <- function(cx) {
                           `Partial R2` = head(top$partial_r2, 5), check.names = FALSE), 3,
            paste0("Where the melt-out trend is stronger or weaker (", top$response[1], "; model R2 ", rr_fmt(top$r2[1], 2), ")"))
   }
+  rr_why(cx, "Separates the melt-out trend of the daily model into the parts due to temperature and to precipitation.")
   at <- Sys.glob(file.path(cx$root, "kinos/results/drivers/attribution_*.csv"))
   if (length(at)) {
     a <- utils::read.csv(at[1], check.names = FALSE); w <- a$design_w
@@ -765,6 +790,7 @@ rr_sec_green <- function(cx) {
   d <- lt[lt$var == v, , drop = FALSE]
   if (!nrow(d)) { rr_missing(cx, "Greenness trends (ruska)", paste("no rows for", v)); return() }
   per <- paste0(d$period_start[1], "-", d$period_end[1])
+  rr_why(cx, "The main vegetation result: how the level and timing of the growing season have changed. Level shows more or less greenness, timing shows earlier or later green-up and senescence.")
   rr_p(cx, "Trends of the ", toupper(v), " seasonal curve over ", per, ", per decade, for the whole landscape (mean of the pixel trends). The SE includes the sensor-correction error (`SE sensor`); z is trend / SE. Timing trends are marked unreliable where the early years do not determine them.")
   lev <- c(mean = "Season mean", median = "Season median", peak = "Peak", amplitude = "Amplitude", amplitude_rel = "Relative amplitude", integral = "Season integral")
   tim <- c(spring_shift = "Spring shift (days)", up_doy = "Green-up day", peak_doy = "Peak day", down_doy = "Senescence day",
@@ -777,6 +803,7 @@ rr_sec_green <- function(cx) {
   }
   rr_tab(cx, mk(lev), 3, "Level and size of the season")
   rr_tab(cx, mk(tim), 3, "Timing of the season")
+  rr_why(cx, "A common scale (z = trend divided by its uncertainty) so that the trends can be compared; |z| of about 2 or more is reasonably clear.")
   rr_png(cx, "green_trends", 7.2, 3.8, function() {
     op <- graphics::par(mfrow = c(1, 2), mar = c(3.2, 8.5, 1.8, 0.8), mgp = c(2, 0.7, 0))
     on.exit(graphics::par(op))
@@ -795,6 +822,7 @@ rr_sec_green <- function(cx) {
   nz <- lt[lt$var == "nirv" & lt$metric %in% c("mean", "peak"), , drop = FALSE]
   if (v != "nirv" && nrow(nz)) rr_p(cx, "NIRv, which is less sensitive to the background, gives ", paste0(nz$metric, " ", rr_fmt(nz$trend, 2), " (z ", rr_fmt(nz$z, 2), ")", collapse = ", "), " per decade.")
   # eras
+  rr_why(cx, "Landsat sensors differ in calibration, so a trend that has the same sign within each sensor era does not depend on the sensor correction.")
   et <- rr_csv(cx, "ruska/summary/era_trends.csv")
   if (!is.null(et)) {
     e <- et[et$var == v & et$metric %in% c("mean", "peak"), , drop = FALSE]
@@ -815,9 +843,11 @@ rr_sec_green <- function(cx) {
     }
   }
   # ruska's own figures
+  rr_why(cx, "The yearly landscape-level shifts and levels behind the trends, with the amount of data in each year.")
   rr_copyfig(cx, "ruska/summary/figures/years.png", "Yearly landscape shifts, levels and data amount (ruska).")
   rr_copyfig(cx, "ruska/summary/figures/maps.png", "Typical season and cluster maps (ruska).")
   if (cx$maps) {
+    rr_why(cx, "Where in the landscape greenness and timing have changed most.")
     specs <- list(list(layer = "typical_peak", title = paste("Typical peak", toupper(v)), pal = "seq", sym = FALSE),
                   list(layer = "mean_trend", title = "Season-mean trend", pal = "green", sym = TRUE, unit = "/decade"),
                   list(layer = "peak_trend", title = "Peak trend", pal = "green", sym = TRUE, unit = "/decade"),
@@ -841,6 +871,7 @@ rr_sec_browning <- function(cx) {
   if (!cx$has_ruska) return()
   da <- rr_csv(cx, "ruska/summary/drop_area_relchange_ndvi.csv")
   if (is.null(da)) { rr_missing(cx, "Browning and recovery (ruska)", "ruska/summary/drop_area_relchange_ndvi.csv"); return() }
+  rr_why(cx, "Finds years in which vegetation was clearly browner than normal (for example insect outbreaks, frost or drought) and how large an area was affected.")
   rr_p(cx, "Area where the NDVI of a season-year was significantly below the pixel's own long-term path and the landscape (z below -3 and a drop of at least 0.03). Years with few tested pixels (early Landsat 5 years) are shown in grey.")
   rr_png(cx, "drop_area", 7.2, 3.2, function() {
     op <- graphics::par(mar = c(3.2, 4.5, 1.6, 0.5), mgp = c(2.4, 0.7, 0)); on.exit(graphics::par(op))
@@ -853,6 +884,7 @@ rr_sec_browning <- function(cx) {
   if (nrow(top)) rr_tab(cx, data.frame(`Season-year` = as.character(top$season_year), `Area (ha)` = top$area_ha, `Share of tested pixels (%)` = 100 * top$share,
                                        `Median drop` = top$median_drop, Tested = format(round(top$tested_ha), big.mark = " "), check.names = FALSE), 3, "Years with the largest drops")
   rr_copyfig(cx, "ruska/summary/figures/drop_maps_relchange_ndvi.png", "Maps of the pixels with a significant drop in the years with the largest drops.")
+  rr_why(cx, "How well vegetation recovered after those drops: 1 means back to the level before the drop.")
   rc <- rr_csv(cx, "ruska/summary/recovery_ndvi.csv")
   if (!is.null(rc) && nrow(rc)) {
     w <- rc$n_measured; w[is.na(w)] <- 0
@@ -864,6 +896,7 @@ rr_sec_browning <- function(cx) {
     }))
     if (!is.null(ev) && nrow(ev)) rr_tab(cx, head(ev[order(-as.numeric(gsub(" ", "", ev$Pixels))), , drop = FALSE], 10), 2, "Recovery after drops (the 10 largest events with at least 100 measured pixels; 1 = back at the level before the drop)")
   }
+  rr_why(cx, "Share of pixels where the long-term change differs clearly from the landscape average.")
   rs <- rr_csv(cx, "ruska/summary/diagnostics/relchange_summary.csv")
   if (!is.null(rs)) {
     r <- rs[rs$var == cx$var, , drop = FALSE]
@@ -885,6 +918,7 @@ rr_sec_treeline <- function(cx) {
     t2 <- tt[tt$response %in% c(paste0(cx$var, "_mean"), paste0(cx$var, "_peak"), paste0(cx$var, "_spring_shift")) &
                tt$test %in% c("above_minus_below", "near_above_minus_near_below", "ecotone_hump", "peak_dz_m"), , drop = FALSE]
     if (nrow(t2)) {
+      rr_why(cx, "Tests the common expectation that tundra above the treeline greens more than the forest below it.")
       rr_h3(cx, "Is greening different at the treeline?")
       rr_p(cx, "Trends per decade compared between zones relative to the treeline (", t2$period_start[1], "-", t2$period_end[1], "). A positive difference means stronger greening above the line.")
       rr_tab(cx, data.frame(Response = t2$response, Test = t2$test, Estimate = t2$estimate, `95 % interval` = ifelse(is.na(t2$lo), "–", paste0(rr_fmt(t2$lo, 2), " to ", rr_fmt(t2$hi, 2))),
@@ -893,6 +927,7 @@ rr_sec_treeline <- function(cx) {
     rr_copyfig(cx, "ruska/summary/figures/treeline_trend.png", "Trend by elevation relative to the treeline (ruska).")
   }
   if (!is.null(fit)) {
+    rr_why(cx, "Looks for the landscape factors (terrain, wetness, snow, land cover) that explain where trends are strongest, and how reliable that explanation is.")
     rr_h3(cx, "What explains where the trends are strongest?")
     rr_p(cx, "Additive models of the pixel trends on terrain, wetness, snow, land cover and the typical value of the index. `CV R2` is the skill on blocks of land the model did not see (1 km blocks); values below about 0.1 mean that the pattern is mostly not explained by these factors.")
     f <- fit[fit$response_type == "trend", , drop = FALSE]
@@ -917,6 +952,7 @@ rr_sec_climate <- function(cx) {
   if (!cx$has_ruska) return()
   cl <- rr_csv(cx, paste0("ruska/summary/climate_landscape_", cx$var, ".csv"))
   if (is.null(cl)) { rr_missing(cx, "Weather and the greenness trend (ruska)", paste0("ruska/summary/climate_landscape_", cx$var, ".csv")); return() }
+  rr_why(cx, "Tests how much of the observed trend the weather of each year can account for. The rest is the unexplained trend.")
   s <- cl[as.logical(cl$selected), , drop = FALSE]
   rr_p(cx, "For each response the weather model that predicted the held-out years best was chosen (blocked cross-validation; `skill` is the improvement over a trend alone, `p` from permuting the weather years). The yearly values of the landscape are regressed on the weather windows of the season (", s$period_start[1], "-", s$period_end[1], ").")
   rr_tab(cx, data.frame(Response = s$response, `Weather terms` = s$terms, `CV skill` = s$cv_skill, p = s$perm_p, Years = as.character(s$n_years),
@@ -936,6 +972,7 @@ rr_sec_climate <- function(cx) {
       graphics::legend("top", horiz = TRUE, c("observed", "weather", "unexplained"), fill = c("grey40", "#2166ac", "#d95f02"), border = NA, cex = 0.7, bty = "n")
     }
   }, "Observed trend of the landscape, the part explained by the weather, and the rest.")
+  rr_why(cx, "The same split for individual pixels, to see how common unexplained change is.")
   cp <- rr_csv(cx, paste0("ruska/summary/climate_pixels_", cx$var, ".csv"))
   if (!is.null(cp)) rr_tab(cx, data.frame(Response = cp$response, Pixels = format(round(cp$n_pixels), big.mark = " "), `Observed trend` = cp$trend_obs, `Weather part` = cp$trend_climate,
                                           `Unexplained` = cp$trend_unexplained, `Share of pixels with significant unexplained trend` = cp$share_unexplained_z2,
@@ -947,8 +984,10 @@ rr_sec_climate <- function(cx) {
 # ---- 9. appendix --------------------------------------------------------------------------------
 
 rr_sec_appendix <- function(cx) {
+  rr_why(cx, "Automatic warnings from the greenness run; each points to results that need care.")
   w <- rr_lines(cx, "ruska/summary/warnings.txt")
   if (!is.null(w) && any(nzchar(w))) { rr_h3(cx, "Warnings of the ruska site report"); rr_add(cx, paste0("- ", w[nzchar(w)]), "") }
+  rr_why(cx, "How much brighter or darker each older Landsat sensor reads than Landsat 8, corrected before the trends are fitted. Large or uncertain offsets weaken long-term trends.")
   so <- rr_csv(cx, "ruska/summary/sensor_offsets.csv")
   if (!is.null(so)) {
     o <- so[so$var == cx$var, , drop = FALSE]
@@ -956,6 +995,7 @@ rr_sec_appendix <- function(cx) {
                                        `Pairs vs prior (z)` = o$prior_z, `Share of data` = o$data_share, `Shared years` = o$shared_years, check.names = FALSE), 3,
                         paste0("Sensor offsets of ", toupper(cx$var), " at level 0.5 relative to ", o$reference[1]))
   }
+  rr_why(cx, "A check of the correction: any offset left after harmonisation should be close to zero.")
   ro <- rr_csv(cx, paste0("ruska/summary/diagnostics/residual_offsets_", cx$var, ".csv"))
   if (!is.null(ro)) {
     r0 <- ro[ro$cluster == 0, , drop = FALSE]
@@ -968,12 +1008,14 @@ rr_sec_appendix <- function(cx) {
     fl <- if (length(i)) grep("^\\s*-\\s", td[(i[1] + 1):length(td)], value = TRUE) else character()
     if (length(fl)) { rr_h3(cx, "Harmonisation flags"); rr_add(cx, sub("^\\s*", "", fl), "") }
   }
+  rr_why(cx, "Older sensors blur narrow features, which can create false trends along edges; this correction removes that.")
   sh <- rr_csv(cx, "ruska/summary/sensor_sharpness.csv")
   if (!is.null(sh)) {
     s <- sh[sh$var == cx$var, , drop = FALSE]
     if (nrow(s)) rr_tab(cx, data.frame(Sensor = s$sensor, `Sharpness term` = s$k, SE = s$k_se, Source = s$source, check.names = FALSE), 3,
                         "Sharpness correction (older sensors blur narrow features more than Landsat 8)")
   }
+  rr_why(cx, "Timing trends need early years with enough data; this shows how many years are usable in each half of the record.")
   ts <- rr_csv(cx, "ruska/summary/timing_support.csv")
   if (!is.null(ts)) rr_tab(cx, data.frame(Phase = ts$phase, Period = paste0(ts$period_start, "-", ts$period_end),
                                           `Years determined, first half` = ts$determined_first_half, `Years determined, second half` = ts$determined_second_half,
@@ -983,6 +1025,7 @@ rr_sec_appendix <- function(cx) {
     l <- cv[nrow(cv), ]
     rr_p(cx, "Landscape timing model: last pass changed the yearly spring shifts by up to ", rr_fmt(l$landscape_spring, 2), " d, autumn ", rr_fmt(l$landscape_autumn, 2), " d and the cluster shifts by up to ", rr_fmt(l$clusters, 2), " d (", nrow(cv), " passes).")
   }
+  rr_why(cx, "Run time and memory of the pipeline steps, useful for planning large runs.")
   tm <- rr_csv(cx, "pipeline/timing.csv")
   if (!is.null(tm) && nrow(tm)) {
     rr_h3(cx, "Run")
