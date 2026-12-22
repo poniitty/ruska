@@ -313,12 +313,8 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
   - Plain-language warnings, including haze episodes found by `scene_check()` (scenes sitting well
     below the fitted curves across the landscape, which the screening missed).
 
-- **`report_results(site)`**: a markdown report with figures from the files that kinos and ruska have
-  written for a site (`report/report.md`): quality flags and the data behind the results first, then
-  snow, greenness trends and their sensor eras, browning and recovery, treeline and drivers, and how much
-  of the change the weather explains. Sections whose files are missing are skipped and listed, so it
-  works when only kinos or only ruska has been run. It also writes a single self-contained `report.html`
-  (figures embedded), easy to share and to print to PDF from a browser.
+- **`report_results(site)`**: one readable report of a site's kinos and ruska results (see
+  [Weather, recovery and the results report](#weather-recovery-and-the-results-report)).
 
 ### Output files
 
@@ -406,7 +402,9 @@ trend_diagnostics(cube)                                 # within-era trends, res
 modis_check(cube, "site_modis.rds")                     # optional: harmonisation against MODIS
 find_treeline(cube); site_predictors(cube)              # where greening happens:
 treeline_greening(cube); greening_drivers(cube)         #   treeline test, environmental drivers
+climate_response(cube); recovery(cube)                  # weather sensitivity, recovery after drops (needs kinos)
 site_report(cube)                                       # warnings, summary tables, figures
+report_results(file.path(base_dir, site))               # one report of the kinos and ruska results
 ```
 
 Before the cube, snowman's `locate_landsat()` checks every TM scene against the terrain, lakes and other
@@ -565,6 +563,40 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
   location), so a partial effect can even have the opposite sign of the raw pattern; the figures show the
   raw weighted means beside each partial effect, and flag strongly overlapping terms. Own rasters
   (grazing, geology) can be added with `extra`.
+
+### Weather, recovery and the results report
+
+These steps read the fitted results; weather never enters the phenology or trend models, so the
+attribution is not circular.
+
+- `read_kinos()` reads the sibling package kinos' daily ERA5-Land weather of the site (lapse-rate
+  corrected to each pixel's elevation) and its yearly snow maps, on the cube grid. kinos maps snow only
+  in the open; forest pixels are filled from the terrain and the nearby open ground (`snow_imputed`).
+- `climate_response()`: per response (spring and autumn shift, peak and season mean of an index) and
+  pixel, the sensitivity to weather features placed by the pixel's own phenology and melt-out: melt-out
+  day, temperature after melt-out, frost after melt-out, summer temperature, vapour pressure deficit,
+  precipitation and radiation, autumn temperature, winter thaw and rain, and the previous summer. The
+  model is chosen at landscape level by blocked cross-validation (with a permutation test), fitted per
+  pixel by weighted regression with a linear trend, and shrunk towards the cluster. The observed trend is
+  split into a climate-expected part (sensitivity x the trend of the weather) and an unexplained part
+  (grazing, people, lagged vegetation change, correction errors). Also the climate and residual
+  variability and their autocorrelation, as measures of stability. `results/climate_<index>.tif`,
+  `summary/climate_{landscape,terms,pixels}_<index>.csv`.
+- `recovery()`: for every pixel and browning event of `annual_drops()` (relative change), the drop
+  (resistance), the recovered share 1-2, 4-6, 9-11 and 14-16 years after the low point, and an
+  exponential recovery curve; events with too few later years are censored.
+  `results/recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`.
+- `report_results(site)` writes one readable report of everything kinos and ruska have produced for a
+  site, in `<site>/report/`: `report.md` with its `figures/`, and a self-contained `report.html` (figures
+  embedded; share it as one file or print it to PDF from a browser). It opens with headlines and a
+  table of quality flags (OK / CHECK / PROBLEM: scene and mask shares, geometry rejections, convergence,
+  data-poor years, undetermined timing, sensor offsets and their source, harmonisation diagnostics, haze,
+  report warnings; kinos's snow model skill and coverage), then snow and what drives its change (kinos),
+  greenness trends and their sensor eras, browning and recovery, treeline and drivers, weather and the
+  greenness trend, and an appendix (sensor offsets, warnings, run times and versions). Nothing is recomputed: numbers come from
+  the result tables with their periods. Sections whose files are missing are skipped and listed under
+  "Not available", so it works for kinos alone, ruska alone, or a partial run, and for a folder gathered
+  for sharing. It returns the path with the flags and the missing parts as attributes.
 
 ### Validation
 

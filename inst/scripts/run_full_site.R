@@ -15,6 +15,10 @@
 # Outputs: <base_dir>/<site>/ruska/cube     working data (removable at the end)
 #          <base_dir>/<site>/ruska/results  maps and products
 #          <base_dir>/<site>/ruska/summary  tables (with a site column), figures, provenance
+#          <base_dir>/<site>/report         report_results(): report.md / report.html of kinos + ruska
+#          <base_dir>/<site>/pipeline       run times and versions for the report
+#
+# Restart R after installing a new version: a loaded ruska stays in the session.
 # ==========================================================================
 library(snowman)
 library(ruska)
@@ -38,6 +42,8 @@ run_snowman   <- FALSE  # TRUE: download, geolocate and classify (steps already 
 run_snow_vars <- FALSE  # TRUE: snowman's snow variables (snow-cover days etc.; a predictor in greening_drivers())
 run_tuning    <- FALSE  # tune_smoothing(): ~20 min per site on one core
 run_y99       <- TRUE   # sensitivity: trends over 1999-2026 on 3000 sampled pixels (TM-era check)
+run_eras      <- TRUE   # trends within each sensor era (TM, ETM+, OLI): independent of the sensor correction;
+                        # maps of the key metrics per era in results/trend_<v>_eras.tif
 run_analyses  <- TRUE   # treeline test and drivers of greening (needs mgcv)
 modis_file    <- NA     # path to <site>_modis_1.rds for the MODIS check, NA to skip
 max_obs       <- 8e5    # sensor_offsets(); 4e5 if that step runs out of memory
@@ -165,6 +171,12 @@ if (run_y99) {
     list(landscape = tr$landscape)
   })
 }
+if (run_eras) {
+  timed("ruska: fit_era_trends", {
+    fit_era_trends(cube(), workers = cores, memmax = memmax)
+    read.csv(file.path(ruska_dirs(cube())$summary, "era_trends.csv"))
+  })
+}
 timed("ruska: sen_trends", { sen_trends(cube()); NULL })
 # relative_change() peaked at ~9.6 GB at Rastigaisa (1500 scenes): fewer workers if memory is tight
 timed("ruska: relative_change", { relative_change(cube(), workers = cores, memmax = memmax); NULL })
@@ -223,6 +235,24 @@ if (kinos_ok && n_draws > 0) {
 # sensor offsets, landscape trends, timing support, haze, MODIS offsets, README files)
 timed("ruska: site_report", { r <- site_report(cube()); list(warnings = r$warnings) })
 
+# ---- 7. results report of the site (kinos and ruska) -------------------------------------------------
+# report_results() writes <base_dir>/<site>/report/report.md and report.html (figures embedded); it uses
+# what exists, so it also works before kinos has run. Its appendix reads the run times and versions from
+# <base_dir>/<site>/pipeline/, so copy them there first.
+pipe_dir <- file.path(base_dir, site, "pipeline")
+dir.create(pipe_dir, showWarnings = FALSE, recursive = TRUE)
+file.copy(timing_file, file.path(pipe_dir, "timing.csv"), overwrite = TRUE)
+pk <- c("ruska", "snowman", "kinos", "terra", "mgcv")
+pk <- pk[vapply(pk, requireNamespace, logical(1), quietly = TRUE)]
+writeLines(c(R.version.string, paste(pk, vapply(pk, function(p) as.character(packageVersion(p)), ""))),
+           file.path(pipe_dir, "versions.txt"))
+# After kinos has run for the site later, call report_results(file.path(base_dir, site)) again (or delete
+# this step's row from timing.csv), so the report includes snow and the weather sections.
+timed("ruska: report_results", {
+  rp <- report_results(file.path(base_dir, site))
+  attr(rp, "flags")
+})
+
 # ---- Summary ----------------------------------------------------------------------------------------
 message("\nTotal ", round(as.numeric(difftime(Sys.time(), t_all, units = "mins")), 1), " min this session")
 tm <- read.csv(timing_file)
@@ -257,6 +287,12 @@ show_csv("drivers/drivers_trend_fit.csv", "Drivers of the trends: model fit",
          c("response", "n", "dev_expl", "cv_r2", "cv_r2_no_location", "n_blocks"))
 rw <- file.path(out_dir, "ruska_site_report.rds")
 if (file.exists(rw)) { cat("\nReport warnings:\n"); writeLines(readRDS(rw)$warnings) }
+fl <- file.path(out_dir, "ruska_report_results.rds")
+if (file.exists(fl)) {
+  f <- readRDS(fl); f <- f[f$status %in% c("check", "fail"), , drop = FALSE]
+  cat("\nQuality flags needing attention (", nrow(f), "; full report in ", file.path(base_dir, site, "report"), "):\n", sep = "")
+  if (nrow(f)) print(f[, c("area", "check", "status", "value")], row.names = FALSE)
+}
 
 # ---- Optional: free space once everything that needs the data is done -------------------------------
 # What stays in any case: results/ and summary/ (maps, tables, figures, provenance).
