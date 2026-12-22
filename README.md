@@ -317,7 +317,8 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
   written for a site (`report/report.md`): quality flags and the data behind the results first, then
   snow, greenness trends and their sensor eras, browning and recovery, treeline and drivers, and how much
   of the change the weather explains. Sections whose files are missing are skipped and listed, so it
-  works when only kinos or only ruska has been run.
+  works when only kinos or only ruska has been run. It also writes a single self-contained `report.html`
+  (figures embedded), easy to share and to print to PDF from a browser.
 
 ### Output files
 

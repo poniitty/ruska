@@ -28,8 +28,11 @@
 #' @param figures Draw the figures (default TRUE; FALSE gives tables only).
 #' @param maps Draw the maps (default TRUE; they need the result rasters).
 #' @param map_px Longest side of the maps in pixels (rasters are aggregated to this; default 240).
+#' @param html Also write a single self-contained html file next to the markdown (default TRUE): the
+#'   figures are embedded in the page, so it can be emailed or shared on its own, and printed to PDF
+#'   from a browser.
 #' @param quiet Do not print progress messages.
-#' @return The path of the report (invisibly), with attributes `flags` (the quality flags as a data
+#' @return The path of the markdown report (invisibly), with attributes `html` (the html file or NULL), `flags` (the quality flags as a data
 #'   frame) and `missing` (the sections that were left out and the files they needed).
 #' @examples
 #' \dontrun{
@@ -38,7 +41,7 @@
 #' }
 #' @export
 report_results <- function(site, out_dir = NULL, file = "report.md", title = NULL, var = "ndvi",
-                           figures = TRUE, maps = TRUE, map_px = 240, quiet = FALSE) {
+                           figures = TRUE, maps = TRUE, map_px = 240, html = TRUE, quiet = FALSE) {
   root <- rr_root(site)
   name <- basename(root)
   if (is.null(out_dir)) out_dir <- file.path(root, "report")
@@ -92,10 +95,16 @@ report_results <- function(site, out_dir = NULL, file = "report.md", title = NUL
   out <- c(out, rr_not_available(cx))
   path <- file.path(out_dir, file)
   writeLines(out, path)
-  if (!cx$quiet) message("report_results: wrote ", path)
+  hpath <- NULL
+  if (isTRUE(html)) {
+    hpath <- sub("\\.md$", ".html", path)
+    if (identical(hpath, path)) hpath <- paste0(path, ".html")
+    writeLines(rr_md2html(out, title, out_dir), hpath, useBytes = TRUE)
+  }
+  if (!cx$quiet) message("report_results: wrote ", path, if (!is.null(hpath)) paste0(" and ", hpath))
   fl <- if (length(cx$flags)) do.call(rbind, lapply(cx$flags, as.data.frame, stringsAsFactors = FALSE)) else NULL
   miss <- if (length(cx$missing)) do.call(rbind, lapply(cx$missing, as.data.frame, stringsAsFactors = FALSE)) else NULL
-  structure(path, flags = fl, missing = miss)
+  structure(path, html = hpath, flags = fl, missing = miss)
 }
 
 # ---- infrastructure ---------------------------------------------------------------------------
@@ -983,4 +992,83 @@ rr_sec_appendix <- function(cx) {
   }
   v <- rr_lines(cx, "pipeline/versions.txt")
   if (!is.null(v)) rr_p(cx, "Software: ", paste(v[nzchar(v)], collapse = "; "), ".")
+}
+
+# ---- html output ---------------------------------------------------------------------------------
+# A small converter for the markdown subset the report uses (headings, tables, bullets, images, bold,
+# italic, code). Figures are embedded as base64, so the html is one self-contained file.
+
+rr_b64 <- function(path) {
+  x <- readBin(path, "raw", file.info(path)$size)
+  n <- length(x)
+  pad <- (3 - n %% 3) %% 3
+  v <- c(as.integer(x), rep(0L, pad))
+  m <- matrix(v, nrow = 3)
+  w <- m[1, ] * 65536 + m[2, ] * 256 + m[3, ]
+  chars <- c(LETTERS, letters, 0:9, "+", "/")
+  idx <- cbind(w %/% 262144, (w %/% 4096) %% 64, (w %/% 64) %% 64, w %% 64) + 1
+  out <- chars[t(idx)]
+  if (pad > 0) out[(length(out) - pad + 1):length(out)] <- "="
+  paste(out, collapse = "")
+}
+
+rr_esc <- function(x) { x <- gsub("&", "&amp;", x, fixed = TRUE); x <- gsub("<", "&lt;", x, fixed = TRUE); gsub(">", "&gt;", x, fixed = TRUE) }
+
+rr_inline <- function(x) {
+  x <- rr_esc(x)
+  x <- gsub("`([^`]+)`", "<code>\\1</code>", x)
+  x <- gsub("\\*\\*([^*]+)\\*\\*", "<strong>\\1</strong>", x)
+  x
+}
+
+rr_md2html <- function(lines, title, dir) {
+  css <- "body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;color:#222}
+h1{border-bottom:2px solid #01665e;padding-bottom:.2em}h2{margin-top:2em;border-bottom:1px solid #ccc;padding-bottom:.15em;color:#01665e}h3{margin-top:1.4em}
+table{border-collapse:collapse;margin:.6em 0 1.2em;font-size:.9em}th,td{border:1px solid #ddd;padding:3px 8px;text-align:left;vertical-align:top}th{background:#f0f5f4}tr:nth-child(even) td{background:#fafafa}
+figure{margin:1em 0}figure img{max-width:100%;border:1px solid #eee}figcaption{font-size:.85em;color:#555}code{background:#f3f3f3;padding:0 3px;border-radius:3px}
+.table-wrap{overflow-x:auto}
+@media print{body{max-width:none;margin:0}h2{page-break-before:auto}table,figure{page-break-inside:avoid}}"
+  out <- c("<!DOCTYPE html>", "<html><head><meta charset='utf-8'>", paste0("<title>", rr_esc(title), "</title>"),
+           paste0("<style>", css, "</style></head><body>"))
+  i <- 1L; n <- length(lines); inlist <- FALSE
+  close_list <- function() if (inlist) { out <<- c(out, "</ul>"); inlist <<- FALSE }
+  while (i <= n) {
+    l <- lines[i]
+    if (grepl("^\\|", l)) {
+      close_list()
+      j <- i; while (j <= n && grepl("^\\|", lines[j])) j <- j + 1L
+      tb <- lines[i:(j - 1L)]
+      cells <- function(r) { r <- sub("^\\|\\s*", "", sub("\\s*\\|$", "", r)); strsplit(r, "\\s*\\|\\s*")[[1]] }
+      hd <- cells(tb[1]); rows <- tb[-(1:2)]
+      out <- c(out, "<div class='table-wrap'><table>", paste0("<tr>", paste0("<th>", vapply(hd, rr_inline, ""), "</th>", collapse = ""), "</tr>"))
+      for (r in rows) out <- c(out, paste0("<tr>", paste0("<td>", vapply(cells(r), rr_inline, ""), "</td>", collapse = ""), "</tr>"))
+      out <- c(out, "</table></div>")
+      i <- j; next
+    }
+    if (grepl("^!\\[", l)) {
+      close_list()
+      cap <- sub("^!\\[(.*)\\]\\(.*\\)$", "\\1", l); src <- sub("^!\\[.*\\]\\((.*)\\)$", "\\1", l)
+      p <- file.path(dir, src)
+      img <- if (file.exists(p)) paste0("data:image/png;base64,", rr_b64(p)) else src
+      out <- c(out, paste0("<figure><img src='", img, "' alt='", rr_esc(cap), "'><figcaption>", rr_esc(cap), "</figcaption></figure>"))
+      i <- i + 1L
+      if (i <= n && grepl("^_.*_$", lines[i])) i <- i + 1L   # the italic caption line repeats the alt text
+      next
+    }
+    if (grepl("^#{1,3} ", l)) {
+      close_list()
+      k <- nchar(sub("^(#+) .*", "\\1", l)); out <- c(out, paste0("<h", k, ">", rr_inline(sub("^#+ ", "", l)), "</h", k, ">")); i <- i + 1L; next
+    }
+    if (grepl("^- ", l)) {
+      if (!inlist) { out <- c(out, "<ul>"); inlist <- TRUE }
+      out <- c(out, paste0("<li>", rr_inline(sub("^- ", "", l)), "</li>")); i <- i + 1L; next
+    }
+    if (!nzchar(trimws(l))) { close_list(); i <- i + 1L; next }
+    close_list()
+    if (grepl("^_.*_$", l)) out <- c(out, paste0("<p><em>", rr_inline(sub("^_(.*)_$", "\\1", l)), "</em></p>"))
+    else out <- c(out, paste0("<p>", rr_inline(l), "</p>"))
+    i <- i + 1L
+  }
+  close_list()
+  c(out, "</body></html>")
 }
