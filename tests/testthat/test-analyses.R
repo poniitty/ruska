@@ -89,6 +89,33 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   expect_false("typical" %in% gt$importance$term)
   s <- collect_summaries(ruska_dirs(cb)$summary)
   expect_true(all(c("drivers/drivers_trend_fit", "treeline", "treeline_tests_trend") %in% names(s)))
+  # snow-cover change from kinos' yearly maps over the trend's years: planted slopes, forest left out by kinos
+  md <- file.path(b, "synthetic_ls", "kinos", "results", "maps")
+  dir.create(md, recursive = TRUE, showWarnings = FALSE)
+  yrs <- 2000:2022
+  sl_true <- 8 * sin(as.vector(t(cc)) / 5)                         # days per decade
+  scd <- sapply(yrs, function(y) 200 - 0.05 * (zv - 600) + sl_true * (y - 2011) / 10 + stats::rnorm(length(zv), 0, 3))
+  scd[lc == 10, ] <- NA
+  rs <- terra::rast(tmpl, nlyrs = length(yrs)); names(rs) <- yrs
+  terra::values(rs) <- scd
+  terra::writeRaster(rs, file.path(md, "scd_annual.tif"), overwrite = TRUE)
+  sc <- suppressMessages(snow_scd_change(cb, c(2005, 2020)))
+  expect_equal(attr(sc, "years"), c(2005L, 2020L))
+  scv <- terra::values(sc$snow_scd_change, mat = FALSE)
+  imp <- terra::values(sc$snow_change_imputed, mat = FALSE)
+  open <- which(lc != 10 & imp == 0)
+  expect_gt(stats::cor(scv[open], sl_true[open]), 0.95)
+  expect_true(all(is.finite(scv[lc == 10 & !is.na(imp)])))        # forest filled
+  expect_true(all(imp[lc == 10 & !is.na(imp)] == 1))
+  expect_null(suppressMessages(snow_scd_change(cb, c(1980, 2020))))  # kinos maps cover too little of it
+  # in the drivers model, for the trend's own years
+  saveRDS(list(period = c(2005L, 2020L)), file.path(ruska_dirs(cb)$results, "trends.rds"))
+  gd3 <- suppressMessages(greening_drivers(cb, metrics = "mean", n = 2000, folds = 3, block_m = 300,
+                                           importance = FALSE, plot = FALSE))
+  f3 <- gd3$fit[gd3$fit$response == "ndvi_mean", ]
+  expect_true(grepl("snow_scd_change", f3$predictors))
+  expect_false(grepl("tree_share", f3$predictors))
+  expect_equal(c(f3$snow_change_start, f3$snow_change_end), c(2005, 2020))
   # a line across a corner of the site (almost all of it below): no belt, and no belt term
   tlf <- ruska_file(cb, "treeline.tif")
   tr <- terra::rast(tlf)

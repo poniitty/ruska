@@ -7,7 +7,7 @@
 default_driver_predictors(trend = TRUE)
 }
 \arguments{
-\item{trend}{Include the snow trend (for trend responses).}
+\item{trend}{Include the snow-cover change (for trend-type responses).}
 }
 \value{
 Character vector.
@@ -27,10 +27,12 @@ One predictor per aspect of the environment, each on the scale on which its effe
    \code{twi} \tab topographic wetness (depression-filled DEM) \cr
    \code{log_dist_water} \tab log10 distance (m, plus one pixel) to lakes and ponds: an effect that fades within tens of metres (no distance to streams: a stream threshold does not mean the same in every climate; TWI carries wetness) \cr
    \code{snow_scd} \tab mean snow-cover duration (kinos, forests filled from the open ground nearby; else snowman), or the mean melt-out day (\code{snow_sdd}) \cr
-   \code{tree_share} \tab share of tree cover within 300 m \cr
-   \code{kinos_scd_trend} \tab (trend responses) kinos' trend of snow-cover duration \cr
+   \code{snow_scd_change} \tab (trend-type responses) change of kinos' snow-cover duration over the same years as the response (\code{\link[=snow_scd_change]{snow_scd_change()}}: least-squares trend of the yearly maps, days per decade; forests filled from the open ground nearby) \cr
 }
 
+
+Tree cover around a pixel is not among them: elevation, the treeline belt and the forest class of land
+cover describe it, and as a separate smooth it took over their effects.
 
 plus land cover (a factor) and, for trend-type responses, the pixel's typical value of the same index
 and metric (placed right after elevation). \code{\link[=screen_predictors]{screen_predictors()}} then leaves out those that the earlier
