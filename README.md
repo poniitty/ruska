@@ -323,7 +323,8 @@ Each site gets three folders under `<base_dir>/<site>/ruska/`:
 | `results/` | products: `metrics_`, `uncertainty_`, `trend_`, `relchange_` and `drops_<source>_` per index, `support.tif`, `drops.tif`, `events.tif`, `snow.tif`, `colour.tif`, `typical_features.tif`, `cluster.tif`, `class.tif`, `water.tif`, `predictors.tif`, `treeline.tif`; side runs with a suffix in `results/sensitivity/` |
 | `summary/` | small tables with a `site` column (`site.csv`, `years.csv`, `landscape_trends.csv`, `sensor_offsets.csv`, `drop_area_*.csv`, `treeline*.csv`, `drivers/`), `site.json`, `warnings.txt`, `diagnostics/`, `figures/` (report plots) and `provenance/` (scene tables, screening, clusters, priors and the sensor correction as used) |
 
-`README.txt` in `results/` and `summary/` lists every file. `ruska_file(cube, name)` finds a file in
+[OUTPUTS.md](OUTPUTS.md) documents every output file, layer and table column, with units and how to read
+them. `README.txt` in `results/` and `summary/` lists every file. `ruska_file(cube, name)` finds a file in
 any of the folders (and in the cube folder of runs from older versions; `organise_outputs()` moves such
 runs into this layout). `collect_summaries(paths)` binds the summary tables of many sites into one
 table each.
