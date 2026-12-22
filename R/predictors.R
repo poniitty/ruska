@@ -303,6 +303,13 @@ spread_stack <- function(A, nr, nc, known, gap, fact = NULL) {
 # repeated focal means (nearby open ground decides the local level). v: values (cells); X: covariates
 # (cells x k); land: cells to fill. Returns v with the gaps filled.
 impute_surface <- function(v, X, nr, nc, land, df = 3, max_iter = 200) {
+  # covariates undefined at the image edge (slope, topographic position): the column median, so that
+  # edge pixels are filled too (mostly by their neighbours' residuals)
+  X <- as.matrix(X)
+  for (j in seq_len(ncol(X))) {
+    bad <- !is.finite(X[, j])
+    if (any(bad) && any(!bad)) X[bad, j] <- stats::median(X[!bad, j])
+  }
   known <- is.finite(v) & stats::complete.cases(X)
   gap <- land & !is.finite(v) & stats::complete.cases(X)
   if (!any(gap) || sum(known) < 50) return(v)
@@ -463,4 +470,83 @@ season_window_doys <- function(cube) {
     if (!is.null(ax$window) && all(is.finite(ax$window))) return(round(season_doy(ax$window, ax$start_doy)))
   }
   c(152, 243)
+}
+
+#' Change of snow-cover duration over a period, from kinos' yearly maps
+#'
+#' The least-squares trend (days per decade) of kinos' snow-cover duration (`scd`, the expected number of
+#' snow-covered days in a hydrological year; `kinos/results/maps/scd_annual.tif`) over the given years, so
+#' that it describes the same period as a greenness trend. kinos names a hydrological year by the year it
+#' ends in, so hydrological year Y holds the snow before season-year Y's growing season. Computed from the
+#' yearly maps rather than taken from kinos' trend maps: those cover fixed periods, and kinos leaves the
+#' melt-out trend out where the snow does not form or melt every year, whereas a year without snow is simply
+#' few snow days here, so every pixel kinos mapped has a change. Pixels kinos did not map (forests; water,
+#' built-up land and fields are masked anyway) are filled like the mean snow-cover duration of
+#' [site_predictors()]: a regression on the terrain plus the residuals of the nearby open ground.
+#'
+#' @param cube A cube (or its directory).
+#' @param years First and last year of the period (season-years of the greenness trend).
+#' @param min_cover Smallest share of the period's years that kinos' maps (and each pixel) must have.
+#' @return A SpatRaster with `snow_scd_change` (days per decade) and `snow_change_imputed` (1 where filled),
+#'   attribute `years` (the years used), or NULL without kinos' maps or with too few of the period's years.
+#'   Also written to `results/snow_scd_change_<first>_<last>.tif`.
+#' @examples
+#' \dontrun{
+#' # kinos must have been run in the same site folder (results/maps/scd_annual.tif)
+#' sc <- snow_scd_change(cube, c(1999, 2026))
+#' }
+#' @export
+snow_scd_change <- function(cube, years, min_cover = 0.8) {
+  cube <- open_cube(cube)
+  site_dir <- file.path(cube$meta$base_dir, cube$meta$site_name)
+  f <- file.path(site_dir, "kinos", "results", "maps", "scd_annual.tif")
+  if (!file.exists(f) || length(years) != 2 || any(!is.finite(years))) return(NULL)
+  want <- seq(as.integer(years[1]), as.integer(years[2]))
+  out_f <- out_path_peek(cube, sprintf("snow_scd_change_%d_%d.tif", years[1], years[2]))
+  srcs <- c(f, site_dem(cube), ruska_file(cube, "water.tif"))
+  srcs <- srcs[!is.na(srcs) & file.exists(srcs)]
+  r <- terra::rast(f)
+  use <- intersect(want, suppressWarnings(as.integer(names(r))))
+  if (length(use) < max(5, min_cover * length(want))) {
+    message(sprintf("kinos snow maps cover %d of the %d years %d-%d: no snow-cover change", length(use),
+                    length(want), years[1], years[2]))
+    return(NULL)
+  }
+  if (file.exists(out_f) && all(file.mtime(srcs) <= file.mtime(out_f))) {
+    out <- terra::rast(out_f)
+    attr(out, "years") <- range(use)
+    return(out)
+  }
+  tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
+  M <- terra::values(on_grid(r[[as.character(use)]], tmpl, method = "bilinear"))
+  # least-squares slope per pixel over its own years (days per decade)
+  ok <- is.finite(M)
+  M[!ok] <- 0
+  tt <- matrix(use - mean(use), nrow(M), length(use), byrow = TRUE) * ok
+  n <- rowSums(ok); st <- rowSums(tt); sy <- rowSums(M)
+  sty <- rowSums(tt * M); stt <- rowSums(tt * tt)
+  den <- n * stt - st^2
+  v <- ifelse(n >= min_cover * length(use) & den > 0, 10 * (n * sty - st * sy) / den, NA)
+  # land: not masked (water, shores, built-up, fields), with a DEM value
+  masked <- read_water_mask(cube, 1, cube$meta$nrow)
+  if (is.null(masked)) masked <- rep(FALSE, length(v))
+  dem_f <- site_dem(cube)
+  topo <- NULL
+  if (!is.null(dem_f)) {
+    dem <- on_grid(terra::rast(dem_f)[[1]], tmpl, method = "bilinear")
+    topo <- topo_covariates(dem)
+  }
+  land <- !masked
+  if (!is.null(topo)) land <- land & is.finite(topo[, 1])
+  gap <- land & !is.finite(v)
+  if (any(gap) && !is.null(topo)) v <- impute_surface(v, topo, terra::nrow(tmpl), terra::ncol(tmpl), land)
+  out <- c(terra::rast(tmpl, vals = ifelse(land, v, NA)), terra::rast(tmpl, vals = ifelse(land, as.numeric(gap), NA)))
+  names(out) <- c("snow_scd_change", "snow_change_imputed")
+  of <- out_path(cube, basename(out_f))
+  terra::writeRaster(out, of, overwrite = TRUE, gdal = result_gdal())
+  out <- terra::rast(of)
+  attr(out, "years") <- range(use)
+  message(sprintf("Snow-cover change %d-%d (%d years): median %.1f days per decade; %d land pixels filled",
+                  min(use), max(use), length(use), stats::median(v[land], na.rm = TRUE), sum(gap)))
+  out
 }

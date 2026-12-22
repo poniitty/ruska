@@ -1940,6 +1940,17 @@ not global linear coefficients. Long-term change is the priority; browning episo
   10 % of n) pixels each side outside the belt). The Kilpisjarvi 10 km subset fails it (5 % below, 84 % above:
   the forest is a strip between the lake and the line), so the numbers above describe a belt it no longer gets;
   its drivers models are elevation-only again (block-CV R2 mean 0.45, peak 0.43).
+- Drivers predictor set (2026-12-22, maintainer): no `tree_share` (elevation, the treeline belt and the forest
+  class carry it; as a separate smooth it took over their effects); two snow variables: `snow_scd` (mean duration)
+  and, for trend / Sen / relchange responses, `snow_scd_change` over the response's own years (`response_period()`):
+  `snow_scd_change(cube, years)` (R/predictors.R) = least-squares slope (days / decade) of kinos'
+  results/maps/scd_annual.tif (hydrological year Y = winter before season-year Y), pixels with >= 80 % of the years,
+  NULL when kinos covers < 80 % of the period; kinos' trend maps were not used (fixed periods; sdd / onset trends
+  masked where snow is not every year, whereas a snow-free year is just few snow days in the annual SCD); gaps
+  (forests) filled by impute_surface() like snow_scd; cached as results/snow_scd_change_<y1>_<y2>.tif; fit table
+  snow_change_start / _end. kinos_scd_trend stays in predictors.tif but out of the defaults. impute_surface() now
+  fills undefined covariates (image-edge slope / TPI) with the column median, so edge pixels are filled too.
+  Kilpisjarvi test data has only sdd_annual.tif, so no real-data check yet.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

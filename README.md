@@ -543,8 +543,10 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
   wetness (TWI, flow routed on the depression-filled DEM; no distance to streams, whose threshold would not
   mean the same across climates), potential summer radiation, distance to water (also log-scaled), land cover and tree cover around, kinos' mean snow-cover
   duration (or melt-out day) and snow trends, with the forests that kinos leaves out filled from the terrain
-  and the nearby open ground (`snow_imputed`), snowman's snow variables, and the vertical distance to the
-  treeline (signed, and log10 of its absolute value) (`results/predictors.tif`).
+  and the nearby open ground (`snow_imputed`), snowman's snow variables, the vertical distance to the
+  treeline and a treeline belt (where the site clearly spans the line) (`results/predictors.tif`).
+  `snow_scd_change()`: the change of kinos' snow-cover duration over the years of a greenness trend, from its
+  yearly maps, forests filled the same way.
 - `find_treeline()`: the elevational treeline, with the model of the sibling package kinos (forest share
   by elevation, with aspect and, on sites of 10 km or more, a tilted plane).
 - `treeline_greening()`: greening in 25 m bands of elevation above and below the line; tests whether
@@ -553,13 +555,14 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
   bootstrap over 1 km blocks.
 - `greening_drivers()`: per metric a GAM (mgcv) on a large pixel sample with a planned predictor set
   (`default_driver_predictors()`: one predictor per aspect of the environment, on its natural scale;
-  elevation always in, the treeline as a zone on top of it). Predictors that the ones before them already
+  elevation always in, the treeline as a zone on top of it; snow-cover duration and, for trends, its
+  change over the same years; no tree cover around, which elevation, the belt and the forest class carry). Predictors that the ones before them already
   describe (nonlinear spline R2 > 0.7 with one, or > 0.9 with all together) are left out first
   (`screen_predictors()`, table `drivers_<response>_screening.csv`). A smooth of location is optional
   (`spatial = TRUE`; off by default, as it lowered the block-CV skill). Pixels are weighted by trend
   precision; the output reports model fit with spatial block cross-validation (also of location alone),
   variable importance, response shapes in words and figures, and for trends also typical values as
-  responses. Predictors in a landscape overlap (forest, tree cover, elevation below the treeline and one
+  responses. Predictors in a landscape overlap (forest, elevation below the treeline and one
   location), so a partial effect can even have the opposite sign of the raw pattern; the figures show the
   raw weighted means beside each partial effect, and flag strongly overlapping terms. Own rasters
   (grazing, geology) can be added with `extra`.

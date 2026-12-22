@@ -632,14 +632,25 @@ inputs (DEM, ESA WorldCover, snowman snow variables, kinos):
 | `solar` | ratio | Clear-sky direct radiation over the season window relative to flat ground (no cast shadows) |
 | `dist_water`, `log_dist_water` | m, log10(m + pixel) | Distance to water |
 | `landcover` | code | ESA WorldCover (10 tree, 20 shrub, 30 grass, 60 bare, 70 snow and ice, 90 wetland, 100 moss and lichen) |
-| `tree_share` | 0-1 | Tree cover within 300 m |
+| `tree_share` | 0-1 | Tree cover within 300 m (not a drivers predictor) |
 | `snow_scd` | days | Mean snow-cover duration (kinos where available, else snowman) |
 | `snow_sdd` | day of year | Mean melt-out (kinos), where kinos has no duration maps |
 | `snow_melt`, `snow_onset` | day | snowman's multi-year melt-out and onset |
 | `snow_imputed` | 0/1 | 1 = kinos snow filled from terrain and nearby open ground (forests) |
-| `kinos_scd_trend`, `kinos_sdd_trend`, `kinos_onset_trend` | days / decade | kinos snow trends (longest period; SCD trend gaps filled as above) |
+| `kinos_scd_trend`, `kinos_sdd_trend`, `kinos_onset_trend` | days / decade | kinos snow trends (longest period; SCD trend gaps filled as above). Not used by the drivers models, which take `snow_scd_change` over the response's own years (9.5) |
 | `dz_treeline` | m | Elevation above the treeline (negative below) |
 | `treeline_belt` | 0/1 | Within 200 m horizontally and 50 m vertically of the treeline (`site_predictors(belt_m, belt_dz)`); 0 everywhere where no line crosses the window or where less than `belt_side` (10 %) of the land lies outside the belt on either side of the line (the site does not clearly span the treeline) |
+
+### 9.5 `snow_scd_change_<first>_<last>.tif`
+
+Written by `snow_scd_change(cube, years)` (called by `greening_drivers()` for trend, Sen and relative-change
+responses, with the response's own years) where kinos' `results/maps/scd_annual.tif` exists and covers at least
+80 % of the years:
+
+| Layer | Unit | Meaning |
+|---|---|---|
+| `snow_scd_change` | days / decade | Least-squares trend of kinos' yearly snow-cover duration over the years (hydrological year Y = the winter before season-year Y). Every pixel kinos mapped has a value: a year without snow counts as few snow days, not as missing |
+| `snow_change_imputed` | 0/1 | 1 = filled from the terrain and the nearby open ground (kinos leaves forests out) |
 
 ### 9.4 `treeline.tif`
 
@@ -696,7 +707,8 @@ precision. Default responses are the trends of NDVI `mean`, `peak`, `integral`, 
   - `dev_expl`, `r2_adj`;
   - `cv_r2`: spatial block cross-validation, the honest skill;
   - `cv_r2_no_location`, `cv_r2_location_only`: how much location alone predicts;
-  - `predictors`, `period_start`, `period_end`.
+  - `predictors`, `period_start`, `period_end`;
+  - `snow_change_start`, `snow_change_end`: the years of `snow_scd_change` when it was a predictor.
 - `drivers_<response>_importance.csv`, per term:
   - `unique_dev`: deviance explained lost when the term is dropped, i.e. its unique contribution;
   - `alone_dev`: the term alone;

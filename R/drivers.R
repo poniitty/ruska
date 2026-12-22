@@ -95,10 +95,10 @@ response_units <- function(v, m, response) {
 #'
 #' Post-hoc models of per-pixel greening (trends of [fit_trends()], or their typical values, relative
 #' change, Sen slopes) against the environment of each pixel ([site_predictors()]; the default set
-#' [default_driver_predictors()] has one predictor per aspect: elevation, distance to the treeline (log)
-#' where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
-#' distance to water (log), snow-cover duration, tree cover around, land cover, the snow trend
-#' for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
+#' [default_driver_predictors()] has one predictor per aspect: elevation, the treeline belt where the site
+#' clearly spans a treeline, slope, solar radiation, east-west orientation, topographic position, wetness,
+#' distance to water (log), snow-cover duration, land cover, and for trend-type responses the change of
+#' snow-cover duration over the same years ([snow_scd_change()]) and the pixel's typical greenness). Predictors that the ones before
 #' them already describe are left out first ([screen_predictors()]), so that every effect in the model can
 #' be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 #'
@@ -130,11 +130,11 @@ response_units <- function(v, m, response) {
 #' alone), response shapes (partial effects with 95 % bands over the 2-98 % range of each predictor, and
 #' a short description: rising, falling, hump, valley) and concurvity (mgcv's estimate, and the worst case).
 #'
-#' Partial effects are conditional on the other predictors. Where predictors overlap (land cover, tree
-#' cover around, elevation above the treeline and location often describe the same forest belt) a partial
+#' Partial effects are conditional on the other predictors. Where predictors overlap (land cover, elevation,
+#' the treeline belt and location often describe the same forest belt) a partial
 #' effect can even have the opposite sign of the raw pattern: at the Kilpisjarvi Landsat subset tree pixels
 #' had the lowest raw NDVI mean trend (median -0.001 per decade vs +0.008 for grass and moss / lichen), but
-#' a positive partial effect, because the treeline term already took the forest's lower trend. So the
+#' a positive partial effect, because the treeline and tree-cover terms of that model version already took the forest's lower trend. So the
 #' figures and the `shapes` table (`kind` "marginal") also give the raw pattern: weighted means of the
 #' response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 #' others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
@@ -198,6 +198,15 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
   }
   xy <- terra::xyFromCell(tmpl, seq_len(terra::ncell(tmpl)))
   resp <- analysis_responses(cube, response, vars, metrics)
+  # snow-cover change over the same years as the response (trend-type responses, with kinos' yearly maps)
+  snow_years <- c(NA_integer_, NA_integer_)
+  if (response %in% c("trend", "sen", "relchange") && all(is.finite(resp$period))) {
+    sc <- snow_scd_change(cube, resp$period)
+    if (!is.null(sc)) {
+      P$snow_scd_change <- terra::values(sc[["snow_scd_change"]], mat = FALSE)
+      snow_years <- attr(sc, "years")
+    }
+  }
   if (is.null(k_spatial)) {
     e <- cube$meta$extent
     k_spatial <- as.integer(min(60, max(10, round((e[2] - e[1]) * (e[4] - e[3]) / 4e6))))
@@ -207,7 +216,7 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
   has_tl <- "treeline_belt" %in% names(P) && file.exists(ruska_file(cube, "treeline.csv")) &&
     isTRUE(as.logical(utils::read.csv(ruska_file(cube, "treeline.csv"))$detected[1]))
   if (is.null(predictors)) {
-    predictors <- default_driver_predictors(trend = response %in% c("trend", "sen"))
+    predictors <- default_driver_predictors(trend = response %in% c("trend", "sen", "relchange"))
     if (!has_tl) predictors <- setdiff(predictors, "treeline_belt")
     # one snow variable: kinos' (or snowman's) snow-cover duration, else the mean melt-out day
     if ("snow_scd" %in% names(P)) predictors <- setdiff(predictors, "snow_sdd")
@@ -337,10 +346,12 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
                           n_available = sum(ok), n_blocks = length(unique(D$block)), dev_expl = dev_full, r2_adj = sm$r.sq, cv_r2 = cv["full"],
                           cv_r2_no_location = cv["no_location"], cv_r2_location_only = cv["location_only"],
                           weighted = has_se, tau = sqrt(tau2), mean_se = if (has_se) mean(D$se) else NA,
-                          predictors = paste(c(facs, cont), collapse = ";"), row.names = NULL)
+                          predictors = paste(c(facs, cont), collapse = ";"),
+                          snow_change_start = if ("snow_scd_change" %in% cont) snow_years[1] else NA,
+                          snow_change_end = if ("snow_scd_change" %in% cont) snow_years[2] else NA, row.names = NULL)
     shapes <- response_shapes(m, D, cont, facs)
     shapes <- cbind(response = rn, kind = "partial", shapes)
-    # the raw (marginal) pattern beside each partial effect: with collinear predictors (land cover, tree cover,
+    # the raw (marginal) pattern beside each partial effect: with collinear predictors (land cover, treeline belt,
     # elevation above the treeline, location) a partial effect can have the opposite sign of the raw pattern
     mg <- marginal_shapes(D, cont, facs)
     if (!is.null(mg)) shapes <- rbind(shapes, cbind(response = rn, kind = "marginal", mg))
@@ -382,21 +393,22 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
 #' | `twi` | topographic wetness (depression-filled DEM) |
 #' | `log_dist_water` | log10 distance (m, plus one pixel) to lakes and ponds: an effect that fades within tens of metres (no distance to streams: a stream threshold does not mean the same in every climate; TWI carries wetness) |
 #' | `snow_scd` | mean snow-cover duration (kinos, forests filled from the open ground nearby; else snowman), or the mean melt-out day (`snow_sdd`) |
-#' | `tree_share` | share of tree cover within 300 m |
-#' | `kinos_scd_trend` | (trend responses) kinos' trend of snow-cover duration |
+#' | `snow_scd_change` | (trend-type responses) change of kinos' snow-cover duration over the same years as the response ([snow_scd_change()]: least-squares trend of the yearly maps, days per decade; forests filled from the open ground nearby) |
+#'
+#' Tree cover around a pixel is not among them: elevation, the treeline belt and the forest class of land
+#' cover describe it, and as a separate smooth it took over their effects.
 #'
 #' plus land cover (a factor) and, for trend-type responses, the pixel's typical value of the same index
 #' and metric (placed right after elevation). [screen_predictors()] then leaves out those that the earlier
 #' ones already describe.
-#' @param trend Include the snow trend (for trend responses).
+#' @param trend Include the snow-cover change (for trend-type responses).
 #' @return Character vector.
 #' @examples
 #' default_driver_predictors()
 #' @export
 default_driver_predictors <- function(trend = TRUE) {
   c("elevation", "treeline_belt", "slope", "solar", "eastness_hill", "tpi_large", "tpi_small", "twi",
-    "log_dist_water", "snow_scd", "snow_sdd", "tree_share", if (trend) "kinos_scd_trend",
-    "landcover")
+    "log_dist_water", "snow_scd", "snow_sdd", if (trend) "snow_scd_change", "landcover")
 }
 
 #' Leave out predictors that others already describe

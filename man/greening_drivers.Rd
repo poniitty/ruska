@@ -83,10 +83,10 @@ invisibly; the tables also in \verb{summary/drivers/} (\verb{drivers_<response>_
 \description{
 Post-hoc models of per-pixel greening (trends of \code{\link[=fit_trends]{fit_trends()}}, or their typical values, relative
 change, Sen slopes) against the environment of each pixel (\code{\link[=site_predictors]{site_predictors()}}; the default set
-\code{\link[=default_driver_predictors]{default_driver_predictors()}} has one predictor per aspect: elevation, distance to the treeline (log)
-where one was found, slope, solar radiation, east-west orientation, topographic position, wetness,
-distance to water (log), snow-cover duration, tree cover around, land cover, the snow trend
-for trends, and for trend-type responses the pixel's typical greenness). Predictors that the ones before
+\code{\link[=default_driver_predictors]{default_driver_predictors()}} has one predictor per aspect: elevation, the treeline belt where the site
+clearly spans a treeline, slope, solar radiation, east-west orientation, topographic position, wetness,
+distance to water (log), snow-cover duration, land cover, and for trend-type responses the change of
+snow-cover duration over the same years (\code{\link[=snow_scd_change]{snow_scd_change()}}) and the pixel's typical greenness). Predictors that the ones before
 them already describe are left out first (\code{\link[=screen_predictors]{screen_predictors()}}), so that every effect in the model can
 be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 }
@@ -119,11 +119,11 @@ of the predictors without the location smooth and of the location smooth alone),
 alone), response shapes (partial effects with 95 \% bands over the 2-98 \% range of each predictor, and
 a short description: rising, falling, hump, valley) and concurvity (mgcv's estimate, and the worst case).
 
-Partial effects are conditional on the other predictors. Where predictors overlap (land cover, tree
-cover around, elevation above the treeline and location often describe the same forest belt) a partial
+Partial effects are conditional on the other predictors. Where predictors overlap (land cover, elevation,
+the treeline belt and location often describe the same forest belt) a partial
 effect can even have the opposite sign of the raw pattern: at the Kilpisjarvi Landsat subset tree pixels
 had the lowest raw NDVI mean trend (median -0.001 per decade vs +0.008 for grass and moss / lichen), but
-a positive partial effect, because the treeline term already took the forest's lower trend. So the
+a positive partial effect, because the treeline and tree-cover terms of that model version already took the forest's lower trend. So the
 figures and the \code{shapes} table (\code{kind} "marginal") also give the raw pattern: weighted means of the
 response in bins of each predictor (per class for land cover). Read a partial effect as "with the
 others held fixed", and the importance (unique deviance) of overlapping terms as small by construction.
