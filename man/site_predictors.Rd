@@ -9,6 +9,9 @@ site_predictors(
   hill_m = 300,
   tpi_m = c(150, 1000),
   share_m = 300,
+  belt_m = 200,
+  belt_dz = 50,
+  belt_side = 0.1,
   force = FALSE
 )
 }
@@ -16,6 +19,12 @@ site_predictors(
 \item{cube}{A cube (or its directory).}
 
 \item{hill_m, tpi_m, share_m}{Scales (m): hillside aspect, topographic position (two scales), tree share.}
+
+\item{belt_m, belt_dz}{Treeline belt: horizontal distance to the line (m) and vertical distance to its
+elevation (m) at most.}
+
+\item{belt_side}{Smallest share of the site's land on each side of the line, outside the belt, for a
+belt to be made.}
 
 \item{force}{Build again even if \code{results/predictors.tif} is newer than its sources.}
 }
@@ -49,8 +58,13 @@ maps, \code{snow_sdd} (mean melt-out day of the year). kinos leaves out forests 
 so their snow values and kinos' SCD trend are filled from a regression on elevation, solar radiation
 and topographic position plus the residuals of the nearby open ground (\code{snow_imputed} = 1 where filled):
 the snow such a pixel would have without its canopy, not a measurement under it;
-\item \code{dz_treeline} (m above the elevational treeline) and \code{treeline_dist} (log10 of its absolute value
-plus 1 m: 0 at the line, 1 at 10 m, 2 at 100 m) where \code{\link[=find_treeline]{find_treeline()}} found one.
+\item \code{dz_treeline} (m above the elevational treeline) and \code{treeline_belt} (1 within \code{belt_m} horizontally of
+the line and within \code{belt_dz} vertically of it, else 0) where \code{\link[=find_treeline]{find_treeline()}} found one. The line is
+where \code{dz_treeline} changes sign between neighbouring pixels. The belt is made only where the site
+clearly has both sides of the line: at least \code{belt_side} of its land (not water, shores, built-up land or
+fields) outside the belt below the line and as much above it; otherwise \code{treeline_belt} is 0 everywhere
+(a site wholly or nearly wholly above or below the line, or one whose "line" is a small forest patch or
+a corner of the window), and \code{\link[=greening_drivers]{greening_drivers()}} leaves the term out.
 }
 }
 \examples{

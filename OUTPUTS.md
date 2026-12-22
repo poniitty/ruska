@@ -639,7 +639,7 @@ inputs (DEM, ESA WorldCover, snowman snow variables, kinos):
 | `snow_imputed` | 0/1 | 1 = kinos snow filled from terrain and nearby open ground (forests) |
 | `kinos_scd_trend`, `kinos_sdd_trend`, `kinos_onset_trend` | days / decade | kinos snow trends (longest period; SCD trend gaps filled as above) |
 | `dz_treeline` | m | Elevation above the treeline (negative below) |
-| `treeline_dist` | log10(m + 1) | Vertical distance to the treeline: 0 at the line, 2 at 100 m |
+| `treeline_belt` | 0/1 | Within 200 m horizontally and 50 m vertically of the treeline (`site_predictors(belt_m, belt_dz)`); 0 everywhere where no line crosses the window or where less than `belt_side` (10 %) of the land lies outside the belt on either side of the line (the site does not clearly span the treeline) |
 
 ### 9.4 `treeline.tif`
 

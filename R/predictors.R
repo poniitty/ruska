@@ -28,11 +28,20 @@
 #'   so their snow values and kinos' SCD trend are filled from a regression on elevation, solar radiation
 #'   and topographic position plus the residuals of the nearby open ground (`snow_imputed` = 1 where filled):
 #'   the snow such a pixel would have without its canopy, not a measurement under it;
-#' * `dz_treeline` (m above the elevational treeline) and `treeline_dist` (log10 of its absolute value
-#'   plus 1 m: 0 at the line, 1 at 10 m, 2 at 100 m) where [find_treeline()] found one.
+#' * `dz_treeline` (m above the elevational treeline) and `treeline_belt` (1 within `belt_m` horizontally of
+#'   the line and within `belt_dz` vertically of it, else 0) where [find_treeline()] found one. The line is
+#'   where `dz_treeline` changes sign between neighbouring pixels. The belt is made only where the site
+#'   clearly has both sides of the line: at least `belt_side` of its land (not water, shores, built-up land or
+#'   fields) outside the belt below the line and as much above it; otherwise `treeline_belt` is 0 everywhere
+#'   (a site wholly or nearly wholly above or below the line, or one whose "line" is a small forest patch or
+#'   a corner of the window), and [greening_drivers()] leaves the term out.
 #'
 #' @param cube A cube (or its directory).
 #' @param hill_m,tpi_m,share_m Scales (m): hillside aspect, topographic position (two scales), tree share.
+#' @param belt_m,belt_dz Treeline belt: horizontal distance to the line (m) and vertical distance to its
+#'   elevation (m) at most.
+#' @param belt_side Smallest share of the site's land on each side of the line, outside the belt, for a
+#'   belt to be made.
 #' @param force Build again even if `results/predictors.tif` is newer than its sources.
 #' @return The SpatRaster (also `results/predictors.tif`), invisibly.
 #' @examples
@@ -42,13 +51,15 @@
 #' }
 #' @export
 site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 300,
-                            force = FALSE) {
+                            belt_m = 200, belt_dz = 50, belt_side = 0.1, force = FALSE) {
   cube <- open_cube(cube)
   site_dir <- file.path(cube$meta$base_dir, cube$meta$site_name)
   out_f <- out_path_peek(cube, "predictors.tif")
   srcs <- predictor_sources(cube)
   if (!force && file.exists(out_f) && all(file.mtime(srcs[file.exists(srcs)]) <= file.mtime(out_f))) {
-    return(invisible(terra::rast(out_f)))
+    old <- terra::rast(out_f)
+    # predictors of older versions (treeline_dist, no belt) are rebuilt
+    if (!file.exists(ruska_file(cube, "treeline.tif")) || "treeline_belt" %in% names(old)) return(invisible(old))
   }
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
   on_grid <- function(r, method) {
@@ -134,9 +145,18 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
   tl <- ruska_file(cube, "treeline.tif")
   if (file.exists(tl)) {
     L$dz_treeline <- terra::rast(tl)[["dz_treeline"]]
-    # vertical distance to the treeline, log-scaled: the treeline as a zone (0 at the line, 1 at 10 m,
-    # 2 at 100 m), with elevation itself a separate predictor
-    L$treeline_dist <- log10(abs(L$dz_treeline) + 1)
+    # the treeline as a belt (0 / 1), with elevation itself a separate predictor: a function of elevation
+    # alone (such as the distance to a flat line) cannot be told apart from elevation
+    L$treeline_belt <- treeline_belt(L$dz_treeline, belt_m, belt_dz)
+    # only where the site clearly has both sides of the line: otherwise a "belt" along a forest patch or a
+    # corner of the window would stand for something else at every site
+    sides <- treeline_sides(L$dz_treeline, L$treeline_belt, land)
+    if (min(sides) < belt_side) {
+      message(sprintf("Treeline: %.0f %% of the land below and %.0f %% above the line outside the belt (< %.0f %%): no belt",
+                      100 * sides[["below"]], 100 * sides[["above"]], 100 * belt_side))
+      b <- terra::values(L$treeline_belt, mat = FALSE)
+      L$treeline_belt <- terra::rast(tmpl, vals = ifelse(is.na(b), NA, 0))
+    }
   }
   if (!length(L)) stop("No predictors could be made for ", cube$meta$site_name, call. = FALSE)
   for (nm in names(L)) names(L[[nm]]) <- nm
@@ -145,6 +165,44 @@ site_predictors <- function(cube, hill_m = 300, tpi_m = c(150, 1000), share_m = 
   terra::writeRaster(out, f, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
   message("Predictors written (", terra::nlyr(out), " layers: ", paste(names(out), collapse = ", "), ")")
   invisible(terra::rast(f))
+}
+
+# Internal: shares of the land (logical vector in cell order) below and above the line, outside the belt.
+treeline_sides <- function(dz, belt, land = NULL) {
+  z <- terra::values(dz, mat = FALSE); b <- terra::values(belt, mat = FALSE)
+  ok <- is.finite(z) & !is.na(b)
+  if (!is.null(land)) ok <- ok & land
+  n <- sum(ok)
+  if (!n) return(c(below = 0, above = 0))
+  c(below = sum(ok & b == 0 & z < 0) / n, above = sum(ok & b == 0 & z >= 0) / n)
+}
+
+# Internal: treeline belt, 1 where the pixel is within belt_m (m, horizontally) of the line and within belt_dz
+# (m) of its elevation, 0 elsewhere, NA where dz is NA. Line cells: dz changes sign towards a 4-neighbour.
+treeline_belt <- function(dz, belt_m = 200, belt_dz = 50) {
+  z <- terra::as.matrix(dz, wide = TRUE)
+  nr <- nrow(z); nc <- ncol(z)
+  pos <- z >= 0
+  line <- matrix(FALSE, nr, nc)
+  if (nr > 1) {
+    d <- pos[-1, , drop = FALSE] != pos[-nr, , drop = FALSE]; d[is.na(d)] <- FALSE
+    line[-1, ] <- line[-1, ] | d; line[-nr, ] <- line[-nr, ] | d
+  }
+  if (nc > 1) {
+    d <- pos[, -1, drop = FALSE] != pos[, -nc, drop = FALSE]; d[is.na(d)] <- FALSE
+    line[, -1] <- line[, -1] | d; line[, -nc] <- line[, -nc] | d
+  }
+  out <- terra::rast(dz)
+  if (!any(line)) {
+    terra::values(out) <- ifelse(is.na(as.vector(t(z))), NA, 0)
+    return(out)
+  }
+  ln <- terra::rast(dz)
+  terra::values(ln) <- ifelse(as.vector(t(line)), 1, NA)
+  dist <- terra::values(terra::distance(ln), mat = FALSE)
+  zz <- as.vector(t(z))
+  terra::values(out) <- ifelse(is.na(zz), NA, as.numeric(dist <= belt_m & abs(zz) <= belt_dz))
+  out
 }
 
 # Internal: where a results file is written, without creating the folder or removing an old copy

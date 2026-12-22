@@ -22,12 +22,14 @@ greening_drivers(
   screen = TRUE,
   max_r2_pair = 0.7,
   max_r2 = 0.9,
+  min_belt = 50,
+  belt_side = 0.1,
   plot = TRUE,
   seed = 1
 )
 }
 \arguments{
-\item{cube}{A cube (or its directory) after the step that made the responses (\code{\link[=fit_trends]{fit_trends()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=sen_trends]{sen_trends()}} or \code{\link[=relative_change]{relative_change()}}). \code{\link[=site_predictors]{site_predictors()}} runs when its file is missing or stale; run \code{\link[=find_treeline]{find_treeline()}} first to have \code{treeline_dist}.}
+\item{cube}{A cube (or its directory) after the step that made the responses (\code{\link[=fit_trends]{fit_trends()}}, \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=sen_trends]{sen_trends()}} or \code{\link[=relative_change]{relative_change()}}). \code{\link[=site_predictors]{site_predictors()}} runs when its file is missing or stale; run \code{\link[=find_treeline]{find_treeline()}} first to have the treeline belt.}
 
 \item{response}{\code{"trend"} (default), \code{"typical"}, \code{"relchange"} or \code{"sen"}.}
 
@@ -36,7 +38,7 @@ greening_drivers(
 \item{metrics}{Metrics (default \code{\link[=analysis_metrics]{analysis_metrics()}}).}
 
 \item{predictors}{Predictor names in priority order (default \code{\link[=default_driver_predictors]{default_driver_predictors()}}: one per aspect
-of the environment, on the scale on which it is expected to act; \code{treeline_dist} where a treeline was
+of the environment, on the scale on which it is expected to act; the treeline belt where a treeline was
 found; for trend-type responses also the pixel's typical value of the same index and metric). Those that
 the ones before them already describe are left out (\code{\link[=screen_predictors]{screen_predictors()}}).}
 
@@ -63,6 +65,12 @@ that it takes up broad patterns, not the local ones that the predictors describe
 \item{screen, max_r2_pair, max_r2}{Leave out predictors that the ones before them already describe
 (\code{\link[=screen_predictors]{screen_predictors()}}; table \verb{drivers_<response>_screening.csv}).}
 
+\item{min_belt}{Fewest sampled pixels in the treeline belt for the belt term.}
+
+\item{belt_side}{Smallest share of the sampled pixels below the line, and above it, outside the belt for the
+belt term (at least \code{min_belt} pixels each): the term is used only where the analysed area clearly has
+both sides of the treeline.}
+
 \item{plot}{Write the response shapes to \verb{summary/figures/}.}
 
 \item{seed}{Random seed.}
@@ -83,7 +91,17 @@ them already describe are left out first (\code{\link[=screen_predictors]{screen
 be estimated from variation of its own. One generalised additive model per response (mgcv::bam):
 }
 \details{
-\code{y = intercept + landcover + s(x1) + ... + s(xp) [+ s(easting, northing)] + e}
+\code{y = intercept + landcover [+ treeline_belt] + s(x1) + ... + s(xp) [+ s(easting, northing)] + e}
+
+The treeline belt (\code{treeline_belt} of \code{\link[=site_predictors]{site_predictors()}}: within 200 m horizontally and 50 m vertically of
+the line) is a 0 / 1 term beside the smooth of elevation: its coefficient is how much greening in the belt
+differs from what elevation (and the other predictors) give there. It is kept out of the screening (on a
+small site with a flat line it is nearly an elevation band, so the screening would drop it; judge it by its
+standard error and its concurvity instead). It is used only where the analysed area clearly has both sides
+of the treeline: at least \code{min_belt} sampled pixels in the belt, and at least \code{belt_side} of the sample (and
+\code{min_belt} pixels) outside the belt below the line and as much above it. A site wholly or nearly wholly
+above or below the line, or one whose line runs only round a forest patch or across a corner of the window,
+has no belt term (and \code{\link[=site_predictors]{site_predictors()}} makes no belt where the site's land fails the same test).
 
 on a random sample of \code{n} pixels. Uncertainty: each pixel is weighted by its precision, 1 / (SE^2 +
 tau^2), with tau^2 the spread of the true values around the model (estimated from the residuals) and

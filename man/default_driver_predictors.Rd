@@ -19,7 +19,7 @@ One predictor per aspect of the environment, each on the scale on which its effe
 \tabular{ll}{
    predictor \tab what it stands for \cr
    \code{elevation} \tab elevation (m): temperature, exposure, everything that changes with height \cr
-   \code{treeline_dist} \tab log10 of the vertical distance to the treeline (m, either side) + 1: the treeline zone vs the rest; with \code{elevation} in the model it tells whether the zone itself differs \cr
+   \code{treeline_belt} \tab 0 / 1: within 200 m horizontally and 50 m vertically of the treeline (where one was found in the window); a parametric term beside the smooth of elevation, so its coefficient is the belt's own difference \cr
    \code{slope} \tab steepness (degrees): soil depth, disturbance, drainage \cr
    \code{solar} \tab clear-sky direct radiation on the slope over the season relative to flat ground: the energy side of aspect (it replaces northness, r ~0.99 with it) \cr
    \code{eastness_hill} \tab east-west orientation of the hillside (300 m): morning vs afternoon sun, prevailing winds \cr
