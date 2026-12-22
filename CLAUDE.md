@@ -1933,6 +1933,13 @@ not global linear coefficients. Long-term change is the priority; browning episo
   trends, line z_mean 512 m): belt 11.5 % of land (2592 px), concurvity 0.55; partial effect mean -0.0041 (95 %
   -0.0045..-0.0037), peak -0.0060 / decade (raw -0.011 / -0.013), unique deviance 0.010 / 0.014; block-CV R2 mean
   0.45 -> 0.49, peak 0.43 -> 0.46; elevation still rising (unique 0.061 / 0.063).
+  Two sides required (maintainer, same day: a belt where the site does not clearly span the line gives weird
+  results): `site_predictors(belt_side = 0.1)` makes the belt only where >= 10 % of the land (no water, shores,
+  built-up, fields) lies outside the belt below the line and >= 10 % above it (`treeline_sides()`), else all 0
+  with a message; `greening_drivers(belt_side = 0.1)` applies the same test to the sample (>= max(min_belt,
+  10 % of n) pixels each side outside the belt). The Kilpisjarvi 10 km subset fails it (5 % below, 84 % above:
+  the forest is a strip between the lake and the line), so the numbers above describe a belt it no longer gets;
+  its drivers models are elevation-only again (block-CV R2 mean 0.45, peak 0.43).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

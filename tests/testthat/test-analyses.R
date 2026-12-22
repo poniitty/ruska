@@ -89,6 +89,17 @@ test_that("land-cover mask, treeline, predictors, treeline greening and drivers 
   expect_false("typical" %in% gt$importance$term)
   s <- collect_summaries(ruska_dirs(cb)$summary)
   expect_true(all(c("drivers/drivers_trend_fit", "treeline", "treeline_tests_trend") %in% names(s)))
+  # a line across a corner of the site (almost all of it below): no belt, and no belt term
+  tlf <- ruska_file(cb, "treeline.tif")
+  tr <- terra::rast(tlf)
+  tr2 <- tr[["dz_treeline"]] - 280
+  names(tr2) <- "dz_treeline"
+  terra::writeRaster(tr2, tlf, overwrite = TRUE)
+  expect_message(pr2 <- site_predictors(cb, force = TRUE), "no belt")
+  expect_true(all(terra::values(pr2$treeline_belt, mat = FALSE) %in% c(0, NA)))
+  gd2 <- suppressMessages(greening_drivers(cb, metrics = "mean", n = 2000, folds = 3, block_m = 300,
+                                           importance = FALSE, plot = FALSE))
+  expect_false(grepl("treeline_belt", gd2$fit$predictors[gd2$fit$response == "ndvi_mean"]))
 })
 
 test_that("find_treeline() reports a missing treeline without failing", {

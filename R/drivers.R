@@ -108,8 +108,11 @@ response_units <- function(v, m, response) {
 #' the line) is a 0 / 1 term beside the smooth of elevation: its coefficient is how much greening in the belt
 #' differs from what elevation (and the other predictors) give there. It is kept out of the screening (on a
 #' small site with a flat line it is nearly an elevation band, so the screening would drop it; judge it by its
-#' standard error and its concurvity instead) and left out where the sample has fewer than `min_belt` belt
-#' pixels (no treeline in the window, or forest only below it).
+#' standard error and its concurvity instead). It is used only where the analysed area clearly has both sides
+#' of the treeline: at least `min_belt` sampled pixels in the belt, and at least `belt_side` of the sample (and
+#' `min_belt` pixels) outside the belt below the line and as much above it. A site wholly or nearly wholly
+#' above or below the line, or one whose line runs only round a forest patch or across a corner of the window,
+#' has no belt term (and [site_predictors()] makes no belt where the site's land fails the same test).
 #'
 #' on a random sample of `n` pixels. Uncertainty: each pixel is weighted by its precision, 1 / (SE^2 +
 #' tau^2), with tau^2 the spread of the true values around the model (estimated from the residuals) and
@@ -156,7 +159,10 @@ response_units <- function(v, m, response) {
 #' @param block_m,folds Spatial block cross-validation.
 #' @param importance Refit without each term (unique importance) and with each term alone.
 #' @param min_share Land-cover classes with fewer pixels are pooled as "other".
-#' @param min_belt Fewest sampled pixels in the treeline belt (and outside it) for the belt term.
+#' @param min_belt Fewest sampled pixels in the treeline belt for the belt term.
+#' @param belt_side Smallest share of the sampled pixels below the line, and above it, outside the belt for the
+#'   belt term (at least `min_belt` pixels each): the term is used only where the analysed area clearly has
+#'   both sides of the treeline.
 #' @param plot Write the response shapes to `summary/figures/`.
 #' @param screen,max_r2_pair,max_r2 Leave out predictors that the ones before them already describe
 #'   ([screen_predictors()]; table `drivers_<response>_screening.csv`).
@@ -174,7 +180,7 @@ response_units <- function(v, m, response) {
 greening_drivers <- function(cube, response = c("trend", "typical", "relchange", "sen"), vars = "ndvi",
                              metrics = NULL, predictors = NULL, extra = NULL, n = 30000, k = 6, spatial = FALSE,
                              k_spatial = NULL, block_m = 1000, folds = 5, importance = TRUE, min_share = 0.01,
-                             screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, min_belt = 50, plot = TRUE, seed = 1) {
+                             screen = TRUE, max_r2_pair = 0.7, max_r2 = 0.9, min_belt = 50, belt_side = 0.1, plot = TRUE, seed = 1) {
   if (!requireNamespace("mgcv", quietly = TRUE)) stop("greening_drivers() needs the mgcv package", call. = FALSE)
   response <- match.arg(response)
   cube <- open_cube(cube)
@@ -253,8 +259,13 @@ greening_drivers <- function(cube, response = c("trend", "typical", "relchange",
     use_belt <- "treeline_belt" %in% names(X)
     if (use_belt) {
       nb <- sum(X$treeline_belt[idx] == 1)
-      if (nb < min_belt || length(idx) - nb < min_belt) {
-        message(rn, ": ", nb, " sampled pixels in the treeline belt: belt term left out")
+      # both sides of the line must be clearly present in the sample too (outside the belt)
+      zs <- if ("dz_treeline" %in% names(P)) P$dz_treeline[idx] else rep(NA_real_, length(idx))
+      out_b <- X$treeline_belt[idx] == 0
+      nbl <- sum(out_b & zs < 0, na.rm = TRUE); nab <- sum(out_b & zs >= 0, na.rm = TRUE)
+      if (nb < min_belt || min(nbl, nab) < max(min_belt, belt_side * length(idx))) {
+        message(rn, sprintf(": treeline belt term left out (sampled pixels: %d in the belt, %d below and %d above the line outside it)",
+                            nb, nbl, nab))
         use_belt <- FALSE
       } else D$treeline_belt <- factor(ifelse(X$treeline_belt[idx] == 1, "belt", "outside"), levels = c("outside", "belt"))
     }
