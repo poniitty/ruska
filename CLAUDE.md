@@ -1951,6 +1951,20 @@ not global linear coefficients. Long-term change is the priority; browning episo
   snow_change_start / _end. kinos_scd_trend stays in predictors.tif but out of the defaults. impute_surface() now
   fills undefined covariates (image-edge slope / TPI) with the column median, so edge pixels are filled too.
   Kilpisjarvi test data has only sdd_annual.tif, so no real-data check yet.
+- Geometry check on mountains (2026-12-22; maintainer's Kilimanjaro report: 546 of 993 scenes rejected; test data
+  release `kilimanjaro` of poniitty/kinos-testdata: snowman site of 333 x 333 px, same 993 scenes, + kinos outputs;
+  /home/claude/testdata/kili): the raw-NDVI peak test failed well-placed scenes where NDVI is a broad elevation
+  gradient (failing scenes had r 0.85-0.94 with the reference but peak ~0.03: 4 px away nearly as good). Now
+  `geometry_check(highpass = 3)`: the peak on NDVI minus its 7 x 7 local mean (`block_local_mean()`, NA-aware,
+  within the sample blocks) in scene and reference; r_hp in geometry.csv; shift estimates still on raw NDVI.
+  Kilimanjaro 10 km: fails 208 -> 30 (Tier 1 178 / 608 -> 3 of tested; 4 real misplacements with peaks
+  -0.36..-0.59, 24 cloudy untested Tier 2); Kilpisjarvi cube_g3 scrambled TM Tier 2 still fail 34 / 37 (raw 35 / 37);
+  texture r of good scenes 0.6-0.8, scrambled 0.00 (checks/geom/hp.R). shift_cube_layers() was OOM-killed there
+  (whole 333-row x 993-scene file held twice at memmax 1): rows now sized for 4 copies; a stopped run leaves
+  shift_pending.rds (scenes, shifts, files done), which `finish_pending_shifts()` completes at the next
+  geometry_check() (skip the files done, then scenes.csv), and stale *_shift_tmp.tif are removed.
+  report_results(): "untested" now counts only scenes that failed for being untested (was every reason with the
+  word, incl. passes: "120 of them untested Tier 2" with 37 Tier 2 scenes in all).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
