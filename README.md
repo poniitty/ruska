@@ -313,6 +313,12 @@ Annual metrics per pixel and season-year, and for the typical curve (`metrics_<i
   - Plain-language warnings, including haze episodes found by `scene_check()` (scenes sitting well
     below the fitted curves across the landscape, which the screening missed).
 
+- **`report_results(site)`**: a markdown report with figures from the files that kinos and ruska have
+  written for a site (`report/report.md`): quality flags and the data behind the results first, then
+  snow, greenness trends and their sensor eras, browning and recovery, treeline and drivers, and how much
+  of the change the weather explains. Sections whose files are missing are skipped and listed, so it
+  works when only kinos or only ruska has been run.
+
 ### Output files
 
 Each site gets three folders under `<base_dir>/<site>/ruska/`:
