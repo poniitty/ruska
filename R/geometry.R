@@ -16,7 +16,12 @@
 #' minus the best correlation with the scene moved `shift_px` pixels in any of 8 directions. A well-placed
 #' scene correlates best at zero shift, also in spring with melting snow or late with low sun, when its
 #' correlation itself is low; a misplaced or scrambled scene does not. Scenes with `peak` < `min_peak` fail.
-#' Kilpisjarvi Landsat subset: Tier 1 peaks 0.16-0.42 (5-95 %), failing TM Tier 2 -0.22..0 (a plain
+#' The peak is taken on the fine texture, NDVI minus its local mean over (2 `highpass` + 1)^2 pixels, in the
+#' scene and the reference: on a mountain the NDVI pattern is mostly a broad elevation gradient, and the raw
+#' correlation of a well-placed scene was nearly as high 4 pixels away (Kilimanjaro: 30 % of Tier 1 scenes
+#' failed with raw NDVI, 0.5 % on the texture, while 34 of 37 scrambled Kilpisjarvi TM Tier 2 scenes still
+#' fail). `r` in geometry.csv is the raw correlation, `r_hp` the texture's.
+#' Kilpisjarvi Landsat subset (raw test): Tier 1 peaks 0.16-0.42 (5-95 %), failing TM Tier 2 -0.22..0 (a plain
 #' correlation threshold also failed 69 Tier 1 scenes in May-June and September-October). Scenes with too few
 #' clear sampled pixels (`min_px`) cannot be tested; with `untested = "tier"` (default) untested Tier 2 scenes
 #' fail, others pass.
@@ -40,6 +45,8 @@
 #' @param sample_px Approximate number of sampled pixels (default 20000).
 #' @param block_rows Rows per sampled block (default 24).
 #' @param shift_px Shift (pixels) of the peak test (default 4, 120 m at 30 m).
+#' @param highpass Half-width (pixels) of the local mean taken off before the peak test (default 3, a 7 x 7
+#'   window); 0 tests the raw NDVI as before. The whole-pixel shift estimates use the raw NDVI.
 #' @param ref_days Half-width (days) of the reference window (default 15; widened to 45 where fewer than 4
 #'   reference scenes fall in it).
 #' @param untested "tier": untested Tier 2 scenes fail; "keep": untested scenes pass.
@@ -74,7 +81,7 @@
 geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 20000, block_rows = 24, shift_px = 4,
                            ref_days = 15, untested = c("tier", "keep"), tier2 = c("test", "drop"),
                            max_shift = 3, min_shift = 0.75, min_gain = 0.01, min_shift_px = 2000,
-                           apply_shifts = TRUE, memmax = 1) {
+                           apply_shifts = TRUE, memmax = 1, highpass = 3) {
   untested <- match.arg(untested)
   tier2 <- match.arg(tier2)
   if (!is.numeric(max_shift) || length(max_shift) != 1 || max_shift < 0 || max_shift > 5 ||
@@ -82,6 +89,8 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
     stop("max_shift must be a whole number of pixels from 0 to 5", call. = FALSE)
   max_shift <- as.integer(max_shift)
   cube <- open_cube(cube)
+  finish_pending_shifts(cube, memmax = memmax)
+  cube <- open_cube(cube$dir)
   sc <- cube$scenes
   ns <- nrow(sc)
   nr <- cube$meta$nrow
@@ -111,6 +120,12 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   N <- do.call(rbind, blocks)
   rm(blocks)
   ncs <- length(cols)
+  # the peak test on the fine texture: NDVI minus its local mean. On a mountain the NDVI pattern is mostly a
+  # broad elevation gradient, so a well-placed scene correlates nearly as well with the reference 4 pixels
+  # away (Kilimanjaro: r 0.85-0.94 at zero shift, peak 0.03; 30 % of Tier 1 scenes failed); its fine
+  # texture does not (high-pass r 0.6-0.8 at zero shift, ~0.05 four pixels away), and a scrambled scene has
+  # none (Kilpisjarvi TM Tier 2: 0.00)
+  H <- if (highpass > 0) N - block_local_mean(N, ncs, block_rows, length(starts), highpass) else N
   blk <- rep(seq_along(starts), each = ncs * block_rows)
   n <- colSums(is.finite(N))
   # index pairs for the shift test: cell (c, r) of a block against (c + dx, r + dy) of the same block
@@ -127,7 +142,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   off <- shifts$dx + shifts$dy * ncs
   ref_sensor <- if (identical(cube$meta$platform, "landsat")) "OLI" else unique(sc$sensor)
   is_ref <- sc$sensor %in% ref_sensor & (is.na(tier) | tier == "T1") & n >= max(min_px, 0.3 * nrow(N))
-  r <- peak <- est_x <- est_y <- gain <- rep(NA_real_, ns)
+  r <- r_hp <- peak <- est_x <- est_y <- gain <- rep(NA_real_, ns)
   S <- max_shift
   sgrid <- expand.grid(dx = -S:S, dy = -S:S)
   soff <- sgrid$dx + sgrid$dy * ncs
@@ -147,6 +162,9 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
     Z <- N
     Z[!is.finite(Z)] <- 0
     F <- is.finite(N) * 1
+    ZH <- H
+    ZH[!is.finite(ZH)] <- 0
+    FH <- is.finite(H) * 1
     cc <- function(a, b) {
       o <- is.finite(a) & is.finite(b)
       if (sum(o) >= min_px) stats::cor(a[o], b[o]) else NA_real_
@@ -160,11 +178,19 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
       x <- N[, k]
       r[k] <- cc(x, R)
       # a well-placed scene correlates best with the reference at zero shift; a misplaced or scrambled
-      # one does not (its correlation, whatever it is, is no higher there than a few pixels away)
+      # one does not (its correlation, whatever it is, is no higher there than a few pixels away); tested on
+      # the high-pass texture
+      cntH <- rowSums(FH[, j, drop = FALSE])
+      RH <- rowSums(ZH[, j, drop = FALSE]) / cntH
+      RH[cntH < 2] <- NA
+      xh <- H[, k]
+      bh <- RH[base_idx]
+      rs <- vapply(off, function(o) cc(xh[base_idx + o], bh), numeric(1))
+      rh0 <- cc(xh[base_idx], bh)
+      r_hp[k] <- rh0
+      if (is.finite(rh0) && any(is.finite(rs))) peak[k] <- rh0 - max(rs, na.rm = TRUE)
       b0 <- R[base_idx]
-      rs <- vapply(off, function(o) cc(x[base_idx + o], b0), numeric(1))
       r0 <- cc(x[base_idx], b0)
-      if (is.finite(r0) && any(is.finite(rs))) peak[k] <- r0 - max(rs, na.rm = TRUE)
       # small shift: correlation over whole-pixel shifts within +-max_shift, refined by a parabola per axis
       if (S > 0 && n[k] >= min_shift_px && is.finite(r0)) {
         cs_ <- vapply(soff, function(o) cc(x[base_idx + o], b0), numeric(1))
@@ -198,7 +224,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   move[is.na(move)] <- FALSE
   sx[!move] <- 0; sy[!move] <- 0
   out <- data.frame(layer = sc$layer, date = sc$date, sensor = sc$sensor, tier = tier, geo_status = geo, n = n, r = round(r, 3),
-                    peak = round(peak, 3), ref = is_ref, ok = ok, reason = reason,
+                    r_hp = round(r_hp, 3), peak = round(peak, 3), ref = is_ref, ok = ok, reason = reason,
                     shift_est_x = round(est_x, 2), shift_est_y = round(est_y, 2), shift_gain = round(gain, 4),
                     shift_x = sx, shift_y = sy)
   utils::write.csv(out, file.path(cube$dir, "geometry.csv"), row.names = FALSE)
@@ -207,6 +233,10 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   s$geom_ok <- out$ok
   if (is.null(s$shift_x)) s$shift_x <- s$shift_y <- 0L
   if (apply_shifts && any(move)) {
+    # a record of the shifts in progress, so that a run stopped half-way (out of memory, a killed session) is
+    # finished by the next call instead of leaving some files shifted and others not, or shifting twice
+    saveRDS(list(layers = which(move), dx = sx[move], dy = sy[move], done = character(0)),
+            file.path(cube$dir, "shift_pending.rds"))
     shift_cube_layers(cube, which(move), sx[move], sy[move], memmax = memmax)
     s$shift_x[move] <- s$shift_x[move] + sx[move]
     s$shift_y[move] <- s$shift_y[move] + sy[move]
@@ -220,6 +250,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   same <- function(a, b) !is.null(a) && length(a) == length(b) && isTRUE(all(as.numeric(a) == as.numeric(b)))
   if (!same(s_old$geom_ok, s$geom_ok) || !same(s_old$shift_x, s$shift_x) || !same(s_old$shift_y, s$shift_y)) {
     utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+    unlink(file.path(cube$dir, "shift_pending.rds"))
     if (file.exists(file.path(cube$dir, "screen.rds")))
       message("The cube's scenes changed after screening: screen_cube() screens again, and the later steps ",
               "(cluster_pixels(), sensor_offsets(), cluster_priors(), ...) must be rerun")
@@ -243,7 +274,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
 # Internal: moves the given scenes' layers by whole pixels in every per-scene cube file. The scene's content
 # was dx columns east and dy rows south of where it belongs, so out[r, c] = in[r + dy, c + dx]; cells moved
 # in from outside the image are NA.
-shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1) {
+shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1, skip = character(0)) {
   cube <- open_cube(cube)
   nr <- cube$meta$nrow
   nc <- cube$meta$ncol
@@ -252,7 +283,8 @@ shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1) {
   vars <- cube$meta$variables
   vars <- vars[file.exists(file.path(cube$dir, paste0(vars, ".tif")))]
   wopt <- cube_gdal_options()
-  for (v in vars) {
+  pend_f <- file.path(cube$dir, "shift_pending.rds")
+  for (v in setdiff(vars, skip)) {
     f <- file.path(cube$dir, paste0(v, ".tif"))
     src <- terra::rast(f)
     if (terra::nlyr(src) != ns) next
@@ -261,7 +293,9 @@ shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1) {
     out <- terra::rast(src)
     terra::writeStart(out, tmp, overwrite = TRUE, datatype = if (int2) "INT2U" else "INT1U",
                       NAflag = if (int2) 0 else 255, gdal = wopt)
-    rows_per <- max(1, min(nr, floor(memmax * 1e9 / (8 * ns * nc)) - 2 * S))
+    # the read rows, the written block and terra's own copy (~4 copies of 8-byte values): a 333 x 333 site
+    # with 993 scenes was killed holding the whole file twice
+    rows_per <- max(1, min(nr, floor(memmax * 1e9 / (4 * 8 * ns * nc)) - 2 * S))
     terra::readStart(src)
     for (r0 in seq(1, nr, by = rows_per)) {
       nrw <- min(rows_per, nr - r0 + 1)
@@ -285,8 +319,58 @@ shift_cube_layers <- function(cube, layers, dx, dy, memmax = 1) {
     rm(src, out)
     ok <- file.rename(tmp, f)
     if (!ok) stop("Could not replace ", f, call. = FALSE)
+    if (file.exists(pend_f)) {
+      p <- readRDS(pend_f)
+      p$done <- unique(c(p$done, v))
+      saveRDS(p, pend_f)
+    }
   }
   invisible(TRUE)
+}
+
+# Internal: finishes shifts that a stopped geometry_check() left half-done (shift_pending.rds: the scenes and
+# shifts, and the files already shifted), then records them in scenes.csv.
+finish_pending_shifts <- function(cube, memmax = 1) {
+  cube <- open_cube(cube)
+  pend_f <- file.path(cube$dir, "shift_pending.rds")
+  unlink(list.files(cube$dir, pattern = "_shift_tmp\\.tif$", full.names = TRUE))
+  if (!file.exists(pend_f)) return(invisible(FALSE))
+  p <- readRDS(pend_f)
+  message("Finishing the whole-pixel shifts of ", length(p$layers), " scenes left by a stopped run (",
+          length(p$done), " files done)")
+  shift_cube_layers(cube, p$layers, p$dx, p$dy, memmax = memmax, skip = p$done)
+  s <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
+  if (is.null(s$shift_x)) s$shift_x <- s$shift_y <- 0L
+  s$shift_x[p$layers] <- s$shift_x[p$layers] + p$dx
+  s$shift_y[p$layers] <- s$shift_y[p$layers] + p$dy
+  utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+  unlink(pend_f)
+  invisible(TRUE)
+}
+
+# Internal: NA-aware local mean over a (2h + 1) x (2h + 1) window within each block of the geometry sample
+# (rows of N: cells of nb blocks of nrw rows x ncl columns, row by row; columns: scenes). Cells with fewer than
+# 5 values in the window get NA.
+block_local_mean <- function(N, ncl, nrw, nb, h) {
+  F <- is.finite(N)
+  Z <- N
+  Z[!F] <- 0
+  F <- F * 1
+  S <- C <- matrix(0, nrow(N), ncol(N))
+  cc <- rep(seq_len(ncl), nrw)
+  rr <- rep(seq_len(nrw), each = ncl)
+  base <- rep((seq_len(nb) - 1) * ncl * nrw, each = ncl * nrw)
+  for (dr in -h:h) for (dc in -h:h) {
+    c2 <- cc + dc; r2 <- rr + dr
+    ok <- rep(c2 >= 1 & c2 <= ncl & r2 >= 1 & r2 <= nrw, nb)
+    src <- base + rep((r2 - 1) * ncl + c2, nb)
+    i <- which(ok)
+    S[i, ] <- S[i, ] + Z[src[i], , drop = FALSE]
+    C[i, ] <- C[i, ] + F[src[i], , drop = FALSE]
+  }
+  out <- S / C
+  out[C < 5] <- NA
+  out
 }
 
 #' Systematic sub-pixel position offsets of the sensor classes

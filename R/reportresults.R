@@ -434,11 +434,12 @@ rr_flags_ruska <- function(cx) {
   gm <- rr_csv(cx, "ruska/summary/provenance/geometry.csv")
   if (!is.null(gm) && "ok" %in% names(gm)) {
     bad <- sum(!as.logical(gm$ok), na.rm = TRUE); n <- nrow(gm)
-    unt <- if ("reason" %in% names(gm)) sum(grepl("untested", gm$reason)) else 0
+    # failed for being untested (Tier 2 or no snowman match), not every scene whose reason mentions it
+    unt <- if ("reason" %in% names(gm)) sum(!as.logical(gm$ok) & grepl("^untested", gm$reason), na.rm = TRUE) else 0
     sh <- bad / n
     rr_flag(cx, A, "Scenes rejected by the geometry check", if (sh < 0.15) "ok" else if (sh < 0.3) "check" else "fail",
             paste0(bad, " of ", n, " (", round(100 * sh), " %)"),
-            paste0(unt, " of them untested Tier 2 scenes; early Landsat 5 scenes are often misplaced"))
+            paste0(unt, " of them untested (too few clear pixels to test); early Landsat 5 scenes are often misplaced"))
   }
   ms <- num("masked_share"); st <- num("static_share"); wk <- num("weak_share")
   rr_flag(cx, A, "Masked and non-vegetated land", "info",

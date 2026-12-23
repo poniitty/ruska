@@ -19,7 +19,8 @@ geometry_check(
   min_gain = 0.01,
   min_shift_px = 2000,
   apply_shifts = TRUE,
-  memmax = 1
+  memmax = 1,
+  highpass = 3
 )
 }
 \arguments{
@@ -61,6 +62,9 @@ are added to \code{shift_x} / \code{shift_y} in scenes.csv (columns east, rows s
 far off), so a second run estimates only what is left.}
 
 \item{memmax}{Memory (GB) for rewriting the cube files.}
+
+\item{highpass}{Half-width (pixels) of the local mean taken off before the peak test (default 3, a 7 x 7
+window); 0 tests the raw NDVI as before. The whole-pixel shift estimates use the raw NDVI.}
 }
 \value{
 The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled
@@ -86,7 +90,12 @@ itself). The test is the shape of that correlation around zero shift: \code{peak
 minus the best correlation with the scene moved \code{shift_px} pixels in any of 8 directions. A well-placed
 scene correlates best at zero shift, also in spring with melting snow or late with low sun, when its
 correlation itself is low; a misplaced or scrambled scene does not. Scenes with \code{peak} < \code{min_peak} fail.
-Kilpisjarvi Landsat subset: Tier 1 peaks 0.16-0.42 (5-95 \%), failing TM Tier 2 -0.22..0 (a plain
+The peak is taken on the fine texture, NDVI minus its local mean over (2 \code{highpass} + 1)^2 pixels, in the
+scene and the reference: on a mountain the NDVI pattern is mostly a broad elevation gradient, and the raw
+correlation of a well-placed scene was nearly as high 4 pixels away (Kilimanjaro: 30 \% of Tier 1 scenes
+failed with raw NDVI, 0.5 \% on the texture, while 34 of 37 scrambled Kilpisjarvi TM Tier 2 scenes still
+fail). \code{r} in geometry.csv is the raw correlation, \code{r_hp} the texture's.
+Kilpisjarvi Landsat subset (raw test): Tier 1 peaks 0.16-0.42 (5-95 \%), failing TM Tier 2 -0.22..0 (a plain
 correlation threshold also failed 69 Tier 1 scenes in May-June and September-October). Scenes with too few
 clear sampled pixels (\code{min_px}) cannot be tested; with \code{untested = "tier"} (default) untested Tier 2 scenes
 fail, others pass.
