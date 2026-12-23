@@ -340,8 +340,9 @@ modis_bridge_table <- function(cube, modis, vars = c("ndvi", "nirv", "ndmi"), mi
     bv <- terra::values(terra::rast(file.path(cube$dir, "baseline.tif")), row = r0, nrows = n, mat = TRUE)
     lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
     il <- illum_covariates(cube, r0, n, use)
-    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ddark <- NULL
+    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ci0 <- il$ddark <- NULL
     il$nir <- refl$B08
+    il$nir0 <- baseline_nir(bv, sc$doy[use], ss$k)
     off <- lapply(stats::setNames(vars, vars), function(v) {
       o <- sensor_correction(so, v, sens, lev, il, use)
       go <- geometry_correction(cube, so$geom, v, sens, Xb, r0, n, ss$k)

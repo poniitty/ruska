@@ -136,6 +136,10 @@ against the pixel's own data.
   indices jump about (mARI divides by green and red-edge reflectance); sunlit vegetation is never that
   dark in NIR. The screening already removes nearly all such observations (South Alps subset: 15 of
   5700 dark observations were kept); this rule is a safety net.
+- **Large sun deficits** (multi-sensor Landsat cubes): observations taken with the sun more than 15°
+  below the reference sensor's typical sun of the day are left out of the models. Only late Landsat 7
+  at low latitudes reaches that (Kilimanjaro 2021-2023: 18-32°), beyond the range where the correction's
+  sun terms were calibrated; Landsat 8 and 9 cover those years.
 
 `cluster_pixels()` groups pixels with similar baselines (k-means on several indices). Clusters let
 pixels share information: what a year looked like for similar vegetation in the same landscape is the
@@ -463,7 +467,10 @@ Landsat 9 as a placebo. Terms:
 | Dark and shaded pixels (a surface over NIR brightness and sun incidence) | up to -0.19 |
 
 The table is in `inst/extdata/sensor_prior_global.csv` and `inst/extdata/sensor_shade_surface.csv`
-(NDVI, NIRv and NDMI). Pooled between areas, the offsets still differ by about 0.010 NDVI. Each site
+(NDVI, NIRv and NDMI). The shade-darkness surface is looked up by each pixel's own brightness and
+shading (its near-infrared baseline on the day, cos i under OLI's typical sun), not by what one image saw:
+darkness that comes from a lower sun at acquisition (late Landsat 7 at low latitudes) belongs to the
+sun-angle terms, which are the same for all sensors. Pooled between areas, the offsets still differ by about 0.010 NDVI. Each site
 starts from the global model and moves away from it only with its own evidence: its own same-day pairs
 (penalised when few), then shared years without pairs. Offsets that only trend continuity could
 identify are never used; they are reported as a diagnostic, because they absorbed real steps where an

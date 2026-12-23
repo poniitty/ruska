@@ -110,3 +110,20 @@ test_that("fe_wls gives unidentified terms an infinite SE, so priors decide them
   expect_true(is.finite(f$se[["x1"]]) && f$se[["x1"]] > 0)
   expect_true(is.infinite(f$se[["x2"]]))
 })
+
+test_that("the shade surface is looked up by the pixel's own brightness with shade_key 'intrinsic'", {
+  ns <- asNamespace("ruska")
+  sf <- ns$shade_surface()
+  skip_if(is.null(sf))
+  sv <- sf[sf$var == "ndvi", ]
+  # a dark observation of a pixel that is bright in its baseline (low sun, shaded slope at acquisition)
+  k_obs <- ns$shade_keys("observed", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = 0.25)
+  k_int <- ns$shade_keys("intrinsic", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = 0.25)
+  expect_lt(ns$shade_obs(sv, "ETMd", k_obs$ci, k_obs$nir), -0.05)
+  expect_lt(abs(ns$shade_obs(sv, "ETMd", k_int$ci, k_int$nir)), 0.01)
+  # without a baseline NIR the observed values are used
+  k_fb <- ns$shade_keys("intrinsic", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = NULL)
+  expect_equal(k_fb$nir, 0.04)
+  expect_equal(ns$shade_key(list(key_shade = "intrinsic")), "intrinsic")
+  expect_equal(ns$shade_key(list(shade = NULL)), "observed")
+})

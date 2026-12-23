@@ -102,7 +102,10 @@ sensor_pair_data <- function(cube, vars = "ndvi", max_days = 3, min_pixels = NUL
     if (!is.null(il$ci)) {
       df$ci <- (il$ci[cells, 1] + il$ci[cells, 2]) / 2
       df$dci <- il$ci[cells, 1] - il$ci[cells, 2]
+      df$ci0_a <- il$ci0[cells, 1]; df$ci0_b <- il$ci0[cells, 2]
     }
+    n0 <- baseline_nir(bv[cells, , drop = FALSE], sc$doy[cols], ss$k)
+    if (!is.null(n0)) { df$nir0_a <- n0[, 1]; df$nir0_b <- n0[, 2] }
     good <- is.finite(df$level) & is.finite(df$db)
     for (v in vars) {
       base <- predict_baseline(coef_of(v)[cells, , drop = FALSE], sc$doy[cols])
@@ -210,14 +213,18 @@ pair_offsets <- function(pd, so, vars, reference = "OLI", priors = sensor_priors
       }
       # terrain: each sensor's offset changes with the sun's incidence on the slope in its own scene (cos i):
       # linear part and deep shade, max(0, 0.3 - cos i)
-      if (!is.null(pd$ci)) {
+      # (only the terms the correction applies: so$terrain_terms "linear" cillum, "all" cillum + cdark, "none"
+      # neither; older calls without the setting estimate both, as before)
+      tt <- if (is.null(so$terrain_terms)) "all" else so$terrain_terms
+      if (!is.null(pd$ci) && tt != "none") {
         ci_a <- pd$ci + pd$dci / 2; ci_b <- pd$ci - pd$dci / 2
         for (s in est) {
           ia <- as.numeric(pd$sensor_a == s); ib <- as.numeric(pd$sensor_b == s)
           cols[[paste0(s, "_ci")]] <- matrix(ia * (ci_a - 0.6) - ib * (ci_b - 0.6), ncol = 1,
                                              dimnames = list(NULL, paste(s, "cillum", sep = "_")))
-          cols[[paste0(s, "_cd")]] <- matrix(ia * pmax(0, 0.3 - ci_a) - ib * pmax(0, 0.3 - ci_b), ncol = 1,
-                                             dimnames = list(NULL, paste(s, "cdark", sep = "_")))
+          if (tt == "all")
+            cols[[paste0(s, "_cd")]] <- matrix(ia * pmax(0, 0.3 - ci_a) - ib * pmax(0, 0.3 - ci_b), ncol = 1,
+                                               dimnames = list(NULL, paste(s, "cdark", sep = "_")))
         }
       }
       X <- do.call(cbind, cols)

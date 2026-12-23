@@ -2066,6 +2066,31 @@ not global linear coefficients. Long-term change is the priority; browning episo
   directions; direct pairs: NDVI observed +0.009 vs predicted -0.033 (z 4.3), NIRv -0.003 vs +0.002 (z -3.4).
   Idea: evaluate the surfaces at the pixel's intrinsic brightness (baseline NIR, cos i under OLI's typical sun) so
   that illumination-driven darkness stays with the shared dsun / ddark terms.
+- Shade lookup by the pixel's own brightness; terrain terms in the pair fit; sun-deficit rule (2026-12-23;
+  maintainer agreed; scripts /home/claude/checks/kili/shade). Late Landsat 7 at low latitudes flew with the sun
+  18-32 deg lower than OLI (Kilimanjaro 2021-2023; morning sun climbs 12-15 deg / h there, a few deg / h at high
+  latitude), so its scenes were darker and more shaded (cos i < 0.3 in 20 % of obs vs 2 %), and the shade-darkness
+  surface, keyed on each observation's own NIR and cos i, gave it the sensors' dark-pixel difference (NDVI -0.039 on
+  average). (1) `sensor_offsets(shade_key = "intrinsic")` (default; stored as so$key_shade, not "shade_key": so$shade
+  would partially match it when the surface is off; older sensors.rds = "observed"): surface looked up by the
+  pixel's stage-1 B08 baseline on the day (`baseline_nir()`) and cos i under the typical OLI sun (`il$ci0` from
+  illum_covariates()), in step 1, the pair differences (sensor_pair_data() nir0_a/b, ci0_a/b) and
+  sensor_correction() (pm_block_data(), sensor_pairs(), the MODIS bridge set il$nir0). Kilimanjaro ETMd NDVI
+  surface -0.039 -> -0.012; ETM / TM unchanged (-0.014 / -0.039). (2) pair_offsets() estimates only the sensor
+  terrain terms the correction applies (so$terrain_terms set before apply_pair_offsets(); "none" with the surface:
+  no cillum / cdark columns): Kilimanjaro's 12 ETMd pairs had taken cdark -0.31 and offset -0.078 where their own
+  median was +0.013. Pair check (<= 3 d) ETMd - OLI NDVI observed +0.009 vs predicted -0.033 (z 4.3) -> -0.017
+  (z 2.7) with (1) -> -0.002 (z 1.2) with (1) + (2). Other sites, observed vs intrinsic key (both with (2)): Mt
+  Elgon ETMd NDVI z 3.0 -> 2.4 (7 pairs; observed +0.008, predicted -0.018 -> -0.013); Kilpisjarvi, Pizol,
+  Toolik unchanged to +-0.0005. (3) `screen_args$max_sun_deficit` 15 deg (model_rules()): observations whose sun
+  is more than 15 deg below the typical OLI sun of the day get weight 0 in pm_block_data() (Kilimanjaro: 62 % of
+  ETMd obs, 2021-2023; Kilpisjarvi ETMd a few deg). Open: (a) NIRv ETMd at equatorial sites reads lower than
+  predicted (pairs Kilimanjaro -0.003 vs +0.007, z -7.2; Mt Elgon -0.009 vs +0.002, z -4.5): lower sun darkens
+  NIR roughly in proportion (global ETMd pairs: NIRv d = -0.0032 s + 0.051 s x NIRv level, s = dsun / 10; cells with
+  dsun < -25 deg -0.0024 vs ~0 near 0), which the additive NIRv timing term (-0.0002 / 10 deg) misses; with (3)
+  most of those observations are out of the models. (b) Toolik ETMd NDVI pair check z -3.7 (observed -0.061 vs
+  predicted -0.036, 22 pairs) with either key and before today's changes alike (pair fit -0.043 at 0.5; the
+  biweighted pixel fit vs the equal-weight pair means differ there).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

@@ -23,6 +23,7 @@ sensor_offsets(
   geometry = TRUE,
   sharpness = TRUE,
   max_obs = 8e+05,
+  shade_key = c("intrinsic", "observed"),
   ...
 )
 }
@@ -84,6 +85,12 @@ TM and ETM+ blur the landscape more than OLI, which shows at narrow features (ve
 snowbed margins) as k x Laplacian of the local pattern; the models remove it from every observation.}
 
 \item{max_obs}{Most observations read for the estimation (memory: ~2 kB each; default 8e5).}
+
+\item{shade_key}{Which brightness and shading the shade-darkness surface is looked up by. "intrinsic"
+(default): the pixel's own, i.e. its stage-1 near-infrared baseline on the day and cos i under the typical
+OLI sun, so that darkness caused by the acquisition (an earlier overpass with a lower sun: late Landsat 7
+saw the sun 20-35 degrees lower than OLI at Kilimanjaro) is left to the shared illumination terms. "observed":
+each observation's own near-infrared and cos i (runs before 2026-12-23).}
 
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from

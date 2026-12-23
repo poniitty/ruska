@@ -63,6 +63,11 @@
 #'   cdark), "none"; default "none" with the shade surface, "linear" without.
 #' @param shade "surface" (default): the global shade-darkness surface of NDVI ([shade_surface()]) is part of
 #'   the correction; "none".
+#' @param shade_key Which brightness and shading the shade-darkness surface is looked up by. "intrinsic"
+#'   (default): the pixel's own, i.e. its stage-1 near-infrared baseline on the day and cos i under the typical
+#'   OLI sun, so that darkness caused by the acquisition (an earlier overpass with a lower sun: late Landsat 7
+#'   saw the sun 20-35 degrees lower than OLI at Kilimanjaro) is left to the shared illumination terms. "observed":
+#'   each observation's own near-infrared and cos i (runs before 2026-12-23).
 #' @param periods "global" (default): the Landsat 5 TM calibration by period from the global ETM+ - TM pairs
 #'   ([sensor_periods()]): TM observations of 1999-2011 get a correction by period (the TM offset is their
 #'   centre), and early TM (class TM0, before 1999) takes the TM offset plus the 1999-2001 value with an extra
@@ -95,7 +100,8 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
                            rw_scale = 1, shape = c("season", "sun", "none"), illumination = TRUE, dem = NULL,
                            pairs = c("auto", "none"), pair_days = 3, min_pairs = 8, terrain_terms = NULL,
                            shade = c("surface", "none"), periods = c("global", "none"), geometry = TRUE,
-                           sharpness = TRUE, max_obs = 8e5, ...) {
+                           sharpness = TRUE, max_obs = 8e5, shade_key = c("intrinsic", "observed"), ...) {
+  shade_key <- match.arg(shade_key)
   shape <- match.arg(shape)
   pairs <- match.arg(pairs)
   shade <- match.arg(shade)
@@ -114,8 +120,11 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   # shade-darkness surface (R/shade.R): removed from the NDVI departures before estimation, so that the
   # offsets describe sunlit, bright-enough pixels and the surface carries the rest
   sf <- if (shade == "surface") shade_surface() else NULL
-  if (!is.null(sf)) for (v in intersect(unique(sf$var), names(dd$d)))
-    dd$d[[v]] <- dd$d[[v]] - shade_obs(sf[sf$var == v, ], dd$d$sensor, dd$d$ci, dd$d$nir)
+  if (!is.null(sf)) {
+    kk <- shade_keys(shade_key, dd$d$ci, dd$d$nir, dd$d$ci0, dd$d$nir0)
+    for (v in intersect(unique(sf$var), names(dd$d)))
+      dd$d[[v]] <- dd$d[[v]] - shade_obs(sf[sf$var == v, ], dd$d$sensor, kk$ci, kk$nir)
+  }
   # low sun (global table, held fixed like the timing term): a sensor difference growing below 30 degrees of
   # sun elevation, lowsun x max(0, 30 - sun) / 10 (NDVI ETM+ - OLI -0.0095; fit_global_model.R); removed from
   # the departures before estimation and added back in sensor_correction()
@@ -131,6 +140,10 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   }
   # with the surface the cos i terms would count the shade twice: none by default
   if (is.null(terrain_terms)) terrain_terms <- if (is.null(sf)) "linear" else "none"
+  # the pair fit estimates only the sensor-specific terrain terms that the correction applies (a free term that
+  # is then dropped bends the offset: Kilimanjaro's late ETM+ pairs, 12 pairs at sun 25-40 deg, took a deep-shade
+  # term of -0.31 and an offset of -0.078 where the pairs' own median was +0.013)
+  tt_pairs <- if (isTRUE(terrain_terms)) "all" else if (isFALSE(terrain_terms)) "none" else terrain_terms
   nog <- setdiff(dd$vars, unique(priors$var))
   if (length(nog) && any(priors$var != "default"))
     message("No global sensor prior for ", paste(nog, collapse = ", "), ": wide default prior (offset 0, sd 0.05), so ",
@@ -142,9 +155,12 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   if (!is.null(priors$lowsun)) so$coef$lowsun <- priors$lowsun[match(paste(so$coef$var, so$coef$sensor),
                                                                         paste(priors$var, priors$sensor))]
   so <- window_drift(cube, so, priors)
+  so$terrain_terms <- tt_pairs
   if (pairs == "auto" && shape == "season") so <- apply_pair_offsets(cube, so, dd$vars, reference, priors,
-                                                                     pair_days, min_pairs, shade = sf, periods = per)
+                                                                     pair_days, min_pairs, shade = sf, periods = per,
+                                                                     key = shade_key)
   so$shade <- sf
+  so$key_shade <- shade_key   # not "shade_key": so$shade would partially match it when the surface is off
   so$priors <- priors
   so$periods <- per
   so <- early_tm_offsets(so, per)
@@ -239,7 +255,7 @@ window_drift <- function(cube, so, priors) {
 # Internal: replaces the window estimates of the sensors that near-simultaneous scene pairs tie to the
 # reference (pair_offsets()) by the pair estimates; the window values are kept as window_offset etc.
 apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3, min_pairs = 8, shade = NULL,
-                               periods = NULL) {
+                               periods = NULL, key = shade_key(so)) {
   pd <- sensor_pair_data(cube, vars, max_days = pair_days)
   if (is.null(pd)) return(so)
   # Landsat 5 calibration by period (TM side of a pair)
@@ -266,7 +282,9 @@ apply_pair_offsets <- function(cube, so, vars, reference, priors, pair_days = 3,
     cb <- if (is.null(pd$ci)) NULL else pd$ci - pd$dci / 2
     for (v in intersect(unique(shade$var), names(pd))) {
       sv <- shade[shade$var == v, ]
-      pd[[v]] <- pd[[v]] - shade_obs(sv, pd$sensor_a, ca, pd$nir_a) + shade_obs(sv, pd$sensor_b, cb, pd$nir_b)
+      ka <- shade_keys(key, ca, pd$nir_a, pd$ci0_a, pd$nir0_a)
+      kb <- shade_keys(key, cb, pd$nir_b, pd$ci0_b, pd$nir0_b)
+      pd[[v]] <- pd[[v]] - shade_obs(sv, pd$sensor_a, ka$ci, ka$nir) + shade_obs(sv, pd$sensor_b, kb$ci, kb$nir)
     }
   }
   if (!is.null(priors$lowsun) && !is.null(pd$sun_a)) {
@@ -353,6 +371,7 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
     keep <- keep & !rule_drop(b$refl, sc$sun_elevation, rules, vars)
     v_b <- terra::values(bas, row = r, nrows = 1, mat = TRUE)
     lev <- predict_baseline(v_b[, paste0("ndvi", sprintf("_c%02d", seq_len(k))), drop = FALSE], sc$doy)
+    nir0 <- baseline_nir(v_b, sc$doy, k)
     cells <- (r - 1) * cube$meta$ncol + seq_len(cube$meta$ncol)
     i <- which(keep, arr.ind = TRUE)
     if (!nrow(i)) next
@@ -370,7 +389,9 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i],
                            ddark = if (is.null(il$ddark)) 0 else matrix(il$ddark, nrow(il$ci))[i],
                            ci = if (is.null(il$ci)) NA_real_ else il$ci[i],
-                           nir = if (is.null(b$refl$B08)) NA_real_ else b$refl$B08[i])
+                           ci0 = if (is.null(il$ci0)) NA_real_ else il$ci0[i],
+                           nir = if (is.null(b$refl$B08)) NA_real_ else b$refl$B08[i],
+                           nir0 = if (is.null(nir0)) NA_real_ else nir0[i])
     n_obs <- n_obs + nrow(i)
   }
   d <- do.call(rbind, out)
@@ -1146,9 +1167,10 @@ sensor_correction <- function(so, v, sens, lev, il, cols = NULL) {
     }
     # shade-darkness surface (NDVI; R/shade.R): by the observation's own NIR reflectance and cos i
     if (!is.null(so$shade) && v %in% so$shade$var && !is.null(il$nir)) {
+      kk <- shade_keys(shade_key(so), il$ci, il$nir, il$ci0, il$nir0)
       off[, j] <- off[, j] + shade_lookup(so$shade[so$shade$var == v, ], s,
-                                          if (is.null(il$ci)) NULL else il$ci[, j, drop = FALSE],
-                                          il$nir[, j, drop = FALSE])
+                                          if (is.null(kk$ci)) NULL else kk$ci[, j, drop = FALSE],
+                                          kk$nir[, j, drop = FALSE])
     }
   }
   if (nrow(ia)) {
