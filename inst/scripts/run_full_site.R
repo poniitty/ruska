@@ -201,6 +201,13 @@ if (n_draws > 0) {
   # absolute drops against the typical value (landscape-wide dry years count too)
   timed("ruska: annual_drops anomaly", annual_drops(cube(), source = "anomaly"))
 }
+# How much of the trend the browning events make: per pixel the trend of the yearly season mean over the
+# trend period, its background (event and recovery years replaced by the pixel's own line relative to its
+# cluster's years) and the events' effect; results/event_trends_ndvi.tif, summary/event_trends_ndvi.csv
+if (has_trends()) {
+  timed("ruska: event_trends", event_trends(cube()))
+  if (n_draws > 0) timed("ruska: event_trends anomaly", event_trends(cube(), source = "anomaly"))
+}
 if (has_trends()) timed("ruska: trend_diagnostics", trend_diagnostics(cube()))
 if (!is.na(modis_file) && file.exists(modis_file)) {
   timed("ruska: modis_check", modis_check(cube(), modis_file))

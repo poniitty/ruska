@@ -2014,6 +2014,25 @@ not global linear coefficients. Long-term change is the priority; browning episo
   - Held-out scenes (tune_smoothing, 2000 px, 60 scenes): NDVI RMSE 0.0425 for every year-curve lambda 1-1e4;
     flexible / seasonal ratios 0.92-1.07 (one small cluster flexible): noise (residual SD 0.04-0.05, 8 kept obs a
     year) dominates and the data support neither timing nor within-year anomaly shapes.
+- Priors and local browning; event effects on trends (2026-12-23; maintainer: Andoya ETM+-era browning everywhere,
+  more drops in the late ETM+ years; can the priors make the whole landscape brown? can the event part of a trend
+  be separated?). Synthetic test (/home/claude/checks/spill: 24 x 24 Landsat, 2003-2020, defoliation of 40 % of
+  the birch = 12 % of the site in 2016, recovery 4 years to 60 %): against a control with identical random draws
+  (severity 0; a control without the defoliation list draws other noise and showed a spurious -0.003 / decade
+  "spill"), the defoliated pixels' mean trend -0.097 / decade, undamaged birch -0.0012, other types -0.0005: the
+  priors pass about 1 % of a local event on; landscape autumn shifts in the event years moved by <= 0.4 d. A
+  median instead of the mean as the trend-prior centre and rejecting z < -2.5 from the prior timing statistics
+  changed nothing (tried, not kept). `event_trends()` (R/eventtrends.R): per pixel the least-squares slope of
+  the yearly metric (season mean) over the trend period, equal year weights; event years = drop years of
+  annual_drops() (relchange default, or anomaly) + following years until 75 % of the drop is regained (at most
+  5); background = slope of (y - cluster-year anomaly) over the other years + the cluster's slope (cluster-year
+  values from pixels without events, each centred on its own mean); effect = difference, SE from the slope
+  weights and the background scatter; landscape from the landscape-mean series with event years replaced.
+  Dropping the event years instead put the background at +0.028 vs +0.011 truth (end-of-period years carry
+  their weather). Synthetic: defoliated pixels effect -0.059 vs true -0.075 (r 0.82, 85 % |z| > 2), background
+  -0.005 vs 0.011; others effect 0 (0.2 % |z| > 2); landscape -0.0078 +- 0.0017 vs true -0.0102. So about 20 %
+  too small: undetected event pixels in the cluster values and extrapolated backgrounds for late events.
+  results/event_trends_<v>.tif, summary/event_trends_<v>.csv; in run_full_site.R; test in test-annualdrops.R.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

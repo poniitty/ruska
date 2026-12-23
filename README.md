@@ -543,6 +543,14 @@ the maps are not striped; `drops_*_basis.tif` says which pixels were judged so. 
 pixels are flagged as often as well-observed ones. Kilpisjärvi subset: 2004 202 ha (12 % of the tested
 pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain birch; other years below 3 %.
 
+**Events versus smooth trends.** `event_trends(cube)` splits each pixel's trend of the yearly season mean
+into a background trend and the effect of its browning events: the drop years of the maps above and the
+recovery years after them (until 75 % of the drop is regained, at most 5 years) are replaced by the
+pixel's own line relative to its cluster's year values, and the difference of the two slopes is the
+events' effect, with an SE (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the
+landscape's trend, background, effect and event share). With `source = "relchange"` (default) the events
+are local ones; `"anomaly"` adds landscape-wide drops.
+
 ### Where greening happens
 
 - `site_predictors()`: elevation, slope, aspect at pixel and hillside scale, topographic position,

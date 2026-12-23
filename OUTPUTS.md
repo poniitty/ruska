@@ -134,6 +134,7 @@ is not blurred by early and late years). In trend files it is the typical year a
 | What kind of change: longer season, higher peak, or a level shift? | `trend_<index>.tif`: `spring_shift_trend`, `autumn_shift_trend`, `amplitude_rel_trend`, `level_trend`, and metric trends |
 | Which parts of the landscape diverged from the rest? | `relchange_<index>.tif` |
 | Where and when were there browning events? | `drops_relchange_<index>.tif`, `summary/drop_area_relchange_<index>.csv` |
+| How much of the trend do the browning events make? | `event_trends_<index>.tif`, `summary/event_trends_<index>.csv` |
 | How did pixels recover after them? | `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv` |
 | How do pixels respond to weather, and which part of the trend is climate? | `climate_<index>.tif`, `summary/climate_*_<index>.csv` |
 | When does snow melt? | `snow.tif`, `sen_melt.tif` |
@@ -427,6 +428,30 @@ observations below `min_obs`, pooled with the well-observed neighbours of the sa
 `area_ha`, `tested_ha`, `area_ha_pooled` (part of the area from pooled pixels), `n_pooled`,
 `median_drop`, `p10_drop` (index units), `median_z`. Figures: `summary/figures/drop_area_*.png`,
 `drop_maps_*.png`.
+
+### 6.2b Trends with and without the events: `event_trends_<index>.tif`, `summary/event_trends_<index>.csv`
+
+`event_trends()`: the slope of the pixel's yearly season mean (default) over the trend period (equal
+weight per season-year), split into a background trend and the events' effect. Event years are the drop
+years of `drops_<source>_<index>.tif` (default relchange: local events; with source "anomaly" also
+landscape-wide ones; the file name does not say which, the CSV's `source` column does) and the following
+years until 75 % of the drop is regained (at most 5). Background = the pixel's own line over the other
+years relative to its cluster's year values, plus the cluster's slope.
+
+| Layer | Meaning |
+|---|---|
+| `trend_all`, `trend_all_se` | Least-squares trend of the yearly values, per decade |
+| `trend_background`, `trend_background_se` | Trend without the events (equal to `trend_all` where there were none) |
+| `event_effect`, `event_effect_se` | `trend_all - trend_background`; negative: the events pulled the trend down |
+| `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; drop + recovery years replaced |
+| `first_event` | Season-year of the first drop |
+
+CSV rows: `landscape` (from the landscape-mean series, with SEs from its year-to-year scatter), `pixels`
+(means of the pixel values) and per `cluster`; columns `trend_all`, `trend_background`, `event_effect`,
+`event_share` (effect / trend), `share_px_with_events`, `share_px_effect_sig` (|effect| > 2 SE),
+`period_start` / `period_end`, `source`. Synthetic check: the effect is found where planted but about 20 %
+too small (events missed by the drop maps and events at the end of the period, where the background is
+extrapolated).
 
 ### 6.3 Recovery: `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`
 
