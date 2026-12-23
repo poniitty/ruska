@@ -2043,6 +2043,29 @@ not global linear coefficients. Long-term change is the priority; browning episo
   `year_range` to trend_period(); returns NULL when nothing can be modelled. report_results(): timing checks are
   "info" where the landscape trends say timing is not applicable; the few-observations check counts only the
   trend period's years; the green-up headline shows the note when its trend is NA.
+- Duplicated step-1 observations (bug, 2026-12-13 to 2026-12-23; found on the maintainer's question why NDVI and
+  NIRv trends disagree at Kilimanjaro): `illum_covariates()` built ddark with pmax(0, matrix), which keeps the
+  attributes of its first argument (the scalar), so ddark lost its matrix shape; `sensor_data()` indexed it with a
+  (pixel, scene) matrix index, which on a plain vector returns 2 x n values, and data.frame() recycled every
+  observation twice (ddark values garbage). In step 1 every pixel x year x 20-day group then had >= 2 rows, so
+  single-scene groups (residual ~0) entered the robust scale: at single-path sites (kili_sw, Pizol) s_e fell to
+  1e-8, every real observation got weight 0, the sensor terms came out 0 with clustered SE 0, and post() let that 0
+  override the priors (kili_sw NDVI ETM offset -0.008 with slope / curv 0 vs prior -0.046; Pizol NDVI ETM -0.010 vs
+  -0.048, TM -0.021 vs -0.074). Elsewhere the robust weights were too aggressive. The models' corrections were
+  not affected (sensor_correction() multiplies the vector elementwise in matrix order). Fixed: ddark keeps its
+  dims, sensor_data() stops on duplicated (cell, scene) rows, and fe_wls() gives terms without information in the
+  weighted data an infinite SE (priors decide them). Rerun sensor_offsets(), cluster_priors(), fit_trends() at
+  every Landsat site run since 2026-12-13. kili_sw (1999-2025, full fit): step-1 NDVI ETM -0.047 +- 0.006 (= prior);
+  NDVI mean trend +0.016 +- 0.0055 -> -0.001 +- 0.0045 / decade, NIRv +0.0013 -> +0.0005 +- 0.0006 (both n.s.;
+  relative -0.3 % / +1.5 %); old outputs in ruska/v_before_ddark. Open at kili_sw: (1) trend_diagnostics residual
+  NDVI ETM +0.018 (z 2.3) after the fix vs pixel-window step 1 -0.047: the site's ETM offset is uncertain by
+  ~0.015-0.02, and the NDVI level trend moves ~0.6 x an ETM offset change (more than se_sensor 0.003 says);
+  (2) late ETM+ flew with sun 25-40 deg vs OLI 52-65 (dsun -18..-35, beyond the timing term's calibration) and its
+  scenes are darker and more shaded (cos i < 0.3 in 20 % of obs vs 2 %), so the shade-darkness surfaces (keyed on
+  each observation's own NIR and cos i) correct ETMd NDVI by -0.042 on average and NIRv by +0.011, in opposite
+  directions; direct pairs: NDVI observed +0.009 vs predicted -0.033 (z 4.3), NIRv -0.003 vs +0.002 (z -3.4).
+  Idea: evaluate the surfaces at the pixel's intrinsic brightness (baseline NIR, cos i under OLI's typical sun) so
+  that illumination-driven darkness stays with the shared dsun / ddark terms.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

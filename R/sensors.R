@@ -368,12 +368,13 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
                            s = ax$s[i[, 2]], sun = sc$sun_elevation[i[, 2]],
                            sec = il$sec[i[, 2]] - x_site, dsun = il$dsun[i[, 2]] / 10,
                            dcosi = if (is.null(il$dcosi)) 0 else il$dcosi[i],
-                           ddark = if (is.null(il$ddark)) 0 else il$ddark[i],
+                           ddark = if (is.null(il$ddark)) 0 else matrix(il$ddark, nrow(il$ci))[i],
                            ci = if (is.null(il$ci)) NA_real_ else il$ci[i],
                            nir = if (is.null(b$refl$B08)) NA_real_ else b$refl$B08[i])
     n_obs <- n_obs + nrow(i)
   }
   d <- do.call(rbind, out)
+  if (anyDuplicated(d[, c("cell", "scene")])) stop("sensor_data(): duplicated observations (internal error)", call. = FALSE)
   d <- d[!is.na(d$cluster) & !is.na(d$level), , drop = FALSE]
   d$lev <- pmin(pmax(d$level, 0), 0.9) - 0.5
   list(d = d, vars = vars, x_site = x_site, terrain = terrain, illumination = illumination,
@@ -1047,6 +1048,11 @@ fe_wls <- function(y, X, g, w, cluster = NULL) {
     V <- Ai %*% crossprod(U) %*% Ai * G / max(G - 1, 1)
     se <- sqrt(diag(V))
   }
+  # terms without information in the weighted data (a column constant within every group, or all its
+  # observations down-weighted to 0): the clustered sandwich gives them SE 0, which would let their ~0
+  # estimate override the priors downstream; they get an infinite SE instead
+  info <- colSums(Xd^2 * w)
+  se[!(info > 1e-8 * max(info, 1e-12))] <- Inf
   names(se) <- colnames(X)
   list(coef = co, se = se, resid = e[, 1])
 }

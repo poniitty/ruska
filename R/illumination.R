@@ -138,7 +138,10 @@ illum_covariates <- function(cube, row, nrows, cols) {
     # deep shade (max(0, 0.3 - cos i)) minus that under the typical sun: the non-linear part of the
     # illumination physics, shared by all sensors (781-area pairs: NDVI -0.02..-0.07 per unit)
     ci0 <- outer(cos(sl), sin(el0)) + outer(sin(sl), cos(el0)) * cos(outer(-as, az0, "+"))
-    out$ddark <- pmax(0, 0.3 - out$ci) - pmax(0, 0.3 - ci0)
+    # pmax() keeps the attributes of its first argument (here the scalar), so the matrix shape is restored:
+    # sensor_data() indexes it with a (pixel, scene) matrix index, which on a plain vector returns twice as
+    # many values and doubled every observation of step 1 (2026-12-13 to 2026-12-23)
+    out$ddark <- matrix(pmax(0, 0.3 - out$ci) - pmax(0, 0.3 - ci0), nrow(out$ci), ncol(out$ci))
     out$ddark[!is.finite(out$ddark)] <- 0
   }
   out
