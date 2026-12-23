@@ -197,6 +197,10 @@ Values left out (NA) by design:
 - Timing metrics of a season-year whose standard error is above 10 days.
 - `peak_doy` and `down_doy` where `typical_ndvi_rel_amp` < 0.2 (evergreen, weakly seasonal pixels: the
   peak can land anywhere on the plateau).
+- A timing metric that does not repeat between years: where the robust spread (1.4826 x MAD) of a pixel's
+  green-up, senescence or peak day over the season-years exceeds 30 days, that metric (and its shift) is
+  NA in every year and the typical year (`fit_pixels(max_timing_sd)`; flat or noisy tropical-mountain
+  years, where half-way days jump between parts of the year). Trends of these metrics are NA too.
 - Colour timing where the colour intensity is below 0.5 residual scales (no colour to time); `amp` is
   kept.
 - Static pixels (class 1, bare ground): only `mean` and `peak`, as the typical curve plus the year's median
@@ -596,7 +600,7 @@ shrinkage means.
 
 | Layer | Meaning |
 |---|---|
-| `water_share` | Share of clear snow-free observations classed water |
+| `water_share` | Share of clear snow-free observations classed water (snowman's classification where it exists; the Sen2Cor / Landsat QA water class only for unclassified observations with a water spectrum) |
 | `water_mask` | 1 = left out of all models: water (share >= 0.5) and a 1-px shore ring, plus built-up land and fields |
 | `built_mask`, `field_mask` | ESA WorldCover built-up (50) and cropland (40) with a 1-px ring |
 
@@ -778,7 +782,17 @@ One row per season-year (landscape medians over a pixel sample):
 | `early_years` | Determined landscape springs / autumns in the first half of the period |
 | `reliable` | FALSE where `early_years` < 5 for timing metrics (and peak, amplitude): the trend then rests on few early years |
 | `period_start`, `period_end` | **The season-years the trend describes** |
+| `note` | Why a row has no trend: timing not applicable (fewer than 3 in 4 pixels have a timing trend), or no trends at all (`trend_period()`) |
 
+When no period qualifies (`trend_period()`, below), no trends are estimated: `landscape_trends.csv`
+then holds one row with `note` giving the reason, and there are no `trend_<index>.tif` files.
+
+- `trend_period.csv` (`trend_period()`, run by `fit_trends()`, `fit_era_trends()` and `sen_trends()`):
+  per season-year `views` (mean kept observations per land pixel in the season window = clear views of
+  the landscape), `observed` (views >= 1), `in_period`, and the decision (`start`, `end`, `ok`,
+  `reason`). The period starts at the first observed season-year from which every 10-year run holds at
+  least 30 % observed years; at least 15 years and 10 observed years are needed for any trend. Earlier
+  years take no part in the trends.
 - `timing_support.csv`: per phase (spring, autumn) determined years in the first and second half of
   the period, and `first_mostly_determined_year`. From that year on, timing trends are well supported
   (use it as `year_range`).

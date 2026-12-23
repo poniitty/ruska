@@ -158,11 +158,22 @@ timed("ruska: snow_dates", { snow_dates(cube()); NULL })
 
 # ---- 4. trends, relative change, drops, checks ------------------------------------------------------
 timed("ruska: fit_trends", {
-  fit_trends(cube(), workers = cores, memmax = memmax)
-  tr <- readRDS(ruska_file(cube(), "trends.rds"))
-  list(landscape = tr$landscape, timing_support = tr$timing_support)
+  res <- fit_trends(cube(), workers = cores, memmax = memmax)
+  if (inherits(res, "ruska_no_trends")) res else {
+    tr <- readRDS(ruska_file(cube(), "trends.rds"))
+    list(landscape = tr$landscape, timing_support = tr$timing_support)
+  }
 })
-if (run_y99) {
+# fit_trends() chooses the trend period from the amount of data (trend_period(): early eras with mostly
+# unobserved season-years are left out) and estimates no trends at all when no period of >= 15 years
+# qualifies (summary/trend_period.csv and landscape_trends.csv say why): the trend-based steps below
+# are then skipped
+has_trends <- function() file.exists(ruska_file(cube(), "trend_ndvi.tif"))
+period_start <- function() {
+  f <- file.path(ruska_dirs(cube())$summary, "trend_period.csv")
+  if (file.exists(f)) read.csv(f)$start[1] else NA
+}
+if (run_y99 && has_trends() && isTRUE(period_start() < 1999)) {
   # the same model over 1999-2026 on 3000 sampled pixels: where it differs much from the full period, the
   # TM era (or its correction) drives the full-period trend; results/sensitivity/trend_<v>_y99.tif
   timed("ruska: fit_trends 1999-2026", {
@@ -171,10 +182,11 @@ if (run_y99) {
     list(landscape = tr$landscape)
   })
 }
-if (run_eras) {
+if (run_eras && has_trends()) {
   timed("ruska: fit_era_trends", {
     fit_era_trends(cube(), workers = cores, memmax = memmax)
-    read.csv(file.path(ruska_dirs(cube())$summary, "era_trends.csv"))
+    ef <- file.path(ruska_dirs(cube())$summary, "era_trends.csv")
+    if (file.exists(ef)) read.csv(ef) else NULL
   })
 }
 timed("ruska: sen_trends", { sen_trends(cube()); NULL })
@@ -189,7 +201,7 @@ if (n_draws > 0) {
   # absolute drops against the typical value (landscape-wide dry years count too)
   timed("ruska: annual_drops anomaly", annual_drops(cube(), source = "anomaly"))
 }
-timed("ruska: trend_diagnostics", trend_diagnostics(cube()))
+if (has_trends()) timed("ruska: trend_diagnostics", trend_diagnostics(cube()))
 if (!is.na(modis_file) && file.exists(modis_file)) {
   timed("ruska: modis_check", modis_check(cube(), modis_file))
 }
@@ -202,16 +214,18 @@ if (run_analyses) {
   timed("ruska: find_treeline", find_treeline(cube()))
   tlc <- ruska_file(cube(), "treeline.csv")
   has_treeline <- file.exists(tlc) && isTRUE(as.logical(read.csv(tlc)$detected[1]))
-  if (has_treeline) {
+  if (has_treeline && has_trends()) {
     timed("ruska: treeline_greening trend", treeline_greening(cube(), "trend", vars = c("ndvi", "nirv")))
     timed("ruska: treeline_greening relchange", treeline_greening(cube(), "relchange", vars = "ndvi"))
   }
   # GAMs on 30 000 sampled pixels, weighted by trend precision; partial effects with the raw patterns
   # beside them (grey), importance and block cross-validation; summary/drivers/, summary/figures/
-  timed("ruska: greening_drivers trend", {
-    greening_drivers(cube(), "trend", vars = "ndvi", extra = extra_predictors)$fit })
-  timed("ruska: greening_drivers trend nirv", {
-    greening_drivers(cube(), "trend", vars = "nirv", metrics = c("mean", "peak"), extra = extra_predictors)$fit })
+  if (has_trends()) {
+    timed("ruska: greening_drivers trend", {
+      greening_drivers(cube(), "trend", vars = "ndvi", extra = extra_predictors)$fit })
+    timed("ruska: greening_drivers trend nirv", {
+      greening_drivers(cube(), "trend", vars = "nirv", metrics = c("mean", "peak"), extra = extra_predictors)$fit })
+  }
   timed("ruska: greening_drivers typical", {
     greening_drivers(cube(), "typical", vars = "ndvi", extra = extra_predictors)$fit })
 }

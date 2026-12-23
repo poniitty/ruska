@@ -1965,6 +1965,55 @@ not global linear coefficients. Long-term change is the priority; browning episo
   geometry_check() (skip the files done, then scenes.csv), and stale *_shift_tmp.tif are removed.
   report_results(): "untested" now counts only scenes that failed for being untested (was every reason with the
   word, incl. passes: "120 of them untested Tier 2" with 37 Tier 2 scenes in all).
+- Tropical mountains (2026-12-23; maintainer's Kilimanjaro report: half the scenes failed the geometry check,
+  timing nonsense, trends from 1984 on almost no data; release `kilimanjaro` of poniitty/kinos-testdata, 333 x 333
+  px, 993 scenes; experiments on its SW quarter `kili_sw` (150 x 150 px, 2840-4600 m, moorland / alpine desert),
+  scripts in /home/claude/checks/kili):
+  - Water: the Landsat QA_PIXEL water bit (read as SCL 6) marked dark lava, scree and shaded gullies as water
+    (Kilimanjaro 1320 "water" px in the sampled rows, 18 % of the window masked; snowman's water probability 0
+    and snow probability ~1 % in all of them, NDSI -0.12). `water_mask(water_check = TRUE)` (default, also in
+    screen_cube()): snowman's classification decides where it exists; the SCL / QA water class only for
+    unclassified observations with a water spectrum (B03 > B11). Kilimanjaro 1320 -> 1, Kilpisjarvi 616 -> 614,
+    Toolik 145 -> 144. An existing screening renews only its mask (then clusters and later steps again).
+  - Data: kili_sw kept observations per land pixel and calendar year (median) 0-3 in 1984-2012, 6-14 from 2013;
+    clear views of the landscape (mean kept obs per pixel) 0-0.9 in 1988-1998. `trend_period()` (R/period.R):
+    a season-year is observed with >= 1 clear view in the season window; the period starts at the first observed
+    year from which every 10-year run has >= 30 % observed years, ends at the last observed one; no trends at all
+    if < 15 years or < 10 observed (fit_trends() then removes old main-run trend files, writes the reason to
+    landscape_trends.csv and returns class `ruska_no_trends`; fit_trends(year_range = "all") is the old
+    behaviour). fit_era_trends() and sen_trends() keep to it. summary/trend_period.csv. Starts: Kilpisjarvi
+    1984, Toolik / Bylot / Pizol 1985, Kosciuszko 1987, Cairngorms 1988 (as before), Mt Elgon 1994, Togiak 1995,
+    kili_sw 1999, Svalbard 2000 (2 of 15 years observed in 1985-99). run_full_site.R skips the trend-based steps
+    when there are no trends; report_results() shows the period (flag) and the reason.
+  - Timing at kili_sw: priors never settle (10-15 d changes per pass, grid starts -56..+52 d); the one-peak typical
+    curves are step-like plateaus; typical NDVI amplitude 0.12 vs residual SD 0.05 (Kilpisjarvi Landsat: 0.20 vs
+    0.057, so the signal-to-noise alone barely separates them); between-year robust SD of green-up day median
+    31 d, p90 132 (seasonal) / 48, 154 (flexible), against 9-13 d (p90) at Kilpisjarvi Landsat and Sentinel-2
+    and the South Alps (0 % of pixels above 30 d). `fit_pixels(max_timing_sd = 30)`: a pixel's green-up,
+    senescence or peak day (with its shift) whose robust spread between season-years (in season days) exceeds
+    30 d is NA in every year and the typical year; fit_trends() leaves out the timing trends of pixels whose
+    NDVI timing fit_pixels() left out (`timing_mask_block()`), and the landscape timing rows get NA and a note
+    when fewer than 3 in 4 as many pixels have them as have a season-mean trend (`timing_applicability()`;
+    Kilpisjarvi Sentinel-2: 99 % of the fitted pixels have typical timing; kili_sw 70 % after the rule).
+  - Yearly level metrics carry signal in all modes: share of pixel-year anomaly variance (2013-2025) shared by
+    the cluster-year means, seasonal / flexible / stiff year curves (lambda 1e4): mean 0.60 / 0.68 / 0.57, peak
+    0.60 / 0.59 / 0.62; median SE of the yearly peak 0.014 / 0.016 / 0.011 (mean 0.008); peak and mean
+    anomalies r 0.73-0.78. So the defaults stay (seasonal mode, lambda 100); timing is what fails.
+  - Typical curves are one broad wet-season hump (Nov-May) with a dry-season low, not two seasons: 2+ peaks in
+    5 % of the flexible fits (forest clusters 14-30 %). No separate bimodal mode is needed for such sites: level
+    metrics work in any mode, s1/s2 metrics exist where the typical curve has two seasons.
+  - Bug fixed: clusters without timing (flexible mode) got level trend 0 with no error in cluster_trends() and
+    no sensor-offset error (both weighted years by timing information, which flexible clusters do not have), and
+    the EM set the prior means to 0 when no pixel informed them; an all-flexible kili_sw run gave NDVI mean
+    -0.0025 +- 0.0002 / decade vs seasonal +0.016 +- 0.004. Now: level weights from the cluster's kept
+    observations, every observed year for the sensor error, prior means kept: flexible +0.0138 +- 0.0020 (the
+    flexible SE probably still lacks the cluster-trend part: check before relying on all-flexible sites).
+  - Trends kili_sw 1999-2025 (3000 px, seasonal): NDVI mean +0.016 +- 0.004 / decade, peak +0.030 +- 0.009,
+    NIRv mean 0.0001 +- 0.0006: NDVI and NIRv disagree; look at the harmonisation (the full-window report had
+    residual ETM +0.027, z 4.7) before interpreting.
+  - Held-out scenes (tune_smoothing, 2000 px, 60 scenes): NDVI RMSE 0.0425 for every year-curve lambda 1-1e4;
+    flexible / seasonal ratios 0.92-1.07 (one small cluster flexible): noise (residual SD 0.04-0.05, 8 kept obs a
+    year) dominates and the data support neither timing nor within-year anomaly shapes.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

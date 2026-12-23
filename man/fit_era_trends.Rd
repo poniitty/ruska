@@ -11,6 +11,7 @@ fit_era_trends(
   maps = TRUE,
   map_vars = "ndvi",
   map_metrics = c("mean", "integral", "peak"),
+  period = list(),
   ...
 )
 }
@@ -19,9 +20,12 @@ fit_era_trends(
 
 \item{eras}{Named list of sensor classes per era.}
 
-\item{min_years}{Eras with fewer season-years of observations are skipped (default 8).}
+\item{min_years}{Eras with fewer observed season-years within the trend period (\code{\link[=trend_period]{trend_period()}}) are
+skipped (default 8).}
 
 \item{maps, map_vars, map_metrics}{Write the main era maps and table (\code{\link[=era_trend_maps]{era_trend_maps()}}).}
+
+\item{period}{Arguments passed to \code{\link[=trend_period]{trend_period()}}.}
 
 \item{...}{Passed to \code{\link[=fit_trends]{fit_trends()}} (e.g. pixels, workers, vars).}
 }

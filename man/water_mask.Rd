@@ -11,6 +11,7 @@ water_mask(
   mask_built = TRUE,
   mask_fields = TRUE,
   landcover_buffer = 1,
+  water_check = TRUE,
   max_cells = 20000
 )
 }
@@ -27,6 +28,13 @@ change is not that of the vegetation.}
 
 \item{landcover_buffer}{Ring of pixels around built-up land and fields that is left out too (default 1:
 mixed pixels).}
+
+\item{water_check}{Let snowman's classification decide (default TRUE): an observation that snowman
+classified is water when its water probability is >= 50 \%; the Sen2Cor / Landsat QA water class counts
+only for observations without a classification, and then only if the observation reflects more green
+than short-wave infrared (MNDWI > 0), as water does. The Landsat QA water bit marks dark lava and
+shaded scree as water (Kilimanjaro: 1320 "water" pixels with it, 1 with snowman's classes;
+Kilpisjarvi 616 / 614, Toolik 145 / 144). FALSE: either source counts (before 2026-12-23).}
 
 \item{max_cells}{Pixels read at a time (default 20000).}
 }

@@ -37,7 +37,8 @@ fit_trends(
   priors_file = "priors.rds",
   suffix = "",
   landscape = TRUE,
-  min_early_years = 5
+  min_early_years = 5,
+  period = list()
 )
 }
 \arguments{
@@ -83,10 +84,13 @@ relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseli
 is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
 jump between seasons). Written as typical_ndvi_rel_amp.}
 
-\item{year_range}{Optional first and last season-year of the trend period (e.g. c(1999, 2026)): the
+\item{year_range}{First and last season-year of the trend period (e.g. c(1999, 2026)): the
 observations and the cluster years outside it take no part in the trends (the typical curves and
-priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
-are not identified (placebo checks of \code{\link[=sensor_robustness]{sensor_robustness()}}) can be left out.}
+priors are unchanged). \code{NULL} (default): the period that \code{\link[=trend_period]{trend_period()}} finds from the amount of
+data (early eras with mostly unobserved season-years are left out); if no period of at least 15
+years qualifies, no trends are estimated (old outputs of the main run are removed and the reason is
+written to \code{summary/landscape_trends.csv}). \code{"all"}: every season-year (the behaviour before
+2026-12-23). Within-era runs (\code{sensors}) keep to the period too.}
 
 \item{sensors}{Optional sensor classes whose observations alone are used (e.g. "OLI", or c("ETM",
 "ETMd")): a within-era trend, see \code{\link[=fit_era_trends]{fit_era_trends()}}. The period defaults to the season-years in
@@ -139,6 +143,8 @@ reliable (default 5). The landscape table gets \code{early_years} and \code{reli
 are too few. In sampling replays on the Svalbard calendar (2-4 determined springs before the middle) the
 landscape spring trend had the wrong sign in 2 of 5 runs with z 4-8, the peak trend with it, while the
 season-mean trend stayed within its SE (RMS z 0.7). Svalbard_sub has 0.}
+
+\item{period}{Arguments passed to \code{\link[=trend_period]{trend_period()}} (e.g. \code{list(min_share = 0.5)}).}
 }
 \value{
 Invisibly, the file names. Writes to the results folder (\code{\link[=ruska_dirs]{ruska_dirs()}}; with a \code{suffix} to

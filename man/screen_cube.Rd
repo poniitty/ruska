@@ -25,6 +25,7 @@ screen_cube(
   mask_built = TRUE,
   mask_fields = TRUE,
   landcover_buffer = 1,
+  water_check = TRUE,
   passes = 2,
   keep_steps = TRUE,
   step_window = 30,
@@ -69,6 +70,9 @@ are left out of all later stages (see \code{\link[=water_mask]{water_mask()}}).}
 
 \item{mask_built, mask_fields, landcover_buffer}{Leave out built-up land and fields (ESA WorldCover) with a
 ring of pixels around them; see \code{\link[=water_mask]{water_mask()}}.}
+
+\item{water_check}{Let snowman's classification decide which observations are water; see
+\code{\link[=water_mask]{water_mask()}}.}
 
 \item{passes}{Passes of the transient tests (default 2): flagged observations are left out of the
 neighbour means of the next pass, so that a run of contaminated scenes (multi-day haze) does not hide

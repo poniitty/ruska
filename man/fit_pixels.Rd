@@ -31,6 +31,7 @@ fit_pixels(
   min_snr = 3,
   max_se = 10,
   min_obs = 0,
+  max_timing_sd = 30,
   n_draws = 20,
   uncertain_weight = NULL,
   robust = TRUE,
@@ -151,6 +152,16 @@ left out too (an autumn artefact at the edge of bare ground, not a season). Leve
 peak, amplitudes) are kept, and the curves themselves are unchanged. Static pixels (class 1 of
 \code{\link[=cluster_pixels]{cluster_pixels()}}, bare ground) get only each season-year's mean and peak (typical curve plus the
 year's median departure, with standard errors from the departures' spread).}
+
+\item{max_timing_sd}{Timing must repeat from year to year (default 30 days): where the robust spread
+between season-years (1.4826 x MAD over at least 5 years, in days of the season) of a pixel's
+green-up day, senescence day or peak day exceeds this, that metric (with its shift, for green-up and
+senescence) is left out in every season-year and in the typical year. Such pixels have no single
+season whose timing varies: the half-way and peak days jump between parts of a flat or noisy year
+(Kilimanjaro moorland, seasonal amplitude 0.12 NDVI against a residual SD of 0.05: median spread
+31 days, 90th percentile 132). At Arctic and alpine sites the spread is far below it (Kilpisjarvi
+Landsat and Sentinel-2, South Alps: 90th percentiles 13-15 days; no pixel affected). Greenness and
+moisture indices; 0 turns it off.}
 
 \item{n_draws}{Posterior draws per pixel-year for the standard errors of the metrics (default 20; 0
 for none; timing model only).}

@@ -63,10 +63,14 @@
 #'   relative seasonal amplitude (max - min) / max of the pixel's stage-1 NDVI baseline in the season window
 #'   is below this (default 0.2; weakly seasonal tropical-mountain or evergreen pixels, whose half-way days
 #'   jump between seasons). Written as typical_ndvi_rel_amp.
-#' @param year_range Optional first and last season-year of the trend period (e.g. c(1999, 2026)): the
+#' @param year_range First and last season-year of the trend period (e.g. c(1999, 2026)): the
 #'   observations and the cluster years outside it take no part in the trends (the typical curves and
-#'   priors are unchanged). For sensitivity analyses: an early era whose sensor offset or year anomalies
-#'   are not identified (placebo checks of [sensor_robustness()]) can be left out.
+#'   priors are unchanged). `NULL` (default): the period that [trend_period()] finds from the amount of
+#'   data (early eras with mostly unobserved season-years are left out); if no period of at least 15
+#'   years qualifies, no trends are estimated (old outputs of the main run are removed and the reason is
+#'   written to `summary/landscape_trends.csv`). `"all"`: every season-year (the behaviour before
+#'   2026-12-23). Within-era runs (`sensors`) keep to the period too.
+#' @param period Arguments passed to [trend_period()] (e.g. `list(min_share = 0.5)`).
 #' @param sensors Optional sensor classes whose observations alone are used (e.g. "OLI", or c("ETM",
 #'   "ETMd")): a within-era trend, see [fit_era_trends()]. The period defaults to the season-years in
 #'   which these sensors observed; the sensor correction is still applied (its offsets cancel within one
@@ -127,12 +131,35 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
                        uncertain_weight = NULL, screen_args = NULL, min_rel_amp = 0.2, year_range = NULL,
                        sensors = NULL, weak_mode = TRUE, sparse = c(peak = 0.25, amp = 0.08),
                        sparse_action = c("mask", "flag"), min_season = 40, memmax = 2, max_cells = NULL, workers = 1, pixels = NULL, priors_file = "priors.rds",
-                       suffix = "", landscape = TRUE, min_early_years = 5) {
+                       suffix = "", landscape = TRUE, min_early_years = 5, period = list()) {
   cube <- open_cube(cube)
   pf <- file.path(cube$dir, priors_file)
   if (!file.exists(pf)) stop("Run cluster_priors() first", call. = FALSE)
   priors <- readRDS(pf)
   if (is.null(priors$timing)) stop("fit_trends() needs priors with timing", call. = FALSE)
+  if (identical(year_range, "all")) {
+    year_range <- NULL
+  } else if (is.null(year_range)) {
+    # the trend period from the amount of data (trend_period()); within-era runs keep to it too
+    tp <- do.call(trend_period, c(list(cube, priors_file = priors_file), period))
+    if (!tp$ok) {
+      message("No trends estimated (", tp$reason, ")")
+      if (!nzchar(suffix) && is.null(sensors)) trends_not_estimated(cube, tp$reason)
+      return(invisible(structure(list(ok = FALSE, reason = tp$reason, period = tp), class = "ruska_no_trends")))
+    }
+    if (is.null(sensors)) year_range <- c(tp$start, tp$end) else {
+      sc_cls <- sensor_class(cube$scenes)
+      inw <- priors$axis$s >= priors$axis$window[1] & priors$axis$s <= priors$axis$window[2]
+      sy <- priors$axis$season_year[sc_cls %in% sensors & inw]
+      sy <- sy[sy >= tp$start & sy <= tp$end]
+      if (!length(sy)) {
+        msg <- sprintf("no season-years of %s in the trend period %d-%d", paste(sensors, collapse = ", "), tp$start, tp$end)
+        message("No trends estimated (", msg, ")")
+        return(invisible(structure(list(ok = FALSE, reason = msg, period = tp), class = "ruska_no_trends")))
+      }
+      year_range <- range(sy)
+    }
+  }
   ss <- read_screening(cube)
   if (is.null(vars)) vars <- priors$vars[!vapply(priors$vars, is_colour_index, logical(1))]
   vars <- intersect(vars, priors$vars)
@@ -297,6 +324,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
   tsup <- timing_support(priors, inyr)
   if (!is.null(land_tab)) {
     land_tab <- add_timing_support(land_tab, tsup, min_early_years)
+    land_tab <- timing_applicability(land_tab)
     # the season-years the trends describe: every table of trends says its period
     land_tab$period_start <- tsup$period[1]
     land_tab$period_end <- tsup$period[2]
@@ -390,7 +418,7 @@ trend_em_update <- function(pm, sd_now, amp, cluster_trend = FALSE, mean0 = c(sp
   nm <- c("sp", "au", "amp", "lev")
   sd <- sd_now
   sd_eff <- stats::setNames(rep(NA_real_, 4), nm)
-  mn <- stats::setNames(rep(0, 4), nm)
+  mn <- stats::setNames(as.numeric(mean0[nm]), nm)      # kept where too few pixels inform a coefficient
   n <- 0
   s2m <- stats::median(pm[, "s2"], na.rm = TRUE)
   for (j in nm) {
@@ -447,6 +475,16 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   # simulation: landscape spring trend errors 1.6 x their SE). The shrinkage is undone with each
   # season-year's data share lam before the regression (priors$lam; capped at 1 / 0.25)
   lam <- if (!is.null(priors$lam)) priors$lam[[tv]] else NULL
+  # kept observations per cluster and season-year (in the season window), for the level weights of
+  # clusters without timing
+  Nobs <- NULL
+  Nv <- priors$N[[v]]
+  if (!is.null(Nv) && ncol(Nv) == length(priors$axis$season_year)) {
+    ax <- priors$axis
+    inw <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+    Nobs <- vapply(years, function(y) rowSums(Nv[, ax$season_year == y & inw, drop = FALSE]), numeric(ncl))
+    if (!is.matrix(Nobs)) Nobs <- matrix(Nobs, ncl)
+  }
   raw_land <- NULL
   for (i in seq_len(ncl)) {
     # determined years count equally: their spread around the line (weather) is much larger than their
@@ -473,6 +511,12 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
       out[i, (h - 1) * 2 + 1:2] <- wls(y, w)
     }
     w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
+    if (!any(w > 0) && !is.null(Nobs)) {
+      # a cluster without timing (flexible mode: its shifts are fixed at 0, so it has no timing information)
+      # still has level information in every season-year with observations; without this its level trend
+      # was 0 with no error, and the trends of all-flexible sites were near 0 with tiny SEs
+      w <- as.numeric(Nobs[i, ] > 0)
+    }
     if (!is.null(inyr)) w[!inyr] <- 0
     out[i, 5:6] <- wls(lev[i, ], w)
   }
@@ -513,6 +557,7 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL, sensor
     h <- matrix(0, ncl, nrow(cc))
     for (i in seq_len(ncl)) {
       w <- if (!is.null(info)) as.numeric(rowSums(info[i, , , drop = FALSE][1, , ]) > 0) else rep(1, length(years))
+      if (!any(w > 0)) w <- rep(1, length(years))      # a cluster without timing (flexible): every observed year
       w[tot_y == 0] <- 0
       if (!is.null(inyr)) w[!inyr] <- 0
       if (sum(w > 0) < 4) next
@@ -621,12 +666,16 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
       s2 <- if (is.null(p$s2)) rep(1, npix) else p$s2
       dv <- t(apply(p$Ainv, 1, diag))
       if (!is.matrix(dv) || ncol(dv) != 4) dv <- matrix(dv, npix, 4)
+      # pixels without timing (flexible or weakly seasonal) have an additive level, not an amplitude: their
+      # coefficients mean something else and stay out of the widths (which keep their start values when
+      # every pixel is such)
       ok <- n_obs >= 3 & !d$static & !gpx
       cbind(b_sp = p$beta[, "sp"], b_au = p$beta[, "au"], b_amp = p$beta[, "amp"], b_lev = p$beta[, "lev"],
             v_sp = dv[, 1] * s2, v_au = dv[, 2] * s2, v_amp = dv[, 3] * s2, v_lev = dv[, 4] * s2, s2 = s2,
             ok_t = ok & !is.na(rel) & rel >= settings$min_rel_amp, ok_l = ok)
     }))
   }
+  tmask <- timing_mask_block(cube, row, nrows)
   for (v in vars) {
     p <- fit$par[[v]]
     amp <- v %in% priors$amplitude
@@ -740,6 +789,20 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
                  paste0(c("peak_doy", "up_doy", "down_doy", "season_length"), "_trend_se"),
                  paste0("typical_", c("peak_doy", "up_doy", "down_doy", "season_length")))
       out[[v]][low, match(tcols, trend_layer_names())] <- NA
+    }
+    # timing that fit_pixels() left out (no season to time: too weak against the noise, or not repeating
+    # between years, fit_pixels(max_timing_sd)): no timing trends either
+    if (!is.null(tmask)) {
+      tl <- trend_layer_names()
+      grp <- list(up = c("spring_shift", "up_doy", "season_length"), down = c("autumn_shift", "down_doy", "season_length"),
+                  peak = "peak_doy")
+      for (g in names(grp)) {
+        bad <- tmask[, g]
+        if (!any(bad)) next
+        cc <- match(c(paste0(grp[[g]], "_trend"), paste0(grp[[g]], "_trend_se"),
+                      paste0("typical_", setdiff(grp[[g]], c("spring_shift", "autumn_shift")))), tl)
+        out[[v]][bad, cc[!is.na(cc)]] <- NA
+      }
     }
     # landscape-level sums: per draw the pixels' trends with the shared error components common to all
     # pixels (settings$land), so that their mean over the site has the right uncertainty; a second set with
@@ -916,8 +979,10 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #'
 #' @param cube A ruska cube after [cluster_priors()] (and, for Landsat, [sensor_offsets()]).
 #' @param eras Named list of sensor classes per era.
-#' @param min_years Eras with fewer season-years of observations are skipped (default 8).
+#' @param min_years Eras with fewer observed season-years within the trend period ([trend_period()]) are
+#'   skipped (default 8).
 #' @param maps,map_vars,map_metrics Write the main era maps and table ([era_trend_maps()]).
+#' @param period Arguments passed to [trend_period()].
 #' @param ... Passed to [fit_trends()] (e.g. pixels, workers, vars).
 #' @return Invisibly, the trend files per era.
 #' @examples
@@ -927,21 +992,28 @@ trend_metric_slopes <- function(typ, fl, tot, hs_g, Dg, sg, start_doy, amp, base
 #' @export
 fit_era_trends <- function(cube, eras = list(TM = c("TM0", "TM"), ETM = c("ETM", "ETMd"), OLI = c("OLI", "OLIe")),
                            min_years = 8, maps = TRUE, map_vars = "ndvi", map_metrics = c("mean", "integral", "peak"),
-                           ...) {
+                           period = list(), ...) {
   cube <- open_cube(cube)
   pr <- readRDS(file.path(cube$dir, "priors.rds"))
   ax <- pr$axis
   cls <- sensor_class(cube$scenes)
   inw <- ax$s >= ax$window[1] & ax$s <= ax$window[2]
+  # only the season-years of the trend period that are observed count (trend_period())
+  tp <- do.call(trend_period, c(list(cube), period))
+  if (!tp$ok) {
+    message("No era trends (", tp$reason, ")")
+    return(invisible(list()))
+  }
+  obs <- tp$years$season_year[tp$years$in_period & tp$years$observed]
   out <- list()
   for (nm in names(eras)) {
-    yrs <- unique(ax$season_year[cls %in% eras[[nm]] & inw])
+    yrs <- intersect(unique(ax$season_year[cls %in% eras[[nm]] & inw]), obs)
     if (length(yrs) < min_years) {
-      message("Era ", nm, ": ", length(yrs), " season-years, skipped")
+      message("Era ", nm, ": ", length(yrs), " observed season-years in the trend period, skipped")
       next
     }
-    message("Era ", nm, ": ", min(yrs), "-", max(yrs), " (", length(yrs), " season-years)")
-    out[[nm]] <- fit_trends(cube, sensors = eras[[nm]], suffix = paste0("_era_", nm), ...)
+    message("Era ", nm, ": ", min(yrs), "-", max(yrs), " (", length(yrs), " observed season-years)")
+    out[[nm]] <- fit_trends(cube, sensors = eras[[nm]], year_range = range(yrs), suffix = paste0("_era_", nm), ...)
   }
   if (maps && length(out)) era_trend_maps(cube, eras = names(out), vars = map_vars, metrics = map_metrics)
   invisible(out)
@@ -1044,4 +1116,57 @@ sd3 <- function(a) {
   dim(out) <- dm[1:2]
   dimnames(out) <- dimnames(a)[1:2]
   out
+}
+
+# Internal: the main trend run found no adequate period: remove its old outputs (which would otherwise be
+# read as current) and say why in the summary
+trends_not_estimated <- function(cube, reason) {
+  rd <- ruska_dirs(cube)
+  old <- c(list.files(rd$results, pattern = "^trend_[a-z0-9]+\\.tif$", full.names = TRUE),
+           file.path(rd$results, "trends.rds"),
+           list.files(cube$dir, pattern = "^trend_[a-z0-9]+\\.tif$", full.names = TRUE), file.path(cube$dir, "trends.rds"))
+  old <- old[file.exists(old)]
+  if (length(old)) {
+    unlink(old)
+    message("Old trend outputs removed: ", paste(basename(old), collapse = ", "))
+  }
+  write_summary_csv(cube, data.frame(var = NA, metric = NA, trend = NA, se = NA, reliable = FALSE, note = reason),
+                    "landscape_trends.csv")
+}
+
+# Internal: pixels of rows row..row+nrows-1 whose NDVI timing fit_pixels() left out although the pixel was
+# fitted (typical mean finite, typical green-up / senescence / peak day NA): a logical matrix with columns
+# up, down, peak; NULL without metrics_ndvi.tif
+timing_mask_block <- function(cube, row, nrows) {
+  f <- ruska_file(cube, "metrics_ndvi.tif")
+  if (!file.exists(f)) return(NULL)
+  r <- terra::rast(f)
+  need <- c("typical_mean", "typical_up_doy", "typical_down_doy", "typical_peak_doy")
+  if (!all(need %in% names(r))) return(NULL)
+  v <- terra::values(r[[need]], row = row, nrows = nrows, mat = TRUE)
+  fitted <- is.finite(v[, 1])
+  cbind(up = fitted & is.na(v[, 2]), down = fitted & is.na(v[, 3]), peak = fitted & is.na(v[, 4]))
+}
+
+# Internal: landscape timing trends only where most pixels have a season to time. If fewer than 3 in 4 as many
+# pixels have a timing trend as have a season-mean trend (fit_pixels() left the rest out: too weak a
+# season, or timing that jumps between years), the landscape mean of the few would not describe the site:
+# its timing rows get NA and a note (Kilimanjaro moorland)
+timing_applicability <- function(tab, min_share = 0.75) {
+  tab$note <- if (is.null(tab$note)) NA_character_ else tab$note
+  tim <- c("spring_shift", "autumn_shift", "up_doy", "down_doy", "peak_doy", "season_length")
+  for (v in unique(tab$var)) {
+    nm <- tab$n[tab$var == v & tab$metric == "mean"]
+    if (!length(nm) || !is.finite(nm) || nm == 0) next
+    i <- which(tab$var == v & tab$metric %in% tim)
+    sh <- tab$n[i] / nm
+    na <- is.na(sh) | sh < min_share
+    if (!any(na)) next
+    j <- i[na]
+    tab$note[j] <- sprintf("timing not applicable: %.0f %% of the pixels have a season whose timing repeats between years",
+                           100 * ifelse(is.na(sh[na]), 0, sh[na]))
+    for (cc in intersect(c("trend", "se", "se_sensor", "z"), names(tab))) tab[[cc]][j] <- NA
+    tab$reliable[j] <- FALSE
+  }
+  tab
 }

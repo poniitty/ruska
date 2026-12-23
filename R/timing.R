@@ -1153,7 +1153,7 @@ fit_block_timing <- function(cube, row, nrows, vars, ss, priors, settings, pen, 
     amp_typ <- if (!is.null(tv)) apply(tv, 1, max) - apply(tv, 1, min) else rep(NA_real_, npix)
     rsd <- if (!is.null(p) && !is.null(p$rsd)) p$rsd else rep(NA_real_, npix)
     q <- qc_timing(metrics[[v]], if (!is.null(unc)) unc[[v]], v, years, amp_typ, rsd, n_half, settings,
-                   no_season = no_season)
+                   no_season = no_season, start_doy = axis$start_doy)
     metrics[[v]] <- q$m
     if (!is.null(unc)) unc[[v]] <- q$u
   }
@@ -1196,7 +1196,7 @@ half_season_counts <- function(d, axis, jy_all, ref_years, npix, ny) {
 # describe has fewer than settings$min_obs kept observations (green-up and spring shift: before the
 # NDVI peak; end of season and autumn shift: after it; colour timing: after it; others: in all); also
 # everywhere for the pixels marked `no_season`. Level metrics (mean, peak, amplitudes) are kept.
-qc_timing <- function(m, u, v, years, amp_typ, rsd, n_half, settings, no_season = NULL) {
+qc_timing <- function(m, u, v, years, amp_typ, rsd, n_half, settings, no_season = NULL, start_doy = NULL) {
   min_snr <- if (is.null(settings$min_snr)) 3 else settings$min_snr
   max_se <- if (is.null(settings$max_se)) 10 else settings$max_se
   min_obs <- if (is.null(settings$min_obs)) 0 else settings$min_obs
@@ -1234,7 +1234,42 @@ qc_timing <- function(m, u, v, years, amp_typ, rsd, n_half, settings, no_season 
       if (!is.na(j) && grepl("_se$", unm[i])) u[is.na(m[, j]), i] <- NA
     }
   }
+  # (4) timing that does not repeat between years: no single season to time (see fit_pixels(max_timing_sd))
+  max_sd <- if (is.null(settings$max_timing_sd)) 30 else settings$max_timing_sd
+  if (!colour && max_sd > 0 && length(years) >= 5 && !is.null(start_doy)) {
+    groups <- list(up_doy = c("up_doy", "spring_shift"), down_doy = c("down_doy", "autumn_shift"), peak_doy = "peak_doy",
+                   s1_up_doy = "s1_up_doy", s1_down_doy = "s1_down_doy", s1_peak_doy = "s1_peak_doy",
+                   s2_up_doy = "s2_up_doy", s2_down_doy = "s2_down_doy", s2_peak_doy = "s2_peak_doy")
+    for (b in names(groups)) {
+      cols <- match(paste0(years, "_", b), nm)
+      if (anyNA(cols)) next
+      x <- (m[, cols, drop = FALSE] - start_doy) %% 365          # days of the season: no jump at new year
+      rsd <- row_robust_sd(x, 5)
+      bad <- !is.na(rsd) & rsd > max_sd
+      if (!any(bad)) next
+      for (g in groups[[b]]) {
+        gc <- which(nm %in% c(paste0(years, "_", g), paste0("typical_", g)))
+        m[bad, gc] <- NA
+      }
+    }
+  }
+  if (!is.null(u)) {
+    unm <- as.vector(t(outer(years, un, paste, sep = "_")))
+    for (i in seq_along(unm)) {
+      j <- match(sub("_se$", "", unm[i]), nm)
+      if (!is.na(j) && grepl("_se$", unm[i])) u[is.na(m[, j]), i] <- NA
+    }
+  }
   list(m = m, u = u)
+}
+
+# Internal: robust SD (1.4826 x MAD) of each row's finite values; NA with fewer than `min_n`
+row_robust_sd <- function(x, min_n = 5) {
+  vapply(seq_len(nrow(x)), function(i) {
+    v <- x[i, ]
+    v <- v[is.finite(v)]
+    if (length(v) < min_n) NA_real_ else 1.4826 * stats::median(abs(v - stats::median(v)))
+  }, numeric(1))
 }
 
 # Internal: metrics of the static pixels of a block (class 1, bare ground): per variable the typical

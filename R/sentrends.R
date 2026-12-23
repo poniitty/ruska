@@ -19,7 +19,8 @@
 #' @param metrics Yearly metrics (default season mean and peak).
 #' @param min_support Minimum kept observations in the season window for a year to count (default 3).
 #' @param min_years Minimum years per pixel (default 10).
-#' @param year_range Optional c(first, last) season-year.
+#' @param year_range c(first, last) season-year; `NULL` (default) the period of [trend_period()], as in
+#'   [fit_trends()] (if none qualifies, nothing is written); `"all"` every season-year.
 #' @param snow Also the melt-out day from snow.tif (default TRUE when it exists).
 #' @param rows_per_block Rows read at a time.
 #' @return Invisibly, the paths of sen_<var>.tif (and sen_melt.tif). Layers per metric: `<metric>_sen`
@@ -35,6 +36,16 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
                        rows_per_block = 20) {
   cube <- open_cube(cube)
   pr <- readRDS(file.path(cube$dir, "priors.rds"))
+  if (identical(year_range, "all")) {
+    year_range <- NULL
+  } else if (is.null(year_range)) {
+    tp <- trend_period(cube)
+    if (!tp$ok) {
+      message("No Theil-Sen trends (", tp$reason, ")")
+      return(invisible(character(0)))
+    }
+    year_range <- c(tp$start, tp$end)
+  }
   win_days <- diff(pr$axis$window) + 1
   sup <- terra::rast(ruska_file(cube, "support.tif"))
   sy <- as.integer(sub("_n$", "", names(sup)))

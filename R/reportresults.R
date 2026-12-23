@@ -461,10 +461,16 @@ rr_flags_ruska <- function(cx) {
             paste0(nn - ud, " of ", nn, " spring and autumn shifts"),
             "undetermined phases get the landscape's shift and no trend information")
   }
+  tpd <- rr_csv(cx, "ruska/summary/trend_period.csv")
+  if (!is.null(tpd) && nrow(tpd)) {
+    rr_flag(cx, A, "Trend period", if (isTRUE(as.logical(tpd$ok[1]))) "info" else "fail",
+            if (isTRUE(as.logical(tpd$ok[1]))) paste0(tpd$start[1], "-", tpd$end[1]) else "no trends",
+            tpd$reason[1])
+  }
   ts <- rr_csv(cx, "ruska/summary/timing_support.csv")
   lt <- rr_csv(cx, "ruska/summary/landscape_trends.csv")
   if (!is.null(lt) && "reliable" %in% names(lt)) {
-    bad <- unique(lt$metric[!as.logical(lt$reliable) & lt$var == cx$var])
+    bad <- unique(lt$metric[!as.logical(lt$reliable) & !is.na(lt$var) & lt$var == cx$var])
     rr_flag(cx, A, "Timing trends supported by early years", if (!length(bad)) "ok" else "check",
             if (!length(bad)) "all metrics" else paste("not reliable:", paste(bad, collapse = ", ")),
             if (!is.null(ts)) paste0("springs mostly determined from ", ts$first_mostly_determined_year[ts$phase == "spring"][1]) else "")
@@ -519,7 +525,7 @@ rr_headlines <- function(cx) {
   }
   g <- rr_csv(cx, "ruska/summary/landscape_trends.csv")
   if (!is.null(g)) {
-    v <- g[g$var == cx$var, , drop = FALSE]
+    v <- g[!is.na(g$var) & g$var == cx$var, , drop = FALSE]
     one <- function(m) v[v$metric == m, , drop = FALSE]
     mean_ <- one("mean"); pk <- one("peak"); sp <- one("spring_shift")
     if (nrow(mean_)) {
@@ -789,7 +795,12 @@ rr_sec_green <- function(cx) {
   lt <- rr_csv(cx, "ruska/summary/landscape_trends.csv")
   if (is.null(lt)) { rr_missing(cx, "Greenness trends (ruska)", "ruska/summary/landscape_trends.csv"); return() }
   v <- cx$var
-  d <- lt[lt$var == v, , drop = FALSE]
+  if ("note" %in% names(lt) && all(is.na(lt$var))) {
+    # fit_trends() estimated no trends on purpose (trend_period(): too few observed season-years)
+    rr_p(cx, "No greenness trends were estimated: ", lt$note[1], ". The yearly curves and typical values below do not depend on this.")
+    return()
+  }
+  d <- lt[!is.na(lt$var) & lt$var == v, , drop = FALSE]
   if (!nrow(d)) { rr_missing(cx, "Greenness trends (ruska)", paste("no rows for", v)); return() }
   per <- paste0(d$period_start[1], "-", d$period_end[1])
   rr_why(cx, "The main vegetation result: how the level and timing of the growing season have changed. Level shows more or less greenness, timing shows earlier or later green-up and senescence.")

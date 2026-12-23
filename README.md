@@ -426,6 +426,12 @@ curves `fit_trends()` reports trends of the season mean (integral), median, peak
 half-way green-up and senescence days and season length, each with its standard error
 (`trend_<index>.tif`).
 
+- **Only where the data carry it.** The trend period starts where the record becomes dense enough
+  (`trend_period()`: from the first year after which every decade has at least 30 % of its season-years
+  seen clear at least once); with fewer than 15 years no trends are estimated at all, and the summary
+  says why. Timing metrics and timing trends are left out where a pixel's green-up or senescence day does
+  not repeat from year to year (flat or noisy years, e.g. tropical mountains); the season mean, median,
+  integral and peak remain.
 - **Every observation counts by its place in the season**, so a year with three images in early July
   and a year with fifteen estimate the same quantities; the first leans more on the cluster's yearly
   values. The number of usable observations is written out with every product.

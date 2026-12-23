@@ -1457,6 +1457,15 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
 #'   The ratio is written as `typical_ndvi_rel_amp`. Share of pixels below 0.2 (stage-1 baselines):
 #'   Oulanka 35 %, Ambanizana 50 %, Kilpisjarvi and Utsjoki 1 %, Varangerbotn, GreenMountain, Serengeti 0.
+#' @param max_timing_sd Timing must repeat from year to year (default 30 days): where the robust spread
+#'   between season-years (1.4826 x MAD over at least 5 years, in days of the season) of a pixel's
+#'   green-up day, senescence day or peak day exceeds this, that metric (with its shift, for green-up and
+#'   senescence) is left out in every season-year and in the typical year. Such pixels have no single
+#'   season whose timing varies: the half-way and peak days jump between parts of a flat or noisy year
+#'   (Kilimanjaro moorland, seasonal amplitude 0.12 NDVI against a residual SD of 0.05: median spread
+#'   31 days, 90th percentile 132). At Arctic and alpine sites the spread is far below it (Kilpisjarvi
+#'   Landsat and Sentinel-2, South Alps: 90th percentiles 13-15 days; no pixel affected). Greenness and
+#'   moisture indices; 0 turns it off.
 #' @param min_snr,max_se,min_obs Plausibility rules for the timing metrics (days of year, shifts; seasonal
 #'   model): NA where the typical seasonal amplitude is below `min_snr` times the pixel's robust residual
 #'   scale (default 3: no season to time); per season-year where the metric's standard error exceeds
@@ -1540,7 +1549,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
                        colour_min = 0.5, colour_canopy = 0.25, colour_canopy_vars = "psri",
-                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0,
+                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0, max_timing_sd = 30,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1637,7 +1646,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
                    colour_min = colour_min, colour_canopy = colour_canopy, colour_canopy_vars = colour_canopy_vars,
                    colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, min_snr = min_snr, max_se = max_se,
-                   min_obs = min_obs, n_draws = n_draws, general_weight = general_weight,
+                   min_obs = min_obs, max_timing_sd = max_timing_sd, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   memmax <- check_memmax(memmax, workers)
