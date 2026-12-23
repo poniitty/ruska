@@ -50,4 +50,20 @@ test_that("annual_drops() maps a planted defoliation and little else", {
   # pooled pixels are not flagged more often than own ones outside the event and drought years
   q <- !colnames(m) %in% c("2012", "2013")
   expect_lt(mean(hit[, q][bs[, q] %in% 1:2]), 0.01)
+  # event_trends(): the trend split into a background trend and the events' effect
+  suppressMessages(annual_drops(cube, plot = FALSE))
+  et <- suppressMessages(event_trends(cube, year_range = c(2007, 2018)))
+  expect_true(all(c("level", "trend_all", "trend_background", "event_effect", "event_share",
+                    "share_px_with_events") %in% names(et)))
+  expect_equal(et$level[1], "landscape")
+  e <- terra::values(terra::rast(ruska_file(cube, "event_trends_ndvi.tif")))
+  expect_true(all(c("trend_all", "trend_background", "event_effect", "event_effect_se", "n_event_years") %in% colnames(e)))
+  expect_gt(mean(e[ev, "n_event_years"] > 0, na.rm = TRUE), 0.3)
+  # pixels without events: background = observed trend, effect 0
+  no <- which(is.finite(e[, "trend_all"]) & e[, "n_excluded"] == 0)
+  expect_equal(e[no, "event_effect"], rep(0, length(no)))
+  expect_equal(e[no, "trend_background"], e[no, "trend_all"])
+  expect_equal(et$trend_all[1], et$trend_background[1] + et$event_effect[1], tolerance = 1e-3)
+  # pixels outside the patch: hardly any effect
+  expect_lt(abs(mean(e[other, "event_effect"], na.rm = TRUE)), 0.005)
 })

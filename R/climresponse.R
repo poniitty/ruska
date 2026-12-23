@@ -68,10 +68,15 @@ default_climate_models <- function() {
 #' @param responses Responses (season-year metrics of [fit_pixels()]).
 #' @param models Candidate models per response ([default_climate_models()]).
 #' @param kinos The result of [read_kinos()] (read when NULL).
-#' @param year_range Optional first and last season-year.
+#' @param year_range First and last season-year; `NULL` (default) the period of [trend_period()] (all years if none
+#'   qualifies), `"all"` every season-year.
 #' @param min_support Kept observations a pixel-year needs to enter (`<year>_n` of support.tif).
 #' @param min_years Years a pixel needs beyond the number of coefficients.
 #' @param min_share Years enter the landscape model when at least this share of the sampled pixels has data.
+#' @param min_pixel_share,min_land_years A response is modelled only when at least this share of the sampled
+#'   pixels has it (with `min_years` years) and the landscape series has at least this many usable years
+#'   (defaults 0.75, as for the landscape timing trends, and 10): e.g. timing that fit_pixels() left out
+#'   where the season does not repeat.
 #' @param sample Pixels sampled for the landscape models.
 #' @param cv_block Length of the blocks of consecutive years left out in cross-validation.
 #' @param n_perm Permutations of the climate years.
@@ -102,7 +107,8 @@ default_climate_models <- function() {
 #' @export
 climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "autumn_shift", "peak", "mean"),
                              models = default_climate_models(), kinos = NULL, year_range = NULL,
-                             min_support = 2, min_years = 8, min_share = 0.2, sample = 20000, cv_block = 3,
+                             min_support = 2, min_years = 8, min_share = 0.2, min_pixel_share = 0.75, min_land_years = 10,
+                             sample = 20000, cv_block = 3,
                              n_perm = 99, max_vif = 10, rows_per_block = 40, seed = 1, suffix = "") {
   cube <- open_cube(cube)
   if (is.null(kinos)) kinos <- read_kinos(cube)
@@ -114,6 +120,13 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
   sr <- terra::rast(ruska_file(cube, "support.tif"))
   axis <- season_axis(cube)
   years <- axis$years
+  if (identical(year_range, "all")) {
+    year_range <- NULL
+  } else if (is.null(year_range)) {
+    # the years with enough data, as for the trends (trend_period()); all years if no period qualifies
+    tp <- trend_period(cube)
+    if (tp$ok) year_range <- c(tp$start, tp$end)
+  }
   if (!is.null(year_range)) years <- years[years >= year_range[1] & years <= year_range[2]]
   years <- years[paste0(years, "_", responses[1]) %in% names(mr)]
   wl <- terra::values(terra::rast(ruska_file(cube, "water.tif"))[["water_mask"]])[, 1]
@@ -146,7 +159,7 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
   message("Climate features of ", length(samp), " sampled pixels")
   cf <- climate_features(cube, kinos, var = var, cells = samp, years = years)
   t10 <- (years - mean(years)) / 10
-  landscape <- list(); cv_store <- list()
+  landscape <- list(); cv_store <- list(); skipped <- list()
   for (resp in responses) {
     D <- readY(samp, resp)
     ok_px <- rowSums(!is.na(D$Y)) >= min_years
@@ -160,7 +173,35 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
       x <- x - rowMeans(x, na.rm = TRUE)
       colMeans(x, na.rm = TRUE)
     })
+    # features missing in most years are left out of this response's models: no snow maps (kinos without
+    # them, or no seasonal snow at all: tropical mountains), so melt-out and winter features do not exist
+    yr_ok <- share >= min_share & is.finite(y_land)
+    usable <- if (any(yr_ok)) colMeans(is.finite(Xl[yr_ok, , drop = FALSE])) >= 0.5 else rep(TRUE, ncol(Xl))
+    if (!all(usable)) {
+      drop_f <- colnames(Xl)[!usable]
+      mg <- lapply(models[[resp]], function(g) setdiff(g, drop_f))
+      mg <- mg[names(mg) == "base" | lengths(mg) > 0]
+      if (!length(mg$base) && length(mg) > 1) {           # the first optional group becomes the base
+        mg$base <- mg[[2]]; mg[[2]] <- NULL
+      }
+      message(sprintf("%s: left out features without data in most years: %s", resp, paste(drop_f, collapse = ", ")))
+      models[[resp]] <- mg
+      Xl <- Xl[, usable, drop = FALSE]
+    }
+    if (!length(models[[resp]]$base)) {
+      message("No climate model for ", resp, ": no climate feature with data")
+      skipped[[resp]] <- data.frame(response = resp, share_pixels = mean(ok_px), n_years = 0)
+      next
+    }
     keep <- share >= min_share & is.finite(y_land) & stats::complete.cases(Xl)
+    # a response that most pixels lack (timing where the season does not repeat from year to year:
+    # fit_pixels(max_timing_sd); tropical mountains) or with too few landscape years gets no model
+    if (mean(ok_px) < min_pixel_share || sum(keep) < min_land_years) {
+      message(sprintf("No climate model for %s: %.0f %% of the sampled pixels have it, %d years usable",
+                      resp, 100 * mean(ok_px), sum(keep)))
+      skipped[[resp]] <- data.frame(response = resp, share_pixels = mean(ok_px), n_years = sum(keep))
+      next
+    }
     cands <- candidate_sets(models[[resp]])
     res <- landscape_select(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block, max_vif)
     perm <- perm_skill(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block,
@@ -170,6 +211,11 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
                        perm_p = (1 + sum(perm >= max(res$skill))) / (1 + length(perm)))
     landscape[[resp]] <- res
     cv_store[[resp]] <- data.frame(year = years, y = y_land, share = share, used = keep, Xl)
+  }
+  responses <- names(landscape)
+  if (!length(responses)) {
+    message("No climate models: no response has enough pixels and years")
+    return(invisible(NULL))
   }
   land_tab <- do.call(rbind, lapply(landscape, function(r) r$table))
   rownames(land_tab) <- NULL
@@ -261,6 +307,7 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
   write_summary_csv(cube, terms_tab, paste0("climate_terms_", var, suffix, ".csv"))
   write_summary_csv(cube, pix, paste0("climate_pixels_", var, suffix, ".csv"))
   res <- list(landscape = land_tab, series = cv_store, terms = terms_tab, pixels = pix,
+              skipped = if (length(skipped)) do.call(rbind, skipped),
               clusters = do.call(rbind, clus), features = cf$features, var = var, years = years,
               models = models, created = Sys.time())
   class(res) <- "ruska_climate"
@@ -309,7 +356,9 @@ cv_mse <- function(y, X, t, years, block, errors = FALSE) {
 # Internal: compare candidate models of the landscape series
 landscape_select <- function(y, X, t, years, cands, block, max_vif = 10) {
   m0 <- cv_mse(y, X[, 0, drop = FALSE], t, years, block)
-  E <- sapply(cands, function(v) cv_mse(y, X[, v, drop = FALSE], t, years, block, errors = TRUE)^2)
+  E <- vapply(cands, function(v) cv_mse(y, X[, v, drop = FALSE], t, years, block, errors = TRUE)^2,
+              numeric(length(y)))
+  if (!is.matrix(E)) E <- matrix(E, nrow = length(y), dimnames = list(NULL, names(cands)))
   tab <- do.call(rbind, lapply(names(cands), function(nm) {
     v <- cands[[nm]]
     m <- mean(E[, nm], na.rm = TRUE)

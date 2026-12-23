@@ -130,3 +130,31 @@ test_that("shadows are coded dark, not over-corrected", {
   skip_if(length(sh) < 10, "too few screened shadow observations in the small test site")
   expect_gt(mean(sh == 12L), 0.8)
 })
+
+test_that("water_mask() lets snowman's classification decide which observations are water", {
+  skip_on_cran()
+  d <- file.path(tempdir(), "ruska_water_check")
+  unlink(d, recursive = TRUE)
+  dir.create(d)
+  file.copy(file.path(test_base, "synthetic", "ruska"), d, recursive = TRUE)
+  cb <- open_cube(file.path(d, "ruska", "cube"))
+  cb$meta$base_dir <- test_base
+  w0 <- terra::values(suppressMessages(water_mask(cb)))
+  # a dark land patch that the Sen2Cor / QA water class calls water in every clear observation, while
+  # snowman's water probability stays low (the Landsat QA water bit on lava at Kilimanjaro)
+  land <- which(w0[, "water_share"] < 0.05)[1:6]
+  scl <- terra::rast(file.path(cb$dir, "SCL.tif"))
+  v <- terra::values(scl)
+  sub <- v[land, ]
+  sub[sub %in% c(4, 5)] <- 6
+  v[land, ] <- sub
+  f2 <- file.path(cb$dir, "SCL2.tif")
+  terra::writeRaster(terra::setValues(scl, v), f2, datatype = "INT1U", overwrite = TRUE)
+  rm(scl)
+  file.rename(f2, file.path(cb$dir, "SCL.tif"))
+  w1 <- terra::values(suppressMessages(water_mask(cb)))
+  expect_true(all(w1[land, "water_share"] < 0.05))
+  expect_equal(w1[, "water_mask"], w0[, "water_mask"])
+  w2 <- terra::values(suppressMessages(water_mask(cb, water_check = FALSE)))
+  expect_true(all(w2[land, "water_mask"] == 1))
+})

@@ -26,7 +26,8 @@ sen_trends(
 
 \item{min_years}{Minimum years per pixel (default 10).}
 
-\item{year_range}{Optional c(first, last) season-year.}
+\item{year_range}{c(first, last) season-year; \code{NULL} (default) the period of \code{\link[=trend_period]{trend_period()}}, as in
+\code{\link[=fit_trends]{fit_trends()}} (if none qualifies, nothing is written); \code{"all"} every season-year.}
 
 \item{snow}{Also the melt-out day from snow.tif (default TRUE when it exists).}
 

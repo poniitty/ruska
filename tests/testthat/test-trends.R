@@ -83,6 +83,18 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   vs <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi_global.tif")))
   expect_gt(mean(is.na(vs[, "peak_trend"])), 0.5)                     # only the sampled rows
   expect_gt(sum(is.finite(vs[, "peak_trend"])), 40)
+  # the trend period from the amount of data, and the deliberate failure when it is too short
+  tp <- suppressMessages(trend_period(cube))
+  expect_true(tp$ok)
+  expect_true(all(c("season_year", "views", "observed", "in_period") %in% names(tp$years)))
+  expect_true(file.exists(file.path(ruska_dirs(cube)$summary, "trend_period.csv")))
+  nt <- suppressMessages(fit_trends(cube, vars = "ndvi", period = list(min_years = 30)))
+  expect_s3_class(nt, "ruska_no_trends")
+  expect_match(nt$reason, "no trends")
+  expect_false(file.exists(ruska_file(cube, "trend_ndvi.tif")))
+  lt0 <- read.csv(file.path(ruska_dirs(cube)$summary, "landscape_trends.csv"))
+  expect_match(lt0$note[1], "too short")
+  expect_length(suppressMessages(fit_era_trends(cube, period = list(min_years = 30))), 0)
 })
 
 test_that("non-timing indices take the timing variable's information for their cluster trends", {
@@ -133,4 +145,32 @@ test_that("to_json writes nested lists and data frames", {
   expect_match(j, "\"b\": \"x\\\\\"y\"")
   expect_match(j, "\\{\"u\": 1, \"w\": null\\}")
   expect_match(j, "\"d\": \\{\"p\": 0.1\\}")
+})
+
+test_that("timing that jumps between years is left out, and landscape timing needs most pixels", {
+  years <- 2001:2010
+  nm <- ruska:::metric_layer_names("ndvi", years, TRUE)
+  m <- matrix(1, 2, length(nm))
+  colnames(m) <- nm
+  m[, paste0(years, "_up_doy")] <- rbind(150 + c(-5, 3, 0, 4, -2, 6, -3, 1, 2, -4),       # repeats
+                                         c(40, 200, 120, 300, 90, 250, 60, 180, 330, 20))  # jumps
+  m[, "typical_up_doy"] <- 150
+  nh <- list(spring = matrix(10, 2, 10), autumn = matrix(10, 2, 10))
+  q <- ruska:::qc_timing(m, NULL, "ndvi", years, amp_typ = c(1, 1), rsd = c(0.01, 0.01), n_half = nh,
+                         settings = list(), start_doy = 1)
+  expect_true(all(is.finite(q$m[1, paste0(years, "_up_doy")])))
+  expect_true(all(is.na(q$m[2, c(paste0(years, "_up_doy"), paste0(years, "_spring_shift"), "typical_up_doy")])))
+  expect_true(all(is.finite(q$m[2, paste0(years, "_mean")])))
+  # across the new year (season days): 360 and 5 are 10 days apart, not 355
+  m2 <- m[1, , drop = FALSE]
+  m2[, paste0(years, "_up_doy")] <- c(360, 5, 358, 2, 362, 8, 355, 1, 364, 3)
+  q2 <- ruska:::qc_timing(m2, NULL, "ndvi", years, 1, 0.01, list(spring = matrix(10, 1, 10), autumn = matrix(10, 1, 10)),
+                          list(), start_doy = 200)
+  expect_true(all(is.finite(q2$m[1, paste0(years, "_up_doy")])))
+  tab <- data.frame(var = "ndvi", metric = c("mean", "up_doy", "spring_shift"), trend = 1, se = 1, z = 1,
+                    n = c(100, 60, 60), reliable = TRUE)
+  ta <- ruska:::timing_applicability(tab)
+  expect_true(all(is.na(ta$trend[2:3])))
+  expect_match(ta$note[2], "not applicable")
+  expect_equal(ta$trend[1], 1)
 })

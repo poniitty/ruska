@@ -1965,6 +1965,132 @@ not global linear coefficients. Long-term change is the priority; browning episo
   geometry_check() (skip the files done, then scenes.csv), and stale *_shift_tmp.tif are removed.
   report_results(): "untested" now counts only scenes that failed for being untested (was every reason with the
   word, incl. passes: "120 of them untested Tier 2" with 37 Tier 2 scenes in all).
+- Tropical mountains (2026-12-23; maintainer's Kilimanjaro report: half the scenes failed the geometry check,
+  timing nonsense, trends from 1984 on almost no data; release `kilimanjaro` of poniitty/kinos-testdata, 333 x 333
+  px, 993 scenes; experiments on its SW quarter `kili_sw` (150 x 150 px, 2840-4600 m, moorland / alpine desert),
+  scripts in /home/claude/checks/kili):
+  - Water: the Landsat QA_PIXEL water bit (read as SCL 6) marked dark lava, scree and shaded gullies as water
+    (Kilimanjaro 1320 "water" px in the sampled rows, 18 % of the window masked; snowman's water probability 0
+    and snow probability ~1 % in all of them, NDSI -0.12). `water_mask(water_check = TRUE)` (default, also in
+    screen_cube()): snowman's classification decides where it exists; the SCL / QA water class only for
+    unclassified observations with a water spectrum (B03 > B11). Kilimanjaro 1320 -> 1, Kilpisjarvi 616 -> 614,
+    Toolik 145 -> 144. An existing screening renews only its mask (then clusters and later steps again).
+  - Data: kili_sw kept observations per land pixel and calendar year (median) 0-3 in 1984-2012, 6-14 from 2013;
+    clear views of the landscape (mean kept obs per pixel) 0-0.9 in 1988-1998. `trend_period()` (R/period.R):
+    a season-year is observed with >= 1 clear view in the season window; the period starts at the first observed
+    year from which every 10-year run has >= 30 % observed years, ends at the last observed one; no trends at all
+    if < 15 years or < 10 observed (fit_trends() then removes old main-run trend files, writes the reason to
+    landscape_trends.csv and returns class `ruska_no_trends`; fit_trends(year_range = "all") is the old
+    behaviour). fit_era_trends() and sen_trends() keep to it. summary/trend_period.csv. Starts: Kilpisjarvi
+    1984, Toolik / Bylot / Pizol 1985, Kosciuszko 1987, Cairngorms 1988 (as before), Mt Elgon 1994, Togiak 1995,
+    kili_sw 1999, Svalbard 2000 (2 of 15 years observed in 1985-99). run_full_site.R skips the trend-based steps
+    when there are no trends; report_results() shows the period (flag) and the reason.
+  - Timing at kili_sw: priors never settle (10-15 d changes per pass, grid starts -56..+52 d); the one-peak typical
+    curves are step-like plateaus; typical NDVI amplitude 0.12 vs residual SD 0.05 (Kilpisjarvi Landsat: 0.20 vs
+    0.057, so the signal-to-noise alone barely separates them); between-year robust SD of green-up day median
+    31 d, p90 132 (seasonal) / 48, 154 (flexible), against 9-13 d (p90) at Kilpisjarvi Landsat and Sentinel-2
+    and the South Alps (0 % of pixels above 30 d). `fit_pixels(max_timing_sd = 30)`: a pixel's green-up,
+    senescence or peak day (with its shift) whose robust spread between season-years (in season days) exceeds
+    30 d is NA in every year and the typical year; fit_trends() leaves out the timing trends of pixels whose
+    NDVI timing fit_pixels() left out (`timing_mask_block()`), and the landscape timing rows get NA and a note
+    when fewer than 3 in 4 as many pixels have them as have a season-mean trend (`timing_applicability()`;
+    Kilpisjarvi Sentinel-2: 99 % of the fitted pixels have typical timing; kili_sw 70 % after the rule).
+  - Yearly level metrics carry signal in all modes: share of pixel-year anomaly variance (2013-2025) shared by
+    the cluster-year means, seasonal / flexible / stiff year curves (lambda 1e4): mean 0.60 / 0.68 / 0.57, peak
+    0.60 / 0.59 / 0.62; median SE of the yearly peak 0.014 / 0.016 / 0.011 (mean 0.008); peak and mean
+    anomalies r 0.73-0.78. So the defaults stay (seasonal mode, lambda 100); timing is what fails.
+  - Typical curves are one broad wet-season hump (Nov-May) with a dry-season low, not two seasons: 2+ peaks in
+    5 % of the flexible fits (forest clusters 14-30 %). No separate bimodal mode is needed for such sites: level
+    metrics work in any mode, s1/s2 metrics exist where the typical curve has two seasons.
+  - Bug fixed: clusters without timing (flexible mode) got level trend 0 with no error in cluster_trends() and
+    no sensor-offset error (both weighted years by timing information, which flexible clusters do not have), and
+    the EM set the prior means to 0 when no pixel informed them; an all-flexible kili_sw run gave NDVI mean
+    -0.0025 +- 0.0002 / decade vs seasonal +0.016 +- 0.004. Now: level weights from the cluster's kept
+    observations, every observed year for the sensor error, prior means kept: flexible +0.0138 +- 0.0020 (the
+    flexible SE probably still lacks the cluster-trend part: check before relying on all-flexible sites).
+  - Trends kili_sw 1999-2025 (3000 px, seasonal): NDVI mean +0.016 +- 0.004 / decade, peak +0.030 +- 0.009,
+    NIRv mean 0.0001 +- 0.0006: NDVI and NIRv disagree; look at the harmonisation (the full-window report had
+    residual ETM +0.027, z 4.7) before interpreting.
+  - Held-out scenes (tune_smoothing, 2000 px, 60 scenes): NDVI RMSE 0.0425 for every year-curve lambda 1-1e4;
+    flexible / seasonal ratios 0.92-1.07 (one small cluster flexible): noise (residual SD 0.04-0.05, 8 kept obs a
+    year) dominates and the data support neither timing nor within-year anomaly shapes.
+- Priors and local browning; event effects on trends (2026-12-23; maintainer: Andoya ETM+-era browning everywhere,
+  more drops in the late ETM+ years; can the priors make the whole landscape brown? can the event part of a trend
+  be separated?). Synthetic test (/home/claude/checks/spill: 24 x 24 Landsat, 2003-2020, defoliation of 40 % of
+  the birch = 12 % of the site in 2016, recovery 4 years to 60 %): against a control with identical random draws
+  (severity 0; a control without the defoliation list draws other noise and showed a spurious -0.003 / decade
+  "spill"), the defoliated pixels' mean trend -0.097 / decade, undamaged birch -0.0012, other types -0.0005: the
+  priors pass about 1 % of a local event on; landscape autumn shifts in the event years moved by <= 0.4 d. A
+  median instead of the mean as the trend-prior centre and rejecting z < -2.5 from the prior timing statistics
+  changed nothing (tried, not kept). `event_trends()` (R/eventtrends.R): per pixel the least-squares slope of
+  the yearly metric (season mean) over the trend period, equal year weights; event years = drop years of
+  annual_drops() (relchange default, or anomaly) + following years until 75 % of the drop is regained (at most
+  5); background = slope of (y - cluster-year anomaly) over the other years + the cluster's slope (cluster-year
+  values from pixels without events, each centred on its own mean); effect = difference, SE from the slope
+  weights and the background scatter; landscape from the landscape-mean series with event years replaced.
+  Dropping the event years instead put the background at +0.028 vs +0.011 truth (end-of-period years carry
+  their weather). Synthetic: defoliated pixels effect -0.059 vs true -0.075 (r 0.82, 85 % |z| > 2), background
+  -0.005 vs 0.011; others effect 0 (0.2 % |z| > 2); landscape -0.0078 +- 0.0017 vs true -0.0102. So about 20 %
+  too small: undetected event pixels in the cluster values and extrapolated backgrounds for late events.
+  results/event_trends_<v>.tif, summary/event_trends_<v>.csv; in run_full_site.R; test in test-annualdrops.R.
+- Follow-up (2026-12-23): `event_trends()` uses vegetated pixels only (class.tif 2-4; static / bare pixels have
+  no trend of their own) and builds the landscape series from all fitted pixels (years a pixel lacks filled by its
+  own line, left-out years by its background value), not from pixels with every year (at kili_sw almost none, so
+  the landscape effect came out 0). kili_sw NDVI mean 1999-2025: 0.0124 = background 0.0159 + events -0.0035 per
+  decade (20 % of pixels with an event); synthetic unchanged. `climate_response()` skips a response when fewer
+  than `min_pixel_share` 0.75 of the sampled pixels have it or fewer than `min_land_years` 10 years are usable
+  (`$skipped`), drops features missing in most usable years (melt without kinos snow maps), defaults
+  `year_range` to trend_period(); returns NULL when nothing can be modelled. report_results(): timing checks are
+  "info" where the landscape trends say timing is not applicable; the few-observations check counts only the
+  trend period's years; the green-up headline shows the note when its trend is NA.
+- Duplicated step-1 observations (bug, 2026-12-13 to 2026-12-23; found on the maintainer's question why NDVI and
+  NIRv trends disagree at Kilimanjaro): `illum_covariates()` built ddark with pmax(0, matrix), which keeps the
+  attributes of its first argument (the scalar), so ddark lost its matrix shape; `sensor_data()` indexed it with a
+  (pixel, scene) matrix index, which on a plain vector returns 2 x n values, and data.frame() recycled every
+  observation twice (ddark values garbage). In step 1 every pixel x year x 20-day group then had >= 2 rows, so
+  single-scene groups (residual ~0) entered the robust scale: at single-path sites (kili_sw, Pizol) s_e fell to
+  1e-8, every real observation got weight 0, the sensor terms came out 0 with clustered SE 0, and post() let that 0
+  override the priors (kili_sw NDVI ETM offset -0.008 with slope / curv 0 vs prior -0.046; Pizol NDVI ETM -0.010 vs
+  -0.048, TM -0.021 vs -0.074). Elsewhere the robust weights were too aggressive. The models' corrections were
+  not affected (sensor_correction() multiplies the vector elementwise in matrix order). Fixed: ddark keeps its
+  dims, sensor_data() stops on duplicated (cell, scene) rows, and fe_wls() gives terms without information in the
+  weighted data an infinite SE (priors decide them). Rerun sensor_offsets(), cluster_priors(), fit_trends() at
+  every Landsat site run since 2026-12-13. kili_sw (1999-2025, full fit): step-1 NDVI ETM -0.047 +- 0.006 (= prior);
+  NDVI mean trend +0.016 +- 0.0055 -> -0.001 +- 0.0045 / decade, NIRv +0.0013 -> +0.0005 +- 0.0006 (both n.s.;
+  relative -0.3 % / +1.5 %); old outputs in ruska/v_before_ddark. Open at kili_sw: (1) trend_diagnostics residual
+  NDVI ETM +0.018 (z 2.3) after the fix vs pixel-window step 1 -0.047: the site's ETM offset is uncertain by
+  ~0.015-0.02, and the NDVI level trend moves ~0.6 x an ETM offset change (more than se_sensor 0.003 says);
+  (2) late ETM+ flew with sun 25-40 deg vs OLI 52-65 (dsun -18..-35, beyond the timing term's calibration) and its
+  scenes are darker and more shaded (cos i < 0.3 in 20 % of obs vs 2 %), so the shade-darkness surfaces (keyed on
+  each observation's own NIR and cos i) correct ETMd NDVI by -0.042 on average and NIRv by +0.011, in opposite
+  directions; direct pairs: NDVI observed +0.009 vs predicted -0.033 (z 4.3), NIRv -0.003 vs +0.002 (z -3.4).
+  Idea: evaluate the surfaces at the pixel's intrinsic brightness (baseline NIR, cos i under OLI's typical sun) so
+  that illumination-driven darkness stays with the shared dsun / ddark terms.
+- Shade lookup by the pixel's own brightness; terrain terms in the pair fit; sun-deficit rule (2026-12-23;
+  maintainer agreed; scripts /home/claude/checks/kili/shade). Late Landsat 7 at low latitudes flew with the sun
+  18-32 deg lower than OLI (Kilimanjaro 2021-2023; morning sun climbs 12-15 deg / h there, a few deg / h at high
+  latitude), so its scenes were darker and more shaded (cos i < 0.3 in 20 % of obs vs 2 %), and the shade-darkness
+  surface, keyed on each observation's own NIR and cos i, gave it the sensors' dark-pixel difference (NDVI -0.039 on
+  average). (1) `sensor_offsets(shade_key = "intrinsic")` (default; stored as so$key_shade, not "shade_key": so$shade
+  would partially match it when the surface is off; older sensors.rds = "observed"): surface looked up by the
+  pixel's stage-1 B08 baseline on the day (`baseline_nir()`) and cos i under the typical OLI sun (`il$ci0` from
+  illum_covariates()), in step 1, the pair differences (sensor_pair_data() nir0_a/b, ci0_a/b) and
+  sensor_correction() (pm_block_data(), sensor_pairs(), the MODIS bridge set il$nir0). Kilimanjaro ETMd NDVI
+  surface -0.039 -> -0.012; ETM / TM unchanged (-0.014 / -0.039). (2) pair_offsets() estimates only the sensor
+  terrain terms the correction applies (so$terrain_terms set before apply_pair_offsets(); "none" with the surface:
+  no cillum / cdark columns): Kilimanjaro's 12 ETMd pairs had taken cdark -0.31 and offset -0.078 where their own
+  median was +0.013. Pair check (<= 3 d) ETMd - OLI NDVI observed +0.009 vs predicted -0.033 (z 4.3) -> -0.017
+  (z 2.7) with (1) -> -0.002 (z 1.2) with (1) + (2). Other sites, observed vs intrinsic key (both with (2)): Mt
+  Elgon ETMd NDVI z 3.0 -> 2.4 (7 pairs; observed +0.008, predicted -0.018 -> -0.013); Kilpisjarvi, Pizol,
+  Toolik unchanged to +-0.0005. (3) `screen_args$max_sun_deficit` 15 deg (model_rules()): observations whose sun
+  is more than 15 deg below the typical OLI sun of the day get weight 0 in pm_block_data() (Kilimanjaro: 62 % of
+  ETMd obs, 2021-2023; Kilpisjarvi ETMd a few deg). Open: (a) NIRv ETMd at equatorial sites reads lower than
+  predicted (pairs Kilimanjaro -0.003 vs +0.007, z -7.2; Mt Elgon -0.009 vs +0.002, z -4.5): lower sun darkens
+  NIR roughly in proportion (global ETMd pairs: NIRv d = -0.0032 s + 0.051 s x NIRv level, s = dsun / 10; cells with
+  dsun < -25 deg -0.0024 vs ~0 near 0), which the additive NIRv timing term (-0.0002 / 10 deg) misses; with (3)
+  most of those observations are out of the models. (b) Toolik ETMd NDVI pair check z -3.7 (observed -0.061 vs
+  predicted -0.036, 22 pairs) with either key and before today's changes alike (pair fit -0.043 at 0.5; the
+  biweighted pixel fit vs the equal-weight pair means differ there).
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

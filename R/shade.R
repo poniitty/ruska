@@ -62,6 +62,17 @@ shade_lookup <- function(sf, sensor, ci, nir) {
   out
 }
 
+# Internal: which cos i and NIR the surface is looked up by. "intrinsic" (sensors.rds from 2026-12-23): the
+# pixel's own brightness and shading, i.e. its stage-1 NIR baseline on the day and cos i under the typical
+# (OLI) sun, so that darkness caused by the acquisition (an earlier overpass, a lower sun: late Landsat 7 at
+# Kilimanjaro saw the sun 20-35 degrees lower than OLI) is left to the shared illumination terms instead of
+# being read as the sensors' dark-pixel difference. "observed": the observation's own values (older runs).
+shade_key <- function(so) if (is.null(so) || is.null(so[["key_shade"]])) "observed" else so[["key_shade"]]
+shade_keys <- function(key, ci, nir, ci0, nir0) {
+  if (identical(key, "intrinsic") && !is.null(nir0)) list(ci = if (is.null(ci0)) ci else ci0, nir = nir0)
+  else list(ci = ci, nir = nir)
+}
+
 # Internal: the surface for observations of several sensors (vectors), 0 for the reference sensor
 shade_obs <- function(sf, sensor, ci, nir) {
   out <- numeric(length(sensor))
@@ -71,4 +82,12 @@ shade_obs <- function(sf, sensor, ci, nir) {
     out[j] <- shade_lookup(sf, s, if (is.null(ci)) NULL else ci[j], nir[j])
   }
   out
+}
+
+# Internal: the pixels' stage-1 NIR (B08) baseline on the given days of year (pixels x days); NULL when the
+# baseline has no B08 (older cubes). `bv` = baseline.tif values of the pixels, `k` = its number of knots.
+baseline_nir <- function(bv, doy, k) {
+  nm <- paste0("B08", sprintf("_c%02d", seq_len(k)))
+  if (!all(nm %in% colnames(bv))) return(NULL)
+  pmax(predict_baseline(bv[, nm, drop = FALSE], doy), 0.001)
 }

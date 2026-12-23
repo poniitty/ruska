@@ -136,6 +136,10 @@ against the pixel's own data.
   indices jump about (mARI divides by green and red-edge reflectance); sunlit vegetation is never that
   dark in NIR. The screening already removes nearly all such observations (South Alps subset: 15 of
   5700 dark observations were kept); this rule is a safety net.
+- **Large sun deficits** (multi-sensor Landsat cubes): observations taken with the sun more than 15°
+  below the reference sensor's typical sun of the day are left out of the models. Only late Landsat 7
+  at low latitudes reaches that (Kilimanjaro 2021-2023: 18-32°), beyond the range where the correction's
+  sun terms were calibrated; Landsat 8 and 9 cover those years.
 
 `cluster_pixels()` groups pixels with similar baselines (k-means on several indices). Clusters let
 pixels share information: what a year looked like for similar vegetation in the same landscape is the
@@ -426,6 +430,12 @@ curves `fit_trends()` reports trends of the season mean (integral), median, peak
 half-way green-up and senescence days and season length, each with its standard error
 (`trend_<index>.tif`).
 
+- **Only where the data carry it.** The trend period starts where the record becomes dense enough
+  (`trend_period()`: from the first year after which every decade has at least 30 % of its season-years
+  seen clear at least once); with fewer than 15 years no trends are estimated at all, and the summary
+  says why. Timing metrics and timing trends are left out where a pixel's green-up or senescence day does
+  not repeat from year to year (flat or noisy years, e.g. tropical mountains); the season mean, median,
+  integral and peak remain.
 - **Every observation counts by its place in the season**, so a year with three images in early July
   and a year with fifteen estimate the same quantities; the first leans more on the cluster's yearly
   values. The number of usable observations is written out with every product.
@@ -457,7 +467,10 @@ Landsat 9 as a placebo. Terms:
 | Dark and shaded pixels (a surface over NIR brightness and sun incidence) | up to -0.19 |
 
 The table is in `inst/extdata/sensor_prior_global.csv` and `inst/extdata/sensor_shade_surface.csv`
-(NDVI, NIRv and NDMI). Pooled between areas, the offsets still differ by about 0.010 NDVI. Each site
+(NDVI, NIRv and NDMI). The shade-darkness surface is looked up by each pixel's own brightness and
+shading (its near-infrared baseline on the day, cos i under OLI's typical sun), not by what one image saw:
+darkness that comes from a lower sun at acquisition (late Landsat 7 at low latitudes) belongs to the
+sun-angle terms, which are the same for all sensors. Pooled between areas, the offsets still differ by about 0.010 NDVI. Each site
 starts from the global model and moves away from it only with its own evidence: its own same-day pairs
 (penalised when few), then shared years without pairs. Offsets that only trend continuity could
 identify are never used; they are reported as a diagnostic, because they absorbed real steps where an
@@ -536,6 +549,14 @@ judged together with the well-observed pixels of the same cluster within 3 pixel
 the maps are not striped; `drops_*_basis.tif` says which pixels were judged so. In quiet years such
 pixels are flagged as often as well-observed ones. Kilpisjärvi subset: 2004 202 ha (12 % of the tested
 pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain birch; other years below 3 %.
+
+**Events versus smooth trends.** `event_trends(cube)` splits each pixel's trend of the yearly season mean
+into a background trend and the effect of its browning events: the drop years of the maps above and the
+recovery years after them (until 75 % of the drop is regained, at most 5 years) are replaced by the
+pixel's own line relative to its cluster's year values, and the difference of the two slopes is the
+events' effect, with an SE (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the
+landscape's trend, background, effect and event share). With `source = "relchange"` (default) the events
+are local ones; `"anomaly"` adds landscape-wide drops.
 
 ### Where greening happens
 

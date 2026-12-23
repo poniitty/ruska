@@ -190,7 +190,9 @@ bands they divide by (B03, B05, B06), are dropped (deep terrain shadow, where ra
 unstable); 0 switches either off. \code{shade_ci} (default 0.2) and \code{shade_weight} (default 0.5): in
 multi-sensor cubes with terrain, observations whose sun incidence on the slope (cos i) is below
 shade_ci get their weight multiplied by shade_weight (deep shade: noisier, largest sensor
-correction); 1 switches it off.}
+correction); 1 switches it off. \code{max_sun_deficit} (default 15, degrees; 0 off): in multi-sensor cubes,
+observations whose sun was more than this below the reference sensor's typical sun of the day get
+weight 0 (late Landsat 7 at low latitudes, beyond the range where the correction's sun terms hold).}
 
 \item{memmax}{Approximate memory (GB) per worker, which sets the number of rows per block (default 2).}
 

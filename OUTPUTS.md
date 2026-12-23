@@ -134,6 +134,7 @@ is not blurred by early and late years). In trend files it is the typical year a
 | What kind of change: longer season, higher peak, or a level shift? | `trend_<index>.tif`: `spring_shift_trend`, `autumn_shift_trend`, `amplitude_rel_trend`, `level_trend`, and metric trends |
 | Which parts of the landscape diverged from the rest? | `relchange_<index>.tif` |
 | Where and when were there browning events? | `drops_relchange_<index>.tif`, `summary/drop_area_relchange_<index>.csv` |
+| How much of the trend do the browning events make? | `event_trends_<index>.tif`, `summary/event_trends_<index>.csv` |
 | How did pixels recover after them? | `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv` |
 | How do pixels respond to weather, and which part of the trend is climate? | `climate_<index>.tif`, `summary/climate_*_<index>.csv` |
 | When does snow melt? | `snow.tif`, `sen_melt.tif` |
@@ -197,6 +198,10 @@ Values left out (NA) by design:
 - Timing metrics of a season-year whose standard error is above 10 days.
 - `peak_doy` and `down_doy` where `typical_ndvi_rel_amp` < 0.2 (evergreen, weakly seasonal pixels: the
   peak can land anywhere on the plateau).
+- A timing metric that does not repeat between years: where the robust spread (1.4826 x MAD) of a pixel's
+  green-up, senescence or peak day over the season-years exceeds 30 days, that metric (and its shift) is
+  NA in every year and the typical year (`fit_pixels(max_timing_sd)`; flat or noisy tropical-mountain
+  years, where half-way days jump between parts of the year). Trends of these metrics are NA too.
 - Colour timing where the colour intensity is below 0.5 residual scales (no colour to time); `amp` is
   kept.
 - Static pixels (class 1, bare ground): only `mean` and `peak`, as the typical curve plus the year's median
@@ -424,6 +429,32 @@ observations below `min_obs`, pooled with the well-observed neighbours of the sa
 `median_drop`, `p10_drop` (index units), `median_z`. Figures: `summary/figures/drop_area_*.png`,
 `drop_maps_*.png`.
 
+### 6.2b Trends with and without the events: `event_trends_<index>.tif`, `summary/event_trends_<index>.csv`
+
+`event_trends()`: the slope of the pixel's yearly season mean (default) over the trend period (equal
+weight per season-year), split into a background trend and the events' effect. Event years are the drop
+years of `drops_<source>_<index>.tif` (default relchange: local events; with source "anomaly" also
+landscape-wide ones; the file name does not say which, the CSV's `source` column does) and the following
+years until 75 % of the drop is regained (at most 5). Background = the pixel's own line over the other
+years relative to its cluster's year values, plus the cluster's slope. Vegetated pixels only (`class.tif`
+2-4); static, masked and pixels with fewer than 8 usable years are NA.
+
+| Layer | Meaning |
+|---|---|
+| `trend_all`, `trend_all_se` | Least-squares trend of the yearly values, per decade |
+| `trend_background`, `trend_background_se` | Trend without the events (equal to `trend_all` where there were none) |
+| `event_effect`, `event_effect_se` | `trend_all - trend_background`; negative: the events pulled the trend down |
+| `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; drop + recovery years replaced |
+| `first_event` | Season-year of the first drop |
+
+CSV rows: `landscape` (from the mean series of all fitted pixels, a pixel's missing years taken from its own
+line; SEs from the series' year-to-year scatter), `pixels`
+(means of the pixel values) and per `cluster`; columns `trend_all`, `trend_background`, `event_effect`,
+`event_share` (effect / trend), `share_px_with_events`, `share_px_effect_sig` (|effect| > 2 SE),
+`period_start` / `period_end`, `source`. Synthetic check: the effect is found where planted but about 20 %
+too small (events missed by the drop maps and events at the end of the period, where the background is
+extrapolated).
+
 ### 6.3 Recovery: `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`
 
 Written by `recovery()`, from the relative positions (`_rel + _anom`) of pixels with a relchange drop.
@@ -596,7 +627,7 @@ shrinkage means.
 
 | Layer | Meaning |
 |---|---|
-| `water_share` | Share of clear snow-free observations classed water |
+| `water_share` | Share of clear snow-free observations classed water (snowman's classification where it exists; the Sen2Cor / Landsat QA water class only for unclassified observations with a water spectrum) |
 | `water_mask` | 1 = left out of all models: water (share >= 0.5) and a 1-px shore ring, plus built-up land and fields |
 | `built_mask`, `field_mask` | ESA WorldCover built-up (50) and cropland (40) with a 1-px ring |
 
@@ -778,7 +809,17 @@ One row per season-year (landscape medians over a pixel sample):
 | `early_years` | Determined landscape springs / autumns in the first half of the period |
 | `reliable` | FALSE where `early_years` < 5 for timing metrics (and peak, amplitude): the trend then rests on few early years |
 | `period_start`, `period_end` | **The season-years the trend describes** |
+| `note` | Why a row has no trend: timing not applicable (fewer than 3 in 4 pixels have a timing trend), or no trends at all (`trend_period()`) |
 
+When no period qualifies (`trend_period()`, below), no trends are estimated: `landscape_trends.csv`
+then holds one row with `note` giving the reason, and there are no `trend_<index>.tif` files.
+
+- `trend_period.csv` (`trend_period()`, run by `fit_trends()`, `fit_era_trends()` and `sen_trends()`):
+  per season-year `views` (mean kept observations per land pixel in the season window = clear views of
+  the landscape), `observed` (views >= 1), `in_period`, and the decision (`start`, `end`, `ok`,
+  `reason`). The period starts at the first observed season-year from which every 10-year run holds at
+  least 30 % observed years; at least 15 years and 10 observed years are needed for any trend. Earlier
+  years take no part in the trends.
 - `timing_support.csv`: per phase (spring, autumn) determined years in the first and second half of
   the period, and `first_mostly_determined_year`. From that year on, timing trends are well supported
   (use it as `year_range`).

@@ -294,13 +294,21 @@ chol_band_solve_multi <- function(L, b) {
 # Sunlit vegetation is never that dark in the near infrared. `screen_args$dark_nir` (default 0.03): B08
 # below it drops the observation; `screen_args$dark_vis` (default 0.01): for the colour indices, also
 # B03, B05 (mARI, ARI) or B06 (PSRI) below it. 0 switches either off.
-model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis", "shade_ci", "shade_weight")
+#
+# Large sun deficits (multi-sensor Landsat cubes): an observation taken with the sun more than
+# `screen_args$max_sun_deficit` degrees (default 15; 0 off) below the reference sensor's typical sun of the day
+# gets weight 0. Only late Landsat 7 reaches that, at low latitudes (Kilimanjaro 2021-2023: 18-32 degrees,
+# 62 % of its observations; Kilpisjarvi a few degrees), where the sun-angle terms of the correction are
+# extrapolated far beyond the global pairs (pairs: NDVI +0.008..+0.009 observed vs -0.013..-0.017 predicted at
+# Kilimanjaro and Mt Elgon); Landsat 8 and 9 cover those years.
+model_rule_names <- c("low_sun_blue", "dark_nir", "dark_vis", "shade_ci", "shade_weight", "max_sun_deficit")
 
 # Internal: the settings of the model-stage observation rules (low sun, darkness) from screen_args
 model_rules <- function(screen_args) {
   g <- function(n, d) if (is.null(screen_args[[n]])) d else screen_args[[n]]
   list(low_sun_blue = g("low_sun_blue", 20), dark_nir = g("dark_nir", 0.03), dark_vis = g("dark_vis", 0.01),
-       shade_ci = g("shade_ci", 0.2), shade_weight = g("shade_weight", 0.5))
+       shade_ci = g("shade_ci", 0.2), shade_weight = g("shade_weight", 0.5),
+       max_sun_deficit = g("max_sun_deficit", 15))
 }
 
 # Internal: the bands the model-stage observation rules need for these variables
@@ -386,8 +394,9 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     lev <- bv[, paste0("ndvi", sprintf("_c%02d", seq_len(ss$k))), drop = FALSE] %*% t(Xb)
     sens <- sensor_class(cube$scenes)[cols]
     il <- illum_covariates(cube, row, nrows, cols)
-    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ddark <- NULL
+    if (!isTRUE(so$terrain)) il$dcosi <- il$ci <- il$ci0 <- il$ddark <- NULL
     il$nir <- nir_obs
+    il$nir0 <- baseline_nir(bv, cube$scenes$doy[cols], ss$k)   # the pixels' own NIR on the day (shade_key "intrinsic")
     for (v in vars) {
       off <- sensor_correction(so, v, sens, lev, il, cols)
       # systematic sub-pixel position offsets of the sensor classes (geometry_vectors()): the misregistration
@@ -405,6 +414,11 @@ pm_block_data <- function(cube, row, nrows, vars, ss, uncertain_weight, screen_a
     if (!is.null(il$ci) && rules$shade_weight < 1) {
       dark <- is.finite(il$ci) & il$ci < rules$shade_ci
       w[dark] <- w[dark] * rules$shade_weight
+    }
+    # large sun deficits against the reference sensor's typical sun (late Landsat 7 at low latitudes): left out
+    if (!is.null(rules$max_sun_deficit) && rules$max_sun_deficit > 0 && !is.null(il$dsun)) {
+      far <- which(is.finite(il$dsun) & il$dsun < -rules$max_sun_deficit)
+      if (length(far)) w[, far] <- 0
     }
     rm(lev, il)
   }
@@ -594,7 +608,9 @@ limit_gdal_cache <- function(mb = 256) {
 #'   unstable); 0 switches either off. `shade_ci` (default 0.2) and `shade_weight` (default 0.5): in
 #'   multi-sensor cubes with terrain, observations whose sun incidence on the slope (cos i) is below
 #'   shade_ci get their weight multiplied by shade_weight (deep shade: noisier, largest sensor
-#'   correction); 1 switches it off.
+#'   correction); 1 switches it off. `max_sun_deficit` (default 15, degrees; 0 off): in multi-sensor cubes,
+#'   observations whose sun was more than this below the reference sensor's typical sun of the day get
+#'   weight 0 (late Landsat 7 at low latitudes, beyond the range where the correction's sun terms hold).
 #' @param memmax Approximate memory (GB) per worker, which sets the number of rows per block (default 2).
 #' @param max_cells Pixels per block, overriding `memmax`.
 #' @param workers Number of parallel workers.
@@ -1457,6 +1473,15 @@ curve_metrics <- function(cv, sg, start_doy) {
 #'   puts the peak anywhere (Oulanka conifers: an illumination-driven October plateau +0.016 NDVI).
 #'   The ratio is written as `typical_ndvi_rel_amp`. Share of pixels below 0.2 (stage-1 baselines):
 #'   Oulanka 35 %, Ambanizana 50 %, Kilpisjarvi and Utsjoki 1 %, Varangerbotn, GreenMountain, Serengeti 0.
+#' @param max_timing_sd Timing must repeat from year to year (default 30 days): where the robust spread
+#'   between season-years (1.4826 x MAD over at least 5 years, in days of the season) of a pixel's
+#'   green-up day, senescence day or peak day exceeds this, that metric (with its shift, for green-up and
+#'   senescence) is left out in every season-year and in the typical year. Such pixels have no single
+#'   season whose timing varies: the half-way and peak days jump between parts of a flat or noisy year
+#'   (Kilimanjaro moorland, seasonal amplitude 0.12 NDVI against a residual SD of 0.05: median spread
+#'   31 days, 90th percentile 132). At Arctic and alpine sites the spread is far below it (Kilpisjarvi
+#'   Landsat and Sentinel-2, South Alps: 90th percentiles 13-15 days; no pixel affected). Greenness and
+#'   moisture indices; 0 turns it off.
 #' @param min_snr,max_se,min_obs Plausibility rules for the timing metrics (days of year, shifts; seasonal
 #'   model): NA where the typical seasonal amplitude is below `min_snr` times the pixel's robust residual
 #'   scale (default 3: no season to time); per season-year where the metric's standard error exceeds
@@ -1540,7 +1565,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                        own_sd = 5, drop_var = "ndvi", drop_k = 3.5, drop_min = 3, drop_pre = 2, drop_recover = 20,
                        drop_exclude = FALSE, drop_boost = 10, events = TRUE, general_weight = NULL, continuous = NULL,
                        colour_min = 0.5, colour_canopy = 0.25, colour_canopy_vars = "psri",
-                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0,
+                       colour_rel_vars = c("mari", "ari"), min_rel_amp = 0.2, min_snr = 3, max_se = 10, min_obs = 0, max_timing_sd = 30,
                        n_draws = 20, uncertain_weight = NULL, robust = TRUE, step = 2, screen_args = NULL,
                        memmax = 2, max_cells = NULL, workers = 1) {
   cube <- open_cube(cube)
@@ -1637,7 +1662,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
                    drop_pre = drop_pre, drop_recover = drop_recover, drop_exclude = drop_exclude, drop_boost = drop_boost,
                    colour_min = colour_min, colour_canopy = colour_canopy, colour_canopy_vars = colour_canopy_vars,
                    colour_rel_vars = colour_rel_vars, min_rel_amp = min_rel_amp, min_snr = min_snr, max_se = max_se,
-                   min_obs = min_obs, n_draws = n_draws, general_weight = general_weight,
+                   min_obs = min_obs, max_timing_sd = max_timing_sd, n_draws = n_draws, general_weight = general_weight,
                    continuous = continuous,
                    uncertain_weight = uncertain_weight, robust = robust, step = step, screen_args = screen_args)
   memmax <- check_memmax(memmax, workers)

@@ -98,3 +98,32 @@ test_that("evening offsets are a robust mean over pairs, shrunk to the prior", {
   expect_lt(e$offset_sd, pri$offset_sd)
   expect_null(ruska:::evening_offsets(pd[pd$pair <= 5, ], "ndvi", pri))  # too few pairs
 })
+
+test_that("fe_wls gives unidentified terms an infinite SE, so priors decide them", {
+  fe_wls <- getFromNamespace("fe_wls", "ruska")
+  set.seed(1)
+  g <- rep(1:50, each = 4)
+  x1 <- rnorm(200)
+  x2 <- rep(rnorm(50), each = 4)          # constant within every group: no information
+  y <- 0.5 * x1 + rnorm(200, sd = 0.1)
+  f <- fe_wls(y, cbind(x1 = x1, x2 = x2), g, rep(1, 200), cluster = g)
+  expect_true(is.finite(f$se[["x1"]]) && f$se[["x1"]] > 0)
+  expect_true(is.infinite(f$se[["x2"]]))
+})
+
+test_that("the shade surface is looked up by the pixel's own brightness with shade_key 'intrinsic'", {
+  ns <- asNamespace("ruska")
+  sf <- ns$shade_surface()
+  skip_if(is.null(sf))
+  sv <- sf[sf$var == "ndvi", ]
+  # a dark observation of a pixel that is bright in its baseline (low sun, shaded slope at acquisition)
+  k_obs <- ns$shade_keys("observed", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = 0.25)
+  k_int <- ns$shade_keys("intrinsic", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = 0.25)
+  expect_lt(ns$shade_obs(sv, "ETMd", k_obs$ci, k_obs$nir), -0.05)
+  expect_lt(abs(ns$shade_obs(sv, "ETMd", k_int$ci, k_int$nir)), 0.01)
+  # without a baseline NIR the observed values are used
+  k_fb <- ns$shade_keys("intrinsic", ci = 0.2, nir = 0.04, ci0 = 0.7, nir0 = NULL)
+  expect_equal(k_fb$nir, 0.04)
+  expect_equal(ns$shade_key(list(key_shade = "intrinsic")), "intrinsic")
+  expect_equal(ns$shade_key(list(shade = NULL)), "observed")
+})
