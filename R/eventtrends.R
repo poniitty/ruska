@@ -15,8 +15,9 @@
 #' left out until the metric has regained `recovered` (default 75 %) of the drop, for at most
 #' `max_after` years: an event's effect on a trend includes the slow regrowth.
 #'
-#' The landscape values come from the landscape-mean series (pixels with the full period), once as
-#' observed and once with every left-out pixel-year replaced by that pixel's background line: their
+#' The landscape values come from the landscape-mean series of all fitted pixels (years a pixel lacks
+#' filled by its own line), once as observed and once with every left-out pixel-year replaced by that
+#' pixel's background value: their
 #' slopes are the landscape trend and its background, their difference the event effect, each with an
 #' SE from the scatter of the series about its line (years as units, so landscape-wide year anomalies
 #' are in it). These yearly-metric slopes are close to, but not the same as, [fit_trends()]' trends
@@ -70,6 +71,9 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
   if (length(yrs) < min_years) stop("Fewer than ", min_years, " season-years with ", metric, " in the period", call. = FALSE)
   dyrs <- intersect(yrs, as.integer(names(dr)))
   cl <- terra::values(terra::rast(ruska_file(cube, "cluster.tif")))[, 1]
+  # vegetated pixels only: static (bare) and masked pixels have no trend of their own to split
+  cf <- ruska_file(cube, "class.tif")
+  veg <- if (file.exists(cf)) terra::values(terra::rast(cf)[[1]])[, 1] %in% 2:4 else !is.na(cl)
   nr <- terra::nrow(mr); nc <- terra::ncol(mr)
   lay <- c("trend_all", "trend_all_se", "trend_background", "trend_background_se", "event_effect",
            "event_effect_se", "n_years", "n_event_years", "n_excluded", "first_event")
@@ -98,7 +102,7 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     bl <- read_block(r0, nrb)
     # pixels with any event stay out of the cluster's year values altogether (a lasting deficit after
     # the recovery years would otherwise lower the counterfactual of the others)
-    use <- is.finite(bl$Y) & rowSums(bl$ev) == 0
+    use <- is.finite(bl$Y) & rowSums(bl$ev) == 0 & veg[cells]
     k <- cl[cells]; k[is.na(k)] <- 0L
     pm <- rowSums(ifelse(use, bl$Y, 0)) / pmax(rowSums(use), 1)       # each pixel's own mean: no composition effect
     Yu <- ifelse(use, bl$Y - pm, 0)
@@ -126,7 +130,7 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     # cluster's own slope over all years
     fb <- ols_rows(Y - C, m_bg, yrs)
     b_bg <- fb$b + ols_rows(C, m_all, yrs)$b
-    ok <- fa$n >= min_years & fb$n >= min_years
+    ok <- fa$n >= min_years & fb$n >= min_years & veg[cells]
     ca <- fa$h - fb$h
     eff <- fa$b - b_bg
     none <- rowSums(ex & m_all) == 0                    # no event years: background = observed trend
@@ -138,13 +142,19 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     o[!ok, 1:6] <- NA
     o[!ok & fa$n == 0, 7:10] <- NA
     out[cells, ] <- o
-    # landscape series: pixels with every year, as observed and with left-out years on their background
-    full <- ok & rowSums(m_all) == ny
+    # landscape series over all fitted pixels: missing years filled by the pixel's own line (as observed:
+    # its full-trend line; background: its background line plus the cluster's year values), left-out
+    # years on the background line, so that the set of pixels is the same in every year
+    full <- ok
     if (any(full)) {
-      Yb <- Y[full, , drop = FALSE]
-      line <- fb$a[full] + outer(fb$b[full], yrs) + C[full, , drop = FALSE]
-      Yb[ex[full, , drop = FALSE]] <- line[ex[full, , drop = FALSE]]
-      sum_all <- sum_all + colSums(Y[full, , drop = FALSE])
+      Ya <- Y[full, , drop = FALSE]
+      la <- fa$a[full] + outer(fa$b[full], yrs)
+      Ya[!m_all[full, , drop = FALSE]] <- la[!m_all[full, , drop = FALSE]]
+      Yb <- Ya
+      lb <- fb$a[full] + outer(fb$b[full], yrs) + C[full, , drop = FALSE]
+      nb <- !m_bg[full, , drop = FALSE] & !none[full]
+      Yb[nb] <- lb[nb]
+      sum_all <- sum_all + colSums(Ya)
       sum_bg <- sum_bg + colSums(Yb)
       cnt <- cnt + sum(full)
     }

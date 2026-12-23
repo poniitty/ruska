@@ -14,6 +14,8 @@ climate_response(
   min_support = 2,
   min_years = 8,
   min_share = 0.2,
+  min_pixel_share = 0.75,
+  min_land_years = 10,
   sample = 20000,
   cv_block = 3,
   n_perm = 99,
@@ -35,13 +37,19 @@ kinos' weather and snow maps for the site.}
 
 \item{kinos}{The result of \code{\link[=read_kinos]{read_kinos()}} (read when NULL).}
 
-\item{year_range}{Optional first and last season-year.}
+\item{year_range}{First and last season-year; \code{NULL} (default) the period of \code{\link[=trend_period]{trend_period()}} (all years if none
+qualifies), \code{"all"} every season-year.}
 
 \item{min_support}{Kept observations a pixel-year needs to enter (\verb{<year>_n} of support.tif).}
 
 \item{min_years}{Years a pixel needs beyond the number of coefficients.}
 
 \item{min_share}{Years enter the landscape model when at least this share of the sampled pixels has data.}
+
+\item{min_pixel_share, min_land_years}{A response is modelled only when at least this share of the sampled
+pixels has it (with \code{min_years} years) and the landscape series has at least this many usable years
+(defaults 0.75, as for the landscape timing trends, and 10): e.g. timing that fit_pixels() left out
+where the season does not repeat.}
 
 \item{sample}{Pixels sampled for the landscape models.}
 

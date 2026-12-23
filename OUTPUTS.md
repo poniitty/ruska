@@ -436,7 +436,8 @@ weight per season-year), split into a background trend and the events' effect. E
 years of `drops_<source>_<index>.tif` (default relchange: local events; with source "anomaly" also
 landscape-wide ones; the file name does not say which, the CSV's `source` column does) and the following
 years until 75 % of the drop is regained (at most 5). Background = the pixel's own line over the other
-years relative to its cluster's year values, plus the cluster's slope.
+years relative to its cluster's year values, plus the cluster's slope. Vegetated pixels only (`class.tif`
+2-4); static, masked and pixels with fewer than 8 usable years are NA.
 
 | Layer | Meaning |
 |---|---|
@@ -446,7 +447,8 @@ years relative to its cluster's year values, plus the cluster's slope.
 | `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; drop + recovery years replaced |
 | `first_event` | Season-year of the first drop |
 
-CSV rows: `landscape` (from the landscape-mean series, with SEs from its year-to-year scatter), `pixels`
+CSV rows: `landscape` (from the mean series of all fitted pixels, a pixel's missing years taken from its own
+line; SEs from the series' year-to-year scatter), `pixels`
 (means of the pixel values) and per `cluster`; columns `trend_all`, `trend_background`, `event_effect`,
 `event_share` (effect / trend), `share_px_with_events`, `share_px_effect_sig` (|effect| > 2 SE),
 `period_start` / `period_end`, `source`. Synthetic check: the effect is found where planted but about 20 %

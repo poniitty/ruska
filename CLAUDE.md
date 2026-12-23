@@ -2033,6 +2033,16 @@ not global linear coefficients. Long-term change is the priority; browning episo
   -0.005 vs 0.011; others effect 0 (0.2 % |z| > 2); landscape -0.0078 +- 0.0017 vs true -0.0102. So about 20 %
   too small: undetected event pixels in the cluster values and extrapolated backgrounds for late events.
   results/event_trends_<v>.tif, summary/event_trends_<v>.csv; in run_full_site.R; test in test-annualdrops.R.
+- Follow-up (2026-12-23): `event_trends()` uses vegetated pixels only (class.tif 2-4; static / bare pixels have
+  no trend of their own) and builds the landscape series from all fitted pixels (years a pixel lacks filled by its
+  own line, left-out years by its background value), not from pixels with every year (at kili_sw almost none, so
+  the landscape effect came out 0). kili_sw NDVI mean 1999-2025: 0.0124 = background 0.0159 + events -0.0035 per
+  decade (20 % of pixels with an event); synthetic unchanged. `climate_response()` skips a response when fewer
+  than `min_pixel_share` 0.75 of the sampled pixels have it or fewer than `min_land_years` 10 years are usable
+  (`$skipped`), drops features missing in most usable years (melt without kinos snow maps), defaults
+  `year_range` to trend_period(); returns NULL when nothing can be modelled. report_results(): timing checks are
+  "info" where the landscape trends say timing is not applicable; the few-observations check counts only the
+  trend period's years; the green-up headline shows the note when its trend is NA.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data

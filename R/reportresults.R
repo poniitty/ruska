@@ -445,35 +445,48 @@ rr_flags_ruska <- function(cx) {
   rr_flag(cx, A, "Masked and non-vegetated land", "info",
           paste0("masked ", rr_fmt(100 * ms, 2), " %, static ", rr_fmt(100 * st, 2), " %, weak season ", rr_fmt(100 * wk, 2), " %"),
           "water, built-up land and fields are masked; static = bare ground")
+  # timing that is not applicable (fit_pixels(max_timing_sd), fit_trends(): fewer than 3 in 4 pixels with a
+  # repeating season; tropical mountains): the timing checks are not about any result, so they are info
+  lt <- rr_csv(cx, "ruska/summary/landscape_trends.csv")
+  tna <- !is.null(lt) && "note" %in% names(lt) &&
+    any(grepl("timing not applicable", lt$note[!is.na(lt$var) & lt$var == cx$var & lt$metric == "spring_shift"]))
+  tpd <- rr_csv(cx, "ruska/summary/trend_period.csv")
+  tp_ok <- !is.null(tpd) && nrow(tpd) && isTRUE(as.logical(tpd$ok[1]))
   cv <- as.logical(s$priors_converged[1])
-  rr_flag(cx, A, "Landscape timing model converged", if (isTRUE(cv)) "ok" else "check",
+  rr_flag(cx, A, "Landscape timing model converged", if (isTRUE(cv)) "ok" else if (tna) "info" else "check",
           paste0(if (isTRUE(cv)) "yes" else "no", ", ", s$priors_passes[1], " passes"),
-          if (isTRUE(cv)) "" else "yearly shifts still moved in the last pass; rerun cluster_priors() with more passes")
+          if (isTRUE(cv)) "" else if (tna) "timing is not applicable at this site (no season that repeats between years); the level results do not depend on it" else
+            "yearly shifts still moved in the last pass; rerun cluster_priors() with more passes")
   yr <- rr_csv(cx, "ruska/summary/years.csv")
   if (!is.null(yr)) {
-    poor <- sum(yr$support_median < 5, na.rm = TRUE); n <- sum(!is.na(yr$support_median))
+    # within the trend period when there is one: the years before it take no part in the trends
+    inp <- if (tp_ok) yr$season_year >= tpd$start[1] & yr$season_year <= tpd$end[1] else rep(TRUE, nrow(yr))
+    yp <- yr[inp, , drop = FALSE]
+    poor <- sum(yp$support_median < 5, na.rm = TRUE); n <- sum(!is.na(yp$support_median))
     rr_flag(cx, A, "Season-years with few observations", if (poor / n < 0.2) "ok" else if (poor / n < 0.6) "check" else "fail",
-            paste0(poor, " of ", n, " have a median pixel with fewer than 5 kept observations"),
+            paste0(poor, " of ", n, if (tp_ok) paste0(" (", tpd$start[1], "-", tpd$end[1], ")") else "",
+                   " have a median pixel with fewer than 5 kept observations"),
             "these years rest on the cluster priors; early Landsat records are sparse")
-    ud <- sum(!as.logical(yr$spring_determined), na.rm = TRUE) + sum(!as.logical(yr$autumn_determined), na.rm = TRUE)
-    nn <- 2 * sum(!is.na(yr$spring_determined))
-    rr_flag(cx, A, "Yearly timing shifts determined", if (ud / nn < 0.25) "ok" else if (ud / nn < 0.5) "check" else "fail",
+    ud <- sum(!as.logical(yp$spring_determined), na.rm = TRUE) + sum(!as.logical(yp$autumn_determined), na.rm = TRUE)
+    nn <- 2 * sum(!is.na(yp$spring_determined))
+    rr_flag(cx, A, "Yearly timing shifts determined", if (tna) "info" else if (ud / nn < 0.25) "ok" else if (ud / nn < 0.5) "check" else "fail",
             paste0(nn - ud, " of ", nn, " spring and autumn shifts"),
-            "undetermined phases get the landscape's shift and no trend information")
+            if (tna) "timing is not applicable at this site" else "undetermined phases get the landscape's shift and no trend information")
   }
-  tpd <- rr_csv(cx, "ruska/summary/trend_period.csv")
   if (!is.null(tpd) && nrow(tpd)) {
-    rr_flag(cx, A, "Trend period", if (isTRUE(as.logical(tpd$ok[1]))) "info" else "fail",
-            if (isTRUE(as.logical(tpd$ok[1]))) paste0(tpd$start[1], "-", tpd$end[1]) else "no trends",
+    rr_flag(cx, A, "Trend period", if (tp_ok) "info" else "fail",
+            if (tp_ok) paste0(tpd$start[1], "-", tpd$end[1]) else "no trends",
             tpd$reason[1])
   }
   ts <- rr_csv(cx, "ruska/summary/timing_support.csv")
-  lt <- rr_csv(cx, "ruska/summary/landscape_trends.csv")
   if (!is.null(lt) && "reliable" %in% names(lt)) {
-    bad <- unique(lt$metric[!as.logical(lt$reliable) & !is.na(lt$var) & lt$var == cx$var])
-    rr_flag(cx, A, "Timing trends supported by early years", if (!length(bad)) "ok" else "check",
-            if (!length(bad)) "all metrics" else paste("not reliable:", paste(bad, collapse = ", ")),
-            if (!is.null(ts)) paste0("springs mostly determined from ", ts$first_mostly_determined_year[ts$phase == "spring"][1]) else "")
+    sel <- !as.logical(lt$reliable) & !is.na(lt$var) & lt$var == cx$var
+    if ("note" %in% names(lt)) sel <- sel & is.na(lt$note)              # not applicable: said elsewhere
+    bad <- unique(lt$metric[sel])
+    rr_flag(cx, A, "Timing trends supported by early years", if (tna) "info" else if (!length(bad)) "ok" else "check",
+            if (tna) "timing not applicable" else if (!length(bad)) "all metrics" else paste("not reliable:", paste(bad, collapse = ", ")),
+            if (tna) "no green-up, senescence or peak-day trends at this site" else if (!is.null(ts))
+              paste0("springs mostly determined from ", ts$first_mostly_determined_year[ts$phase == "spring"][1]) else "")
   }
   so <- rr_csv(cx, "ruska/summary/sensor_offsets.csv")
   if (!is.null(so)) {
@@ -531,7 +544,11 @@ rr_headlines <- function(cx) {
     if (nrow(mean_)) {
       txt <- paste0(toupper(cx$var), " season mean ", rr_fmt(mean_$trend, 2), " per decade (SE ", rr_fmt(mean_$se, 2), ", z ", rr_fmt(mean_$z, 2), ")")
       if (nrow(pk)) txt <- paste0(txt, ", peak ", rr_fmt(pk$trend, 2), " (z ", rr_fmt(pk$z, 2), ")")
-      if (nrow(sp)) txt <- paste0(txt, "; green-up ", rr_fmt(abs(sp$trend), 2), " days per decade ", if (sp$trend < 0) "earlier" else "later", " (z ", rr_fmt(sp$z, 2), ")")
+      if (nrow(sp) && is.finite(sp$trend)) {
+        txt <- paste0(txt, "; green-up ", rr_fmt(abs(sp$trend), 2), " days per decade ", if (sp$trend < 0) "earlier" else "later", " (z ", rr_fmt(sp$z, 2), ")")
+      } else if (nrow(sp) && "note" %in% names(sp) && !is.na(sp$note)) {
+        txt <- paste0(txt, "; no green-up trend (", sp$note, ")")
+      }
       h <- c(h, paste0("- **Greenness:** ", txt, " over ", mean_$period_start, "-", mean_$period_end, "."))
     }
   }

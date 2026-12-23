@@ -64,8 +64,9 @@ left out until the metric has regained \code{recovered} (default 75 \%) of the d
 \code{max_after} years: an event's effect on a trend includes the slow regrowth.
 }
 \details{
-The landscape values come from the landscape-mean series (pixels with the full period), once as
-observed and once with every left-out pixel-year replaced by that pixel's background line: their
+The landscape values come from the landscape-mean series of all fitted pixels (years a pixel lacks
+filled by its own line), once as observed and once with every left-out pixel-year replaced by that
+pixel's background value: their
 slopes are the landscape trend and its background, their difference the event effect, each with an
 SE from the scatter of the series about its line (years as units, so landscape-wide year anomalies
 are in it). These yearly-metric slopes are close to, but not the same as, \code{\link[=fit_trends]{fit_trends()}}' trends

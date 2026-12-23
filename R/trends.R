@@ -333,7 +333,7 @@ fit_trends <- function(cube, vars = NULL, t0 = NULL, prior_sd = "auto", cluster_
     show <- land_tab[land_tab$metric %in% c("mean", "peak", "amplitude_rel", "spring_shift", "autumn_shift"), ]
     for (i in seq_len(nrow(show))) message(sprintf("  %-5s %-13s %9.4f  SE %.4f (sensor offsets %.4f)  z %5.1f  %d px%s",
       show$var[i], show$metric[i], show$trend[i], show$se[i], show$se_sensor[i], show$z[i], show$n[i],
-      if (isFALSE(show$reliable[i])) "  (few early years: not reliable)" else ""))
+      if (!is.null(show$note) && !is.na(show$note[i])) paste0("  (", show$note[i], ")") else if (isFALSE(show$reliable[i])) "  (few early years: not reliable)" else ""))
   }
   if (any(tsup$early < min_early_years))
     warning(sprintf(paste0("Only %d spring / %d autumn season-years with determined landscape timing in the first half of ",
