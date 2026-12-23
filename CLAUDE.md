@@ -2091,6 +2091,12 @@ not global linear coefficients. Long-term change is the priority; browning episo
   most of those observations are out of the models. (b) Toolik ETMd NDVI pair check z -3.7 (observed -0.061 vs
   predicted -0.036, 22 pairs) with either key and before today's changes alike (pair fit -0.043 at 0.5; the
   biweighted pixel fit vs the equal-weight pair means differ there).
+  Kilimanjaro rerun with all three (sensor_offsets, priors, trends; 1 worker, 1.4 h; previous outputs in
+  ruska/v_before_shadekey): landscape trends 1999-2025 per decade NDVI mean -0.0027 +- 0.0042 (was -0.0011 +- 0.0045),
+  peak -0.0040 +- 0.0077; NIRv mean +0.0014 +- 0.0005 (z 2.9; was +0.0005 +- 0.0006), NDMI mean +0.0095 +- 0.0044.
+  trend_diagnostics: NDVI ETM residual +0.017 (z 2.2) remains (step-1 windows -0.047 vs shared-year cluster medians
+  ~-0.030), NIRv ETM +0.0008 (z 1.2): at this site NIRv is the better-supported level index; NDVI ETM offset
+  uncertain by ~0.015, about 0.01 / decade of NDVI trend.
 - Next: pool offsets over the maintainer's tundra sites (pool_sensor_offsets) and use the pooled priors at
   low-overlap high-Arctic sites; check the sun dependence within sites with many paths; the seasonally varying
   c_s x air mass term can bias timing trends (not in the SE propagation); abrupt shifts only where the data
