@@ -8,8 +8,8 @@
 # came out at -17 or +4 days in 2019 and at +10 or -12 days in 2011, depending on the pixels used or on the
 # starting values, whereas every spring shift agreed within 0.6 days. So once the passes have settled, the
 # objective is evaluated over a grid of shifts, with the level curve of the season-year solved at each
-# value: its best value replaces the landscape's shift, and a shift that it does not fix to within
-# `max_shift_se` days counts as undetermined.
+# value: its best value replaces the landscape's shift, and a shift that it does not fix well enough
+# (shift_limit()) counts as undetermined.
 # ==========================================================================
 
 # Internal: tabulated curves (curve_table()) of pixels px at fractional days of year d (vectors)
@@ -155,6 +155,20 @@ shift_profile <- function(cube, v, ss, axis, D, typ, amp, k_level, lambda, mu, g
     out$modes[y, h] <- sum(up & down & lp > max(lp) - 2)
   }
   out
+}
+
+# Internal: the largest standard error per phase with which a landscape shift counts as determined:
+# `max_se` days, or the real spread of the shifts between season-years where that is larger (at a site whose
+# springs differ by +-9 days, a shift known to +-8 days still tells an early from a late spring). The
+# spread is the robust variance of the shifts around their line minus their typical error variance, from
+# the season-years known to within 2 x max_se.
+shift_limit <- function(best, se, max_se, line_fit = NULL) {
+  vapply(1:2, function(h) {
+    ok <- is.finite(best[, h]) & is.finite(se[, h]) & se[, h] <= 2 * max_se
+    if (sum(ok) < 8) return(max_se)
+    r <- best[ok, h] - (if (is.null(line_fit)) mean(best[ok, h]) else line_fit(best[, h], ok)[ok])
+    max(max_se, sqrt(max(0, stats::mad(r)^2 - stats::median(se[ok, h]^2))))
+  }, numeric(1))
 }
 
 # Internal: the landscape's shifts set to the profile's values (`best`, season-year x phase) where `det`,

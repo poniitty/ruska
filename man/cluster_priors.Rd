@@ -108,7 +108,8 @@ season-year whose data start in summer) get the landscape's shift, or none for t
 are left out when the shifts are centred.}
 
 \item{max_shift_se}{Largest standard error (days, default 7) of a landscape shift that counts as
-determined. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
+determined; where the shifts really differ by more than that between season-years, their spread between
+years is the limit. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
 grid of shifts (+-45 days) for every season-year and phase, with the level curve solved at each value and
 the scenes as the independent units. Its best value becomes the landscape's shift, and its spread the
 standard error (\code{priors$shift_se}). The passes alone stay near where they began when the objective is
@@ -221,7 +222,8 @@ curves: cluster x season-year x basis coefficients per variable), \code{timing} 
 x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
 rates, spring and autumn rate), \code{determined} (which shifts the data determine), \code{shift_se} and
 \code{shift_modes} (season-year x phase: standard error of the landscape's shifts in days and number of
-separate minima of the objective), with scene offsets \code{offset} (cluster x scene, in the units of the
+separate minima of the objective), \code{shift_limit} (largest standard error that counts as determined, per
+phase), with scene offsets \code{offset} (cluster x scene, in the units of the
 level curves) and \code{scene_var} (scene error variance per cluster), and the settings.
 }
 \description{

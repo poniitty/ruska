@@ -2426,9 +2426,13 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     (n + 5 % of the sample)), information of a scene = 1 / variance of the scenes' mean standardised residuals (sd 0.31
     here), prior N(line, 20 d): mode, SE, number of modes. Run twice when the passes have settled; its modes replace
     the landscape's shifts (held in the final passes: `prior_solve(fixed = )`), clusters keep their distance
-    (`apply_profile()`), one more timing pass for them; SE > 7 d = undetermined (line's value, no trend information):
-    24 of 27 springs and 14 of 22 autumns stay. Now 0.2 d RMS between starting points (landscape and clusters). SE vs a
-    scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
+    (`apply_profile()`), one more timing pass for them. Undetermined (line's value, no trend information) when the SE is
+    above `shift_limit()`: 7 d, or the real spread of the shifts between years (robust variance around the line minus the
+    typical SE^2) where larger. Kilpisjarvi: spring limit 11.4 d, 29 of 30 springs stay; autumn 7 d (the estimated
+    autumns spread by less than their errors: no real year-to-year variation detectable), 14 of 25 stay. Now 0.2 d RMS
+    between starting points (landscape and clusters). SE vs a scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d.
+    Pizol (47 N, 4050 px): autumn SE ~4 d, 34 of 37 determined, and no start dependence with the old code either
+    (0.1-0.2 d): the problem is the short, dark, snowy autumn of high latitudes. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
     1984-2026, scene_noise 0.3, 6 seeds, spring -3 and autumn +2 d / decade): yearly RMSE spring 2.67 -> 2.08 d, autumn
     2.19 -> 1.89 d, coverage of +-1.96 SE 0.98-0.99; RMS error of the landscape's trend 0.64 -> 0.39 and 1.04 -> 0.90 d /
     decade. About 1 min per site. site_report() years.csv: spring_shift_se, autumn_shift_se.

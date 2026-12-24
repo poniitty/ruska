@@ -582,7 +582,8 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
 #' @param max_shift_se Largest standard error (days, default 7) of a landscape shift that counts as
-#'   determined. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
+#'   determined; where the shifts really differ by more than that between season-years, their spread between
+#'   years is the limit. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
 #'   grid of shifts (+-45 days) for every season-year and phase, with the level curve solved at each value and
 #'   the scenes as the independent units. Its best value becomes the landscape's shift, and its spread the
 #'   standard error (`priors$shift_se`). The passes alone stay near where they began when the objective is
@@ -627,7 +628,8 @@ limit_gdal_cache <- function(mb = 256) {
 #'   x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
 #'   rates, spring and autumn rate), `determined` (which shifts the data determine), `shift_se` and
 #'   `shift_modes` (season-year x phase: standard error of the landscape's shifts in days and number of
-#'   separate minima of the objective), with scene offsets `offset` (cluster x scene, in the units of the
+#'   separate minima of the objective), `shift_limit` (largest standard error that counts as determined, per
+#'   phase), with scene offsets `offset` (cluster x scene, in the units of the
 #'   level curves) and `scene_var` (scene error variance per cluster), and the settings.
 #' @examples
 #' \dontrun{
@@ -922,7 +924,8 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
             prof <- shift_profile(cube, v0, ss, axis, D[[v0]], typ, v0 %in% amplitude, k_level, lambda, mu, gen,
                                   uncertain_weight, screen_args, exclude_scenes, width, centre = m_land[[v0]],
                                   prior_sd = timing_sd)
-            unsure <- !(is.finite(prof$se) & prof$se <= max_shift_se)
+            lim <- shift_limit(prof$best, prof$se, max_shift_se, if (prior_trend) line_fit)
+            unsure <- !(is.finite(prof$se) & prof$se <= rep(lim, each = ny))
             up <- apply_profile(D[[v0]], prof$best, det0 & !unsure, if (prior_trend) line_fit)
             if (any(gen)) up$D[c(FALSE, gen), , ] <- 0
             for (v in vars) {
@@ -931,9 +934,10 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
             }
           }
           history[[pass]] <- D
-          message("  landscape shifts from the profile of the objective: known to within ", max_shift_se, " days in ",
-                  sum(det0[, 1] & !unsure[, 1]), " of ", sum(det0[, 1]), " springs and ", sum(det0[, 2] & !unsure[, 2]),
-                  " of ", sum(det0[, 2]), " autumns (", format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
+          message("  landscape shifts from the profile of the objective: ", sum(det0[, 1] & !unsure[, 1]), " of ",
+                  sum(det0[, 1]), " springs known to within ", round(lim[1], 1), " days, ", sum(det0[, 2] & !unsure[, 2]),
+                  " of ", sum(det0[, 2]), " autumns to within ", round(lim[2], 1), " days (",
+                  format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
         } else {
           final_left <- 3
         }
@@ -953,7 +957,8 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
                  info = if (timing) lapply(est, `[[`, "info") else NULL,
                  lam = if (timing) lapply(est, `[[`, "lam") else NULL,
-                 shift_se = prof$se, shift_modes = prof$modes, scene_sd = prof$scene_sd, history = history,
+                 shift_se = prof$se, shift_limit = if (!is.null(prof)) stats::setNames(lim, c("spring", "autumn")),
+                 shift_modes = prof$modes, scene_sd = prof$scene_sd, history = history,
                  converged = converged, passes = pass, general = gen,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,

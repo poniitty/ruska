@@ -216,7 +216,8 @@ site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", scre
              if (any(!det[1, , 2])) paste("autumn", yrs[!det[1, , 2]]))
     if (length(und)) {
       add_warn("Undetermined phases (too little data",
-               if (!is.null(priors$shift_se)) paste0(", or a shift known to worse than ", priors$settings$max_shift_se, " days"),
+               if (!is.null(priors$shift_limit)) paste0(", or a shift known to worse than ", round(priors$shift_limit[1]),
+                                                        " days in spring or ", round(priors$shift_limit[2]), " in autumn"),
                "; no shift is estimated): ", paste(und, collapse = ", "))
     }
     big <- which(abs(D[1, , 1:2]) > 20 & det[1, , 1:2], arr.ind = TRUE)

@@ -15,8 +15,9 @@ change are in `CLAUDE.md` (last entry).
   Kilpisjarvi by 5 days on average and by 21 days in 2019). On synthetic sites the yearly errors fell from
   2.7 to 2.1 days in spring and from 2.2 to 1.9 days in autumn. Every shift has a standard error
   (`priors$shift_se`; `spring_shift_se` and `autumn_shift_se` in `years.csv`). A shift known to worse than
-  7 days (`max_shift_se`) counts as undetermined and does not enter the timing trends: at Kilpisjarvi 8 of
-  22 autumns and 3 of 27 springs.
+  7 days (`max_shift_se`; or than the years really differ, where that is more) counts as undetermined and
+  does not enter the timing trends: at Kilpisjarvi 11 of 25 autumns and 1 of 30 springs. In the Alps
+  (Pizol) almost all autumns are well determined.
 * **Browning events.** `annual_drops()` judges a year by the pixel's level in the years before it. Before,
   it used the smooth path through all years, which follows a drop that lasts, so only drops with a quick
   recovery were found. The table also has the events that began in each year (`n_new`, `area_new_ha`) and

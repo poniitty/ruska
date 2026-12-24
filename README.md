@@ -185,8 +185,8 @@ additive level.
 - Undetermined phases (e.g. no spring imagery in the first year) take the landscape's value.
 - The landscape's shifts come from the profile of the objective over a grid of shifts, not only from
   linearised passes. In autumn the objective is often broad or has two minima (an early autumn or a less
-  green one), and the passes then depended on their start. A shift known to worse than 7 days counts as
-  undetermined and does not enter the timing trends.
+  green one), and the passes then depended on their start. A shift known to worse than 7 days (or than the
+  years really differ, where that is more) counts as undetermined and does not enter the timing trends.
 - Passes continue until no shift changes by more than a day (at most 12), with step caps and damping.
 - A grid search gives starting shifts where green-up varies by more than a month (rain-driven savannas).
 

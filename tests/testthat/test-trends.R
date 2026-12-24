@@ -18,7 +18,8 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   yrs <- pr$axis$years
   expect_equal(dim(pr$shift_se), c(length(yrs), 2L))
   det <- pr$determined$ndvi[1, , ]
-  expect_true(all(pr$shift_se[det] <= pr$settings$max_shift_se))
+  expect_true(all(pr$shift_se[det] <= rep(pr$shift_limit, each = length(yrs))[det]))
+  expect_true(all(pr$shift_limit >= pr$settings$max_shift_se))
   expect_gt(sum(det[, 1]), 8)
   true_sp <- colMeans(tr$timing$spring)[match(yrs, tr$years$year)]
   err <- (pr$timing$ndvi[1, , 1] - true_sp)[det[, 1]]
@@ -184,6 +185,18 @@ test_that("timing that jumps between years is left out, and landscape timing nee
   expect_true(all(is.na(ta$trend[2:3])))
   expect_match(ta$note[2], "not applicable")
   expect_equal(ta$trend[1], 1)
+})
+
+test_that("shift_limit() follows the real spread of the shifts between years", {
+  set.seed(1)
+  se <- matrix(rep(c(3, 6), each = 40), 40)
+  # springs that differ by 12 days, autumns that differ by their errors only
+  best <- cbind(rnorm(40, 0, 12) + rnorm(40, 0, 3), rnorm(40, 0, 6))
+  lim <- ruska:::shift_limit(best, se, 7)
+  expect_true(lim[1] > 9 && lim[1] < 16)
+  expect_equal(lim[2], 7)
+  # too few years: the given limit
+  expect_equal(ruska:::shift_limit(best[1:5, ], se[1:5, ], 7), c(7, 7))
 })
 
 test_that("apply_profile() centres the landscape's shifts and moves the clusters with them", {

@@ -795,7 +795,7 @@ One row per season-year (landscape medians over a pixel sample):
 | `spring_shift`, `autumn_shift` | Landscape shifts (days, positive = later) from the cluster priors |
 | `spring_info`, `autumn_info` | Timing information relative to a well-observed year (upper quartile of the years with data); below 0.2 the shift is not determined |
 | `spring_shift_se`, `autumn_shift_se` | Standard error of the landscape's shift (days), from the profile of its objective with the scenes as independent units |
-| `spring_determined`, `autumn_determined` | FALSE = too little data, or a standard error above 7 days: no shift estimated (it takes the value of the line through the other years, or 0) |
+| `spring_determined`, `autumn_determined` | FALSE = too little data, or a standard error above 7 days (above the spread of the shifts between years where that is larger): no shift estimated (it takes the value of the line through the other years, or 0) |
 | `spring_cluster_sd`, `autumn_cluster_sd` | Spread of the cluster shifts (days) |
 | `level` | Landscape level anomaly of the report index (season-window mean of its level curve) |
 | `support_median`, `support_low` | Median kept observations per pixel; share of pixels below 5 |
