@@ -34,6 +34,9 @@ test_that("annual_drops() maps a planted defoliation and little else", {
       # other years rare
       expect_lt(mean(tab$share[!tab$season_year %in% 2012:2013], na.rm = TRUE), 0.01)
       expect_true(all(m[hit] <= -0.03))
+      # rises by the same rule: rarer than the drops of the event year
+      i <- tab$season_year == 2013
+      expect_lt(tab$share_rise[i], 0.5 * tab$share[i])
     }
     expect_true(file.exists(file.path(ruska_dirs(cube)$summary, paste0("drop_area_", src, "_ndvi.csv"))))
   }
@@ -66,4 +69,69 @@ test_that("annual_drops() maps a planted defoliation and little else", {
   expect_equal(et$trend_all[1], et$trend_background[1] + et$event_effect[1], tolerance = 1e-3)
   # pixels outside the patch: hardly any effect
   expect_lt(abs(mean(e[other, "event_effect"], na.rm = TRUE)), 0.005)
+})
+
+# yearly values with a drop of `delta` in year t0 that recovers with completeness C and time scale tr (years)
+sim_drop_years <- function(N, ny, t0, delta, C, tr, sd = 0.02) {
+  k <- pmax(0, seq_len(ny) - t0)
+  mu <- ifelse(seq_len(ny) < t0, 0, -delta * (1 - C * (1 - exp(-k / tr))))
+  matrix(mu, N, ny, byrow = TRUE) + matrix(stats::rnorm(N * ny, 0, sd), N)
+}
+run_drop_filter <- function(m, sd = 0.02, tau = 0.01, z = 3, hold_years = 5) {
+  st <- drops_start(nrow(m))
+  hit <- matrix(FALSE, nrow(m), ncol(m))
+  for (t in seq_len(ncol(m))) {
+    st$P <- st$P + tau^2
+    d <- m[, t] - st$a
+    h <- is.finite(d) & st$k >= 3 & d / sqrt(st$P + sd^2) < -z & d <= -0.03
+    hit[, t] <- h
+    st <- drops_update(st, m[, t], rep(sd^2, nrow(m)), h, hold_years = hold_years)
+  }
+  hit
+}
+
+test_that("drops are found whether the pixel recovers or not", {
+  set.seed(4)
+  none <- run_drop_filter(sim_drop_years(500, 30, 15, 0, 0, 1))
+  expect_lt(mean(none), 0.003)
+  lasting <- run_drop_filter(sim_drop_years(300, 30, 15, 0.15, 0, 1))
+  slow <- run_drop_filter(sim_drop_years(300, 30, 15, 0.15, 1, 8))
+  quick <- run_drop_filter(sim_drop_years(300, 30, 15, 0.15, 1, 0.4))
+  for (h in list(lasting, slow, quick)) expect_gt(mean(h[, 15]), 0.97)
+  # a lasting drop is kept for five years, then the low level is the pixel's new level
+  expect_gt(mean(lasting[, 16:19]), 0.95)
+  expect_lt(mean(lasting[, 21:30]), 0.03)
+  # a pixel that is back is no longer down
+  expect_lt(mean(quick[, 17:30]), 0.01)
+  # years without data neither end nor lengthen an event
+  st <- drops_start(1)
+  for (v in c(0.5, 0.5, 0.5, 0.5)) st <- drops_update(st, v, 1e-4, FALSE)
+  st <- drops_update(st, 0.3, 1e-4, TRUE)
+  s2 <- drops_update(st, NA, NA, FALSE, tested = FALSE)
+  expect_equal(s2[c("a", "held")], st[c("a", "held")])
+  expect_equal(st$a, 0.5)
+})
+
+test_that("event_trends() keeps one slope around an event that is not regained", {
+  yrs <- 1991:2020
+  y <- rbind(passing = 0.01 * (yrs - 1991) / 10, lasting = 0.01 * (yrs - 1991) / 10)
+  D <- matrix(0, 2, 30)
+  D[1, 15:16] <- c(-0.1, -0.05)
+  y[1, 15:16] <- y[1, 15:16] + D[1, 15:16]
+  D[2, 15:19] <- -0.1
+  y[2, 15:30] <- y[2, 15:30] - 0.1
+  r <- event_exclusion(y, D < 0, D)
+  expect_equal(which(r$ex[1, ]), 15:16)
+  expect_true(all(r$stage[1, ] == 0))
+  expect_equal(which(r$ex[2, ]), 15:20)
+  expect_equal(which(r$stage[2, ] == 1), 21:30)
+  f <- ols_rows(y, !r$ex, yrs, r$stage)
+  expect_equal(10 * f$b, c(0.01, 0.01), tolerance = 1e-8)          # the background slope, without the step
+  expect_lt(10 * ols_rows(y, !is.na(y), yrs)$b[2], -0.03)          # the full trend with it
+  # one stage: ordinary least squares
+  set.seed(1)
+  z <- matrix(stats::rnorm(60), 2)
+  g <- ols_rows(z, matrix(TRUE, 2, 30), yrs)
+  cf <- summary(stats::lm(z[1, ] ~ yrs))$coefficients
+  expect_equal(c(g$a[1], g$b[1], g$se[1]), c(cf[1, 1], cf[2, 1], cf[2, 2]), tolerance = 1e-8)
 })

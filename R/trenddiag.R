@@ -49,11 +49,7 @@ trend_diagnostics <- function(cube, vars = "ndvi", season = c(1, 2) / 3, min_obs
   out <- list()
   for (v in intersect(vars, sd$vars)) {
     # harmonised departures: the correction at each observation (its sensor, level, season position, sun)
-    il <- list(dsun = d$dsun * 10, sec = d$sec + sd$x_site, dcosi = matrix(d$dcosi, 1),
-               ddark = if (!is.null(d$ddark)) matrix(d$ddark, 1),
-               ci = if (isTRUE(so$terrain) && !is.null(d$ci)) matrix(d$ci, 1),
-               nir = if (!is.null(d$nir)) matrix(d$nir, 1))
-    off <- sensor_correction(so, v, d$sensor, matrix(d$level, 1), il, cols = d$scene)
+    off <- sensor_correction(so, v, d$sensor, matrix(d$level, 1), obs_covariates(d, sd, so), cols = d$scene)
     corr <- d[[v]] - (if (is.null(off)) 0 else off[1, ])
     tp <- typical_peak_by_cell(cube, v)
     dd <- data.frame(raw = d[[v]], corr = corr, cluster = d$cluster, year = d$year, sensor = d$sensor,

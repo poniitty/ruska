@@ -46,7 +46,7 @@ both. The Sentinel-2 workflow is shown here; the Landsat workflow is under
 
 `inst/scripts/run_landscape.R` runs the whole Sentinel-2 workflow on one landscape, from the snowman
 files to the products, with comments on each step. `inst/scripts/run_full_site.R` runs one Landsat site
-end to end, snowman included, timing every step and continuing where it stopped:
+end to end (snowman and kinos if wanted, then ruska), timing every step and continuing where it stopped:
 
 ```r
 file.edit(system.file("scripts", "run_landscape.R", package = "ruska"))
@@ -183,6 +183,10 @@ additive level.
 - Priors are expressed in "scenes' worth" of information, because thousands of correlated pixels
   overstate it; otherwise standard errors of 0.1 days let any prior vanish.
 - Undetermined phases (e.g. no spring imagery in the first year) take the landscape's value.
+- The landscape's shifts come from the profile of the objective over a grid of shifts, not only from
+  linearised passes. In autumn the objective is often broad or has two minima (an early autumn or a less
+  green one), and the passes then depended on their start. A shift known to worse than 7 days counts as
+  undetermined and does not enter the timing trends.
 - Passes continue until no shift changes by more than a day (at most 12), with step caps and damping.
 - A grid search gives starting shifts where green-up varies by more than a month (rain-driven savannas).
 
@@ -406,7 +410,8 @@ trend_diagnostics(cube)                                 # within-era trends, res
 modis_check(cube, "site_modis.rds")                     # optional: harmonisation against MODIS
 find_treeline(cube); site_predictors(cube)              # where greening happens:
 treeline_greening(cube); greening_drivers(cube)         #   treeline test, environmental drivers
-climate_response(cube); recovery(cube)                  # weather sensitivity, recovery after drops (needs kinos)
+recovery(cube)                                          # recovery after the drops
+climate_response(cube)                                  # weather sensitivity (needs kinos)
 site_report(cube)                                       # warnings, summary tables, figures
 report_results(file.path(base_dir, site))               # one report of the kinos and ruska results
 ```
@@ -539,7 +544,7 @@ figures). Three definitions:
 
 | `source` | A drop is | Needs |
 |---|---|---|
-| `"relchange"` (default) | the year's departure from the pixel's own multi-year path, relative to the landscape: outbreaks, browning, disturbance; neither long-term trends nor landscape-wide years count | `relative_change()` |
+| `"relchange"` (default) | the year's position within the landscape below the pixel's own level in the years before: outbreaks, browning, disturbance, whether they pass or last; neither slow change nor landscape-wide years count | `relative_change()` |
 | `"anomaly"` | the year's season mean below the pixel's typical value: absolute, so a landscape-wide dry year counts too | `fit_pixels(n_draws > 0)` |
 | `"abrupt"` | the within-season drops of `drops.tif` (rare with Landsat's few images per season) | `fit_pixels()` |
 
@@ -554,7 +559,8 @@ pixels) and 2005 175 ha (12 %), the mid-2000s geometrid outbreak in mountain bir
 into a background trend and the effect of its browning events: the drop years of the maps above and the
 recovery years after them (until 75 % of the drop is regained, at most 5 years) are replaced by the
 pixel's own line relative to its cluster's year values, and the difference of the two slopes is the
-events' effect, with an SE (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the
+events' effect, with an SE. A drop that is not regained by then is a lasting one: the later years count
+again, on a level of their own, and the step belongs to the events' effect (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the
 landscape's trend, background, effect and event share). With `source = "relchange"` (default) the events
 are local ones; `"anomaly"` adds landscape-wide drops.
 
@@ -608,7 +614,9 @@ attribution is not circular.
   `summary/climate_{landscape,terms,pixels}_<index>.csv`.
 - `recovery()`: for every pixel and browning event of `annual_drops()` (relative change), the drop
   (resistance), the recovered share 1-2, 4-6, 9-11 and 14-16 years after the low point, and an
-  exponential recovery curve; events with too few later years are censored.
+  exponential recovery curve; events with too few later years are censored. The low point is the lowest of
+  several noisy years, so scatter alone looks like some recovery: compare the shares with `rec_noise`, what
+  a pixel that never recovers would show.
   `results/recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`.
 - `report_results(site)` writes one readable report of everything kinos and ruska have produced for a
   site, in `<site>/report/`: `report.md` with its `figures/`, and a self-contained `report.html` (figures

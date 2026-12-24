@@ -2385,3 +2385,55 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   NDVI: max_shift 2 -> 3 (snowman's in-place tolerance), verified Tier 2 scenes ("in place" / "relocated") are kept
   when untested here, scenes snowman found no match for fail when untested; geometry.csv has geo_status and the message
   cross-tabulates it. Test: test-geolocation.R.
+- Review of snowman, kinos and ruska together (2026-12-24, branch `review-fixes` in all three; the maintainer asked for
+  a check of methods, logic, maths, code, speed and outputs). Changes in ruska:
+  - QA_PIXEL of images made by snowman before 2026-12-24 can hold averaged flags (two WRS rows mosaicked with a mean;
+    `snowman::repair_landsat_qa()`): `landsat_qa_invalid()` finds the values that Collection 2 never issues (a flag
+    that disagrees with its confidence bits, a reserved confidence; 24088 / 24216 are documented and allowed) and
+    `landsat_scl()` makes them class 2 (uncertain: the screening decides). Medium cloud confidence (documented for OLI
+    since 2020-21; 2 % of summer pixels) is also 2, not 8. `landsat_qa_version` 3: cubes are rebuilt.
+  - The straight bands without a class in TM / ETM+ scenes (Kilpisjarvi columns 44-51) were pixels without surface
+    temperature (gaps of its emissivity source; 8 % of the pixels there), now filled by snowman: reclassify TM / ETM+.
+  - `annual_drops(baseline = "before")` (default): a year is judged by the pixel's level in the years before
+    (forward random-walk filter with relative_change()'s tau; `drops_start()`, `drops_update()`), the level held during
+    drop years for at most `hold_years` 5. The smooth path through all years follows a lasting drop, so departures
+    from it found only passing ones (simulated drop of 7 SE, 43 years: found 99.9 / 99 / 90 / 8 / 0.1 % for recovery
+    time constants 0.5 / 1.5 / 3 / 10 years / none; now >= 99.7 % in all; false alarms 0.020 -> 0.026 %). Columns
+    n_new / area_new_ha: events that start in the year.
+  - `recovery()`: an event spans years without data; low point = lowest of its first three years; `rec_noise` = the
+    share of recovery that scatter alone shows after a selected minimum. `event_trends()`: drops not regained within
+    max_after years are lasting (own level after the event, step counted to the event's effect; `n_lasting`,
+    `share_px_lasting`); simulated effect of lasting drops -0.030..-0.042 per decade: found 0 before, now the same.
+  - Autocorrelation of years: `pooled_ac1()` / `ac_inflation()` widen the errors of cluster_trends() (so of the pixel
+    and landscape trends), sen_trends() (one value per metric and site) and event_trends()' landscape lines. Kilpisjarvi
+    Landsat subset, lag-1 after a linear trend: NDVI level 0.35 (landscape), 0.05-0.56 (clusters), NIRv about 0.2, NDMI
+    0.3, spring and autumn shifts about 0. Simulated 95 % intervals (36 years, rho 0.35): 81 % -> 93 %.
+  - `trend_diagnostics()` and `aspect_diagnostics()` looked the shade-darkness surface up with the observation's own NIR
+    and cos i (the key before 2026-12-23) while the models use the pixel's intrinsic ones: `obs_covariates()` now gives
+    both the models' covariates.
+  - `greening_drivers()`: bands and p values from a spatial block jackknife (`block_vcov()`); bands for independent
+    pixels held the true effect in 17-37 % of simulated cases with spatially correlated residuals, now 83-91 %.
+  - Small: the neighbour pooling of annual_drops() used 1.4826 x mad() (mad() holds the factor); static_curves()
+    looked for the metrics in the cube folder; site_report()'s spring_info / autumn_info are relative to a
+    well-observed year (upper quartile), as cluster_priors() judges it; run_full_site.R can run kinos too.
+  - Landscape shifts from the profile of the objective (R/shiftprofile.R; `cluster_priors(max_shift_se = 7)`): the
+    linearised passes settle near where they start when the objective is broad or has two minima. Kilpisjarvi Landsat
+    (22 500 px), all pixels vs a 5000-px sample: autumn shifts differed by 5.2 d RMS (2019 -17.0 vs +4.0), the
+    landscape's autumn trend -2.2 vs -0.3 d / decade; the same sample from three starting points: 2011 +9.5 or -12.3 d;
+    springs within 0.6 d by start, 1.0 d by sample. The level curve is not the cause (after profiling it out 40 % of
+    the spring and 51 % of the autumn information is left). `shift_profile()`: 3000 px (at least 12 rows), per
+    season-year and phase a grid of +-45 d (3 d), level curve solved robustly at each value, scenes as units (weight n /
+    (n + 5 % of the sample)), information of a scene = 1 / variance of the scenes' mean standardised residuals (sd 0.31
+    here), prior N(line, 20 d): mode, SE, number of modes. Run twice when the passes have settled; its modes replace
+    the landscape's shifts (held in the final passes: `prior_solve(fixed = )`), clusters keep their distance
+    (`apply_profile()`), one more timing pass for them; SE > 7 d = undetermined (line's value, no trend information):
+    24 of 27 springs and 14 of 22 autumns stay. Now 0.2 d RMS between starting points (landscape and clusters). SE vs a
+    scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
+    1984-2026, scene_noise 0.3, 6 seeds, spring -3 and autumn +2 d / decade): yearly RMSE spring 2.67 -> 2.08 d, autumn
+    2.19 -> 1.89 d, coverage of +-1.96 SE 0.98-0.99; RMS error of the landscape's trend 0.64 -> 0.39 and 1.04 -> 0.90 d /
+    decade. About 1 min per site. site_report() years.csv: spring_shift_se, autumn_shift_se.
+  - Fewer pixels for the priors are not a safe speed-up: with 5000 of 22 500 px (3 instead of 13 min) the NDVI level
+    curves differed by 0.043 RMS (their SD 0.072).
+  - `annual_drops()` table: `n_rise`, `share_rise` = pixels as far above their level by the same rule (an empirical
+    false-alarm rate). Kilpisjarvi with mirrored series: rises <= 0.8 % of the pixels in every year (sum of the years
+    without 2004-06: 502 px-years started, against 2658 drops), 2004 0.1 % rises vs 13.4 % drops.

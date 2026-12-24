@@ -111,7 +111,10 @@ the weights are bounded to 0.2-5 times their median, so that a few pixels cannot
 (\code{spatial}) takes up location effects that the predictors do not explain (predictor effects are then
 those within the landscape, net of broad spatial patterns), and skill is judged by spatial block
 cross-validation (\code{folds} folds of square blocks of \code{block_m}), which unlike the in-sample R2 is not
-inflated by neighbouring pixels (with few blocks, e.g. 25 on a 5 km site, it is noisy; \code{n_blocks}). The p values of mgcv assume independent pixels and are optimistic.
+inflated by neighbouring pixels (with few blocks, e.g. 25 on a 5 km site, it is noisy; \code{n_blocks}). The bands and p values
+come from the same blocks (a block jackknife): under the usual assumption of independent pixels, bands that should
+hold the true effect in 95 \% of cases held it in 17-37 \% in simulations with residuals correlated over 120-480 m; with the
+blocks in 83-91 \%. Where residual patterns are wider than the blocks, bands are still too narrow: use a larger \code{block_m}.
 
 Reported per response: model fit (n, deviance explained, adjusted R2, block-CV R2 of the full model,
 of the predictors without the location smooth and of the location smooth alone), variable importance

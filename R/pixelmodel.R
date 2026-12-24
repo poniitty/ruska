@@ -581,6 +581,14 @@ limit_gdal_cache <- function(mb = 256) {
 #' @param file File name of the priors in the cube folder (default priors.rds, which the later stages read).
 #' @param exclude_scenes Scenes (row numbers of the cube's scene table) to leave out, for validation with
 #'   whole held-out scenes (see [holdout_scenes()] and [calibrate_pixel_model()]).
+#' @param max_shift_se Largest standard error (days, default 7) of a landscape shift that counts as
+#'   determined. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
+#'   grid of shifts (+-45 days) for every season-year and phase, with the level curve solved at each value and
+#'   the scenes as the independent units. Its best value becomes the landscape's shift, and its spread the
+#'   standard error (`priors$shift_se`). The passes alone stay near where they began when the objective is
+#'   broad or has two minima, which is common in autumn: at Kilpisjarvi (Landsat) two pixel samples gave
+#'   autumn shifts that differed by 5 days (RMS; 21 days in 2019), and the profile's differ by 0.4 days.
+#'   `Inf` switches this off.
 #' @param max_step Largest change (days) of a shift in one pass, so that the linearisation stays valid.
 #' @param init_range Before the first pass, the spring and autumn shifts of every cluster and
 #'   season-year are searched on a grid of +-`init_range` days (steps of 3 d) against the stage-1
@@ -617,7 +625,9 @@ limit_gdal_cache <- function(mb = 256) {
 #' @return The priors (invisibly), also saved as `priors.rds` in the cube directory: `coef` (level
 #'   curves: cluster x season-year x basis coefficients per variable), `timing` (shifts in days: cluster
 #'   x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
-#'   rates, spring and autumn rate), with scene offsets `offset` (cluster x scene, in the units of the
+#'   rates, spring and autumn rate), `determined` (which shifts the data determine), `shift_se` and
+#'   `shift_modes` (season-year x phase: standard error of the landscape's shifts in days and number of
+#'   separate minima of the objective), with scene offsets `offset` (cluster x scene, in the units of the
 #'   level curves) and `scene_var` (scene error variance per cluster), and the settings.
 #' @examples
 #' \dontrun{
@@ -631,7 +641,8 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                            timing = TRUE,
                            timing_vars = "ndvi", timing_sd = 20, rates = FALSE, rate_sd = 0.3, timing_scenes = 1,
                            cluster_scenes = 3, prior_trend = NULL,
-                           min_info = 0.2, max_step = 10, init_range = 60, max_rate_step = 0.1, passes = 12, tol = 1, width = 10,
+                           min_info = 0.2, max_shift_se = 7, max_step = 10, init_range = 60, max_rate_step = 0.1,
+                           passes = 12, tol = 1, width = 10,
                            typ_unimodal = c("ndvi", "nirv", "savi", "evi2", "cire"), typ_valley = c("psri", "mari", "ari"),
                            typ_lambda = NULL, typ_robust = 4, general = NULL, typ_lambda_general = 1,
                            level_amplitude = c("ndvi", "nirv", "savi", "evi2", "ndmi", "cire"), robust_level = TRUE,
@@ -751,6 +762,9 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
   final_left <- if (timing) NA else 1
   pass <- 0
   converged <- !timing
+  # certainty of the landscape's shifts (shift_profile()), once the passes have settled
+  prof <- NULL
+  unsure <- matrix(FALSE, ny, nt)
   repeat {
     pass <- pass + 1
     final <- !is.na(final_left)
@@ -772,8 +786,10 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
     rm(parts)
     est <- lapply(vars, function(v) {
       if (!v %in% pv) return(list())
+      # after the profile the landscape's shifts stay at its values
+      fixed <- if (is.null(prof)) NULL else ifelse(unsure, NA, matrix(D[[v]][1, , ], ny, nt))
       prior_solve(st[[v]], axis, ncl, k_level, lambda, mu, timing && v %in% timing_vars, timing_sd, min_n,
-                  cluster_scenes, timing_scenes, nt = nt, rate_sd = rate_sd, m_land = m_land[[v]])
+                  cluster_scenes, timing_scenes, nt = nt, rate_sd = rate_sd, m_land = m_land[[v]], fixed = fixed)
     })
     names(est) <- vars
     if (scene_offsets) {
@@ -806,6 +822,8 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
           ref <- if (any(ih > 0)) stats::quantile(ih[ih > 0], 0.75, names = FALSE) else Inf
           bad[i, , h] <- !(ih >= min_info * ref & ih > 0)
         }
+        # shifts that the profile of the objective does not fix (max_shift_se)
+        for (h in seq_len(nt)) bad[, unsure[, h], h] <- TRUE
         # a rate needs its phase's shift
         if (nt >= 4) {
           bad[, , 3] <- bad[, , 3] | bad[, , 1]
@@ -843,7 +861,7 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
           step[osc] <- step[osc] / 2
           # the registration converges linearly (each step a roughly constant fraction of the previous
           # one): every third pass, jump to the extrapolated limit, with one ratio for the landscape
-          if (pass %% 3 == 0 && !final) {
+          if (pass %% 3 == 0 && !final && is.null(prof)) {
             info <- est[[v]]$info
             rel <- sweep(info, c(1, 3), apply(info, c(1, 3), stats::median), "/")
             ok <- !osc & prev != 0 & is.finite(rel) & rel >= 0.5
@@ -860,6 +878,13 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
         }
       }
       for (v in setdiff(vars, timing_vars)) est[[v]]$D <- est[[timing_vars[1]]]$D
+      if (!is.null(prof)) {
+        # share of the data in the profile's shifts (their prior: the line, sd timing_sd)
+        for (v in timing_vars) for (h in 1:2) {
+          ok <- !unsure[, h]
+          est[[v]]$lam[1, ok, h] <- 1 - pmin(prof$se[ok, h] / timing_sd, 1)^2
+        }
+      }
       chg <- max(sapply(timing_vars, function(v) {
         dd <- abs((est[[v]]$D - D[[v]])[, , 1:2, drop = FALSE])
         dd[!est[[v]]$determined[, , 1:2, drop = FALSE]] <- 0
@@ -884,7 +909,35 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
               if (nt >= 4) paste0(", of a rate ", round(chg_r, 3)), " (",
               format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
       if (!final && chg < tol) converged <- TRUE
-      if (!final && (converged || pass >= passes - 2)) final_left <- 3
+      if (!final && !is.null(prof)) {
+        final_left <- 3
+      } else if (!final && (converged || pass >= passes - 2)) {
+        if (nt == 2 && is.finite(max_shift_se) && !all(gen)) {
+          # the landscape's shifts from the objective itself, twice (the first round re-aligns the typical
+          # curves of the second), then one more timing pass for the clusters; shifts that the objective does
+          # not fix are left undetermined
+          v0 <- timing_vars[1]
+          det0 <- matrix(est[[v0]]$determined[1, , ], ny, nt)
+          for (it in 1:2) {
+            prof <- shift_profile(cube, v0, ss, axis, D[[v0]], typ, v0 %in% amplitude, k_level, lambda, mu, gen,
+                                  uncertain_weight, screen_args, exclude_scenes, width, centre = m_land[[v0]],
+                                  prior_sd = timing_sd)
+            unsure <- !(is.finite(prof$se) & prof$se <= max_shift_se)
+            up <- apply_profile(D[[v0]], prof$best, det0 & !unsure, if (prior_trend) line_fit)
+            if (any(gen)) up$D[c(FALSE, gen), , ] <- 0
+            for (v in vars) {
+              D[[v]] <- up$D
+              m_land[[v]] <- up$line
+            }
+          }
+          history[[pass]] <- D
+          message("  landscape shifts from the profile of the objective: known to within ", max_shift_se, " days in ",
+                  sum(det0[, 1] & !unsure[, 1]), " of ", sum(det0[, 1]), " springs and ", sum(det0[, 2] & !unsure[, 2]),
+                  " of ", sum(det0[, 2]), " autumns (", format_minutes(as.numeric(Sys.time() - t_start, units = "mins")), ")")
+        } else {
+          final_left <- 3
+        }
+      }
     }
     if (!is.na(final_left)) {
       final_left <- final_left - 1
@@ -899,14 +952,16 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                  offset = offsets, scene_var = if (scene_offsets) svar else NULL,
                  determined = if (timing) lapply(est, `[[`, "determined") else NULL,
                  info = if (timing) lapply(est, `[[`, "info") else NULL,
-                 lam = if (timing) lapply(est, `[[`, "lam") else NULL, history = history,
+                 lam = if (timing) lapply(est, `[[`, "lam") else NULL,
+                 shift_se = prof$se, shift_modes = prof$modes, scene_sd = prof$scene_sd, history = history,
                  converged = converged, passes = pass, general = gen,
                  N = lapply(st, `[[`, "N"),
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
                                  typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
                                  timing_scenes = timing_scenes, prior_trend = prior_trend,
-                                 cluster_scenes = cluster_scenes, min_info = min_info, max_step = max_step, init_range = init_range,
+                                 cluster_scenes = cluster_scenes, min_info = min_info, max_shift_se = max_shift_se,
+                                 max_step = max_step, init_range = init_range,
                                  passes = passes, tol = tol,
                                  width = width, min_n = min_n, uncertain_weight = uncertain_weight,
                                  screen_args = screen_args), created = Sys.time())
@@ -1110,7 +1165,7 @@ timing_stat_names <- function(nt) {
 
 # Internal: level curves and shifts of every cluster and season-year from the summed statistics
 prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, cluster_scenes = 3,
-                        timing_scenes = 1, nt = 2, rate_sd = 0.3, m_land = NULL) {
+                        timing_scenes = 1, nt = 2, rate_sd = 0.3, m_land = NULL, fixed = NULL) {
   ny <- length(axis$years)
   ns <- ncol(st$N)
   if (!timing) nt <- 2
@@ -1159,6 +1214,12 @@ prior_solve <- function(st, axis, ncl, k, lambda, mu, timing, timing_sd, min_n, 
           m0 <- D[1, yi, ]
         }
         lam[i, yi, ] <- diag(Att) / (diag(Att) + pD)
+        if (c0 == 0 && !is.null(fixed)) {
+          # shifts of the landscape held at given values (season-year x parameter, NA = estimated)
+          fx <- is.finite(fixed[yi, ])
+          pD[fx] <- 1e6 * (diag(Att)[fx] + pD[fx])
+          m0[fx] <- fixed[yi, fx]
+        }
         Att <- Att + diag(pD, nt)
         A <- rbind(cbind(A, crossprod(X, Tm)), cbind(crossprod(Tm, X), Att))
         rhs <- c(rhs, vapply(seq_len(nt), function(a) Tsum(i, j, paste0("T", a, "R")), numeric(1)) + pD * m0)
@@ -1675,7 +1736,7 @@ fit_pixels <- function(cube, vars = NULL, lambda = NULL, mu = 0.1, rho = 10, tim
       length(metric_names(v)) + length(fnames) +
         if (n_draws > 0) ny * length(uncertainty_names(v)) else 0
     }, numeric(1))) + ny * 8
-    nw0 <- max(1, min(workers, max(length(job_cpus()), tryCatch(as.integer(future::availableCores()), error = function(e) 1L))))
+    nw0 <- max(1, min(workers, max(length(job_cpus()), tryCatch(as.integer(parallelly::availableCores()), error = function(e) 1L))))
     cap <- floor(memmax * 1e9 / (nw0 * n_out * 8 * 2.5))
     if (max(blocks$nrows) * cube$meta$ncol > cap) blocks <- cube_blocks(cube, max(cube$meta$ncol, cap))
   }

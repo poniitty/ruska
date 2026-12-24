@@ -4,14 +4,30 @@ ls_truth <- suppressMessages(simulate_landsat_site(ls_base, nrow = 12, ncol = 14
 ls_cube <- suppressMessages(build_cube("synthetic_ls", ls_base))
 
 test_that("QA_PIXEL is translated into scene classes and back", {
-  scl <- c(0L, 2L, 3L, 4L, 6L, 8L, 9L, 10L, 11L)
+  scl <- c(0L, 2L, 3L, 4L, 6L, 9L, 10L, 11L)
   expect_equal(landsat_scl(landsat_qa_from_scl(scl)), scl)
+  expect_equal(landsat_scl(landsat_qa_from_scl(8L)), 9L)   # Collection 2 flags high-confidence cloud only
+  expect_false(any(landsat_qa_invalid(landsat_qa_from_scl(scl))))
   # real Collection 2 values: 21824 clear land, 21952 clear water, 22280 high-confidence cloud,
   # 23888 cloud shadow, 30048 snow, 1 fill
   expect_equal(landsat_scl(c(21824, 21952, 22280, 23888, 30048, 1)), c(4L, 6L, 9L, 3L, 11L, 0L))
   expect_equal(landsat_scl(21824, radsat = 2), 1L)
   expect_equal(landsat_scl(30048, radsat = 2), 11L)        # saturated snow stays snow
   expect_equal(landsat_scl(21824, radsat = 512), 0L)       # dropped pixel
+  expect_equal(landsat_scl(c(22080, 5696)), c(2L, 2L))     # medium cloud confidence: uncertain
+})
+
+test_that("averaged QA_PIXEL values are recognised and left to the screening", {
+  # real values of Landsat 8 / 9 and of Landsat 4-7: clear, water, snow, shadow, cloud, dilated cloud, cirrus, fill
+  real <- c(1, 21824, 21826, 21952, 22080, 22280, 23888, 24088, 24344, 30048, 54596, 55052,
+            5440, 5442, 5504, 5696, 5896, 7440, 7568, 7696, 7960, 13600, 13664)
+  expect_false(any(landsat_qa_invalid(c(real, NA))))
+  # one WRS row with data and one without (fill 1), averaged and rounded down or up
+  for (q in setdiff(real, 1)) expect_true(all(landsat_qa_invalid(c(floor((q + 1) / 2), ceiling((q + 1) / 2)))))
+  # the two rows' masks differ: clear with cloud, shadow or snow
+  expect_true(all(landsat_qa_invalid((21824 + c(22280, 23888, 30048)) / 2)))
+  expect_true(all(landsat_qa_invalid((5440 + c(5896, 7440, 13600)) / 2)))
+  expect_equal(landsat_scl(c((21824 + 1) %/% 2, (21824 + 22280) / 2)), c(2L, 2L))
 })
 
 test_that("Landsat file names are parsed", {

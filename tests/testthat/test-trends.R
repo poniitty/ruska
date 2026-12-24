@@ -12,6 +12,17 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   suppressMessages(sensor_offsets(cube, priors = sensor_priors(source = "literature")))
   suppressMessages(cluster_priors(cube))
   expect_true(file.exists(file.path(cube$dir, "sensors.rds")))
+  # the landscape's shifts come from the profile of the objective: a standard error for every shift, those
+  # above max_shift_se undetermined, and the determined ones close to the simulated shifts
+  pr <- readRDS(file.path(cube$dir, "priors.rds"))
+  yrs <- pr$axis$years
+  expect_equal(dim(pr$shift_se), c(length(yrs), 2L))
+  det <- pr$determined$ndvi[1, , ]
+  expect_true(all(pr$shift_se[det] <= pr$settings$max_shift_se))
+  expect_gt(sum(det[, 1]), 8)
+  true_sp <- colMeans(tr$timing$spring)[match(yrs, tr$years$year)]
+  err <- (pr$timing$ndvi[1, , 1] - true_sp)[det[, 1]]
+  expect_lt(sqrt(mean((err - mean(err))^2)), 4)
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10))
   v <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
   expect_equal(colnames(v), ruska:::trend_layer_names())
@@ -173,4 +184,21 @@ test_that("timing that jumps between years is left out, and landscape timing nee
   expect_true(all(is.na(ta$trend[2:3])))
   expect_match(ta$note[2], "not applicable")
   expect_equal(ta$trend[1], 1)
+})
+
+test_that("apply_profile() centres the landscape's shifts and moves the clusters with them", {
+  D <- array(0, c(3, 6, 2))
+  D[1, , 1] <- c(1, 2, 3, 4, 5, 6)
+  D[2, , 1] <- D[1, , 1] + 2
+  D[3, , 1] <- D[1, , 1] - 1
+  best <- cbind(c(4, 8, NA, 0, -4, 2), rep(NA_real_, 6))
+  det <- cbind(c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE), rep(FALSE, 6))
+  line <- function(y, ok) rep(if (any(ok)) mean(y[ok]) else 0, length(y))
+  up <- ruska:::apply_profile(D, best, det, line)
+  # centred over the determined season-years; the undetermined one on the line, clusters at the landscape
+  expect_equal(up$D[1, , 1], c(2, 6, 0, -2, -6, 0))
+  expect_equal(up$line[, 1], rep(0, 6))
+  expect_equal(up$D[2, det[, 1], 1], up$D[1, det[, 1], 1] + 2)
+  expect_equal(up$D[, 3, 1], rep(0, 3))
+  expect_equal(up$D[, , 2], matrix(0, 3, 6))
 })

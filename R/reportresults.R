@@ -33,7 +33,8 @@
 #'   from a browser.
 #' @param quiet Do not print progress messages.
 #' @return The path of the markdown report (invisibly), with attributes `html` (the html file or NULL), `flags` (the quality flags as a data
-#'   frame) and `missing` (the sections that were left out and the files they needed).
+#'   frame, also written as `quality_flags.csv` beside the report, which [collect_summaries()] binds over
+#'   sites) and `missing` (the sections that were left out and the files they needed).
 #' @examples
 #' \dontrun{
 #' report_results("/scratch/project_2018604/snowman/kilpisjarvi")
@@ -105,6 +106,8 @@ report_results <- function(site, out_dir = NULL, file = "report.md", title = NUL
   if (!cx$quiet) message("report_results: wrote ", path, if (!is.null(hpath)) paste0(" and ", hpath))
   fl <- if (length(cx$flags)) do.call(rbind, lapply(cx$flags, as.data.frame, stringsAsFactors = FALSE)) else NULL
   miss <- if (length(cx$missing)) do.call(rbind, lapply(cx$missing, as.data.frame, stringsAsFactors = FALSE)) else NULL
+  # the flags as a table too: with hundreds of sites, sites are left out or weighted by rule, not by reading
+  if (!is.null(fl)) utils::write.csv(cbind(site = name, fl), file.path(out_dir, "quality_flags.csv"), row.names = FALSE)
   structure(path, html = hpath, flags = fl, missing = miss)
 }
 
@@ -560,9 +563,12 @@ rr_headlines <- function(cx) {
   }
   da <- rr_csv(cx, "ruska/summary/drop_area_relchange_ndvi.csv")
   if (!is.null(da) && nrow(da)) {
-    i <- which.max(da$area_ha)
-    if (da$area_ha[i] > 0) h <- c(h, paste0("- **Browning:** the largest area with a significant NDVI drop is in ", da$season_year[i], " (",
-                                            rr_fmt(da$area_ha[i], 3), " ha, ", rr_fmt(100 * da$share[i], 2), " % of the pixels tested)."))
+    # new events of the year, where the table tells them from pixels still down from an earlier one
+    new <- !is.null(da$area_new_ha)
+    ar <- if (new) da$area_new_ha else da$area_ha
+    i <- which.max(ar)
+    if (ar[i] > 0) h <- c(h, paste0("- **Browning:** the largest area with a ", if (new) "new " else "", "significant NDVI drop is in ", da$season_year[i], " (",
+                                    rr_fmt(ar[i], 3), " ha, ", rr_fmt(100 * da$share[i] * ar[i] / max(da$area_ha[i], 1e-9), 2), " % of the pixels tested)."))
   }
   if (length(cx$flags)) {
     fl <- do.call(rbind, lapply(cx$flags, as.data.frame, stringsAsFactors = FALSE))
@@ -902,16 +908,21 @@ rr_sec_browning <- function(cx) {
   da <- rr_csv(cx, "ruska/summary/drop_area_relchange_ndvi.csv")
   if (is.null(da)) { rr_missing(cx, "Browning and recovery (ruska)", "ruska/summary/drop_area_relchange_ndvi.csv"); return() }
   rr_why(cx, "Finds years in which vegetation was clearly browner than normal (for example insect outbreaks, frost or drought) and how large an area was affected.")
-  rr_p(cx, "Area where the NDVI of a season-year was significantly below the pixel's own long-term path and the landscape (z below -3 and a drop of at least 0.03). Years with few tested pixels (early Landsat 5 years) are shown in grey.")
+  new <- !is.null(da$area_new_ha)
+  rr_p(cx, paste0("Area where the NDVI of a season-year was significantly below ", if (new) "the pixel's own level in the years before" else "the pixel's own long-term path",
+                  ", relative to the landscape (z below -3 and a drop of at least 0.03).", if (new) " Dark: the drop started in that year; light: still down from an earlier year.",
+                  " Years with few tested pixels (early Landsat 5 years) are shown in grey."))
   rr_png(cx, "drop_area", 7.2, 3.2, function() {
     op <- graphics::par(mar = c(3.2, 4.5, 1.6, 0.5), mgp = c(2.4, 0.7, 0)); on.exit(graphics::par(op))
     tested <- da$tested_ha / max(da$tested_ha, na.rm = TRUE)
-    graphics::barplot(da$area_ha, names.arg = da$season_year, las = 2, cex.names = 0.7, border = NA,
-                      col = ifelse(tested < 0.05, "grey80", "#8c510a"), ylab = "hectares with a significant drop",
-                      main = "Area of significant NDVI drops per season-year", cex.main = 0.9)
+    b <- graphics::barplot(da$area_ha, names.arg = da$season_year, las = 2, cex.names = 0.7, border = NA,
+                           col = ifelse(tested < 0.05, "grey80", if (new) "#dfc27d" else "#8c510a"), ylab = "hectares with a significant drop",
+                           main = "Area of significant NDVI drops per season-year", cex.main = 0.9)
+    if (new) graphics::rect(b - 0.5, 0, b + 0.5, da$area_new_ha, col = ifelse(tested < 0.05, "grey80", "#8c510a"), border = NA)
   }, "Area of significant NDVI drops per season-year.")
-  top <- da[order(-da$area_ha), , drop = FALSE]; top <- head(top[top$area_ha > 0, , drop = FALSE], 5)
-  if (nrow(top)) rr_tab(cx, data.frame(`Season-year` = as.character(top$season_year), `Area (ha)` = top$area_ha, `Share of tested pixels (%)` = 100 * top$share,
+  if (!new) da$area_new_ha <- da$area_ha
+  top <- da[order(-da$area_new_ha), , drop = FALSE]; top <- head(top[top$area_new_ha > 0, , drop = FALSE], 5)
+  if (nrow(top)) rr_tab(cx, data.frame(`Season-year` = as.character(top$season_year), `New (ha)` = top$area_new_ha, `All (ha)` = top$area_ha, `Share of tested pixels (%)` = 100 * top$share,
                                        `Median drop` = top$median_drop, Tested = format(round(top$tested_ha), big.mark = " "), check.names = FALSE), 3, "Years with the largest drops")
   rr_copyfig(cx, "ruska/summary/figures/drop_maps_relchange_ndvi.png", "Maps of the pixels with a significant drop in the years with the largest drops.")
   rr_why(cx, "How well vegetation recovered after those drops: 1 means back to the level before the drop.")
@@ -922,9 +933,10 @@ rr_sec_browning <- function(cx) {
       wi <- w[i]; if (sum(wi) < 100) return(NULL)
       wm <- function(x) stats::weighted.mean(x[i], wi, na.rm = TRUE)
       data.frame(`Drop year` = as.character(rc$event_start[i[1]]), Pixels = format(round(sum(wi)), big.mark = " "), `Drop (relative to the season amplitude)` = wm(rc$resistance_rel),
-                 `Recovered after 1-2 years` = wm(rc$rec_1_2), `after 4-6` = wm(rc$rec_4_6), `after 9-11` = wm(rc$rec_9_11), check.names = FALSE)
+                 `Recovered after 1-2 years` = wm(rc$rec_1_2), `after 4-6` = wm(rc$rec_4_6), `after 9-11` = wm(rc$rec_9_11),
+                 `From noise alone` = if (is.null(rc$rec_noise)) NA else wm(rc$rec_noise), check.names = FALSE)
     }))
-    if (!is.null(ev) && nrow(ev)) rr_tab(cx, head(ev[order(-as.numeric(gsub(" ", "", ev$Pixels))), , drop = FALSE], 10), 2, "Recovery after drops (the 10 largest events with at least 100 measured pixels; 1 = back at the level before the drop)")
+    if (!is.null(ev) && nrow(ev)) rr_tab(cx, head(ev[order(-as.numeric(gsub(" ", "", ev$Pixels))), , drop = FALSE], 10), 2, "Recovery after drops (the 10 largest events with at least 100 measured pixels; 1 = back at the level before the drop; the last column is what noise alone gives a pixel that did not recover)")
   }
   rr_why(cx, "Share of pixels where the long-term change differs clearly from the landscape average.")
   rs <- rr_csv(cx, "ruska/summary/diagnostics/relchange_summary.csv")
@@ -1008,7 +1020,7 @@ rr_sec_climate <- function(cx) {
                                           `Unexplained` = cp$trend_unexplained, `Share of pixels with significant unexplained trend` = cp$share_unexplained_z2,
                                           `Weather share of variation` = cp$climate_share, check.names = FALSE), 3,
                            "The same at pixel level (medians over pixels)")
-  rr_p(cx, "An unexplained trend is what the weather windows cannot account for: land use (grazing, people), disturbance, outbreaks, slow changes in soil or vegetation, or errors in the data. A large unexplained trend with a small SE is where to look for non-climatic change.")
+  rr_p(cx, "An unexplained trend is what the weather windows cannot account for: land use (grazing, people), disturbance, outbreaks, slow changes in soil or vegetation (also slow responses to the climate), or errors in the data. A large unexplained trend with a small SE is where to look for non-climatic change; it is not proof of it.")
 }
 
 # ---- 9. appendix --------------------------------------------------------------------------------

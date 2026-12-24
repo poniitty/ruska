@@ -20,6 +20,7 @@ cluster_priors(
   cluster_scenes = 3,
   prior_trend = NULL,
   min_info = 0.2,
+  max_shift_se = 7,
   max_step = 10,
   init_range = 60,
   max_rate_step = 0.1,
@@ -105,6 +106,15 @@ summed squared slopes of the typical curves at its observations, scene means) is
 share of a well-observed season-year's (upper quartile of the years with information; default 0.2). Undetermined shifts (e.g. the spring of a
 season-year whose data start in summer) get the landscape's shift, or none for the landscape, and
 are left out when the shifts are centred.}
+
+\item{max_shift_se}{Largest standard error (days, default 7) of a landscape shift that counts as
+determined. When the passes have settled, the objective is evaluated on a sample of 3000 pixels over a
+grid of shifts (+-45 days) for every season-year and phase, with the level curve solved at each value and
+the scenes as the independent units. Its best value becomes the landscape's shift, and its spread the
+standard error (\code{priors$shift_se}). The passes alone stay near where they began when the objective is
+broad or has two minima, which is common in autumn: at Kilpisjarvi (Landsat) two pixel samples gave
+autumn shifts that differed by 5 days (RMS; 21 days in 2019), and the profile's differ by 0.4 days.
+\code{Inf} switches this off.}
 
 \item{max_step}{Largest change (days) of a shift in one pass, so that the linearisation stays valid.}
 
@@ -209,7 +219,9 @@ grid search (used by \code{\link[=tune_smoothing]{tune_smoothing()}} for its hel
 The priors (invisibly), also saved as \code{priors.rds} in the cube directory: \code{coef} (level
 curves: cluster x season-year x basis coefficients per variable), \code{timing} (shifts in days: cluster
 x season-year x timing parameter per variable; cluster 0 first: spring shift, autumn shift and, with
-rates, spring and autumn rate), with scene offsets \code{offset} (cluster x scene, in the units of the
+rates, spring and autumn rate), \code{determined} (which shifts the data determine), \code{shift_se} and
+\code{shift_modes} (season-year x phase: standard error of the landscape's shifts in days and number of
+separate minima of the objective), with scene offsets \code{offset} (cluster x scene, in the units of the
 level curves) and \code{scene_var} (scene error variance per cluster), and the settings.
 }
 \description{

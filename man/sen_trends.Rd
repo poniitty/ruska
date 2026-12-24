@@ -52,6 +52,10 @@ than \code{min_support} kept observations in the season window (support.tif) are
 yearly curves lean on the cluster priors. The season mean is also given as the integral over the
 season window (index x days, the "large integral"). With \code{snow = TRUE} and snow.tif from
 \code{\link[=snow_dates]{snow_dates()}}, the melt-out day gets its Sen slope too (years where melt-out was bracketed).
+
+Intervals and z assume independent years, but green and brown years often come in runs. Both are
+therefore widened for the lag-1 autocorrelation of the detrended yearly values, one value per metric
+estimated over a sample of the site's pixels (a single pixel's 30-40 years cannot tell it).
 }
 \examples{
 \dontrun{

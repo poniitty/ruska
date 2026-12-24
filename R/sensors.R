@@ -402,6 +402,17 @@ sensor_data <- function(cube, vars = NULL, n_rows = 40, illumination = TRUE, dem
        window = ax$window, s_scene = ax$s)
 }
 
+# Internal: the illumination and brightness covariates of sensor_correction() for the observations of
+# sensor_data() (as one row), the same as pm_block_data() gives it, so that the diagnostics judge the correction
+# that the models apply (without nir0 and ci0 the shade-darkness surface would be looked up by the observed
+# instead of the pixel's own brightness)
+obs_covariates <- function(d, sd, so) {
+  one <- function(x) if (!is.null(x) && any(is.finite(x))) matrix(x, 1)
+  ter <- isTRUE(so$terrain)
+  list(dsun = d$dsun * 10, sec = d$sec + sd$x_site, dcosi = if (ter) one(d$dcosi), ddark = if (ter) one(d$ddark),
+       ci = if (ter) one(d$ci), ci0 = if (ter) one(d$ci0), nir = one(d$nir), nir0 = one(d$nir0))
+}
+
 # Internal: ranks 1..n in bit-reversed order (0, n/2, n/4, 3n/4, ...), for spreading a prefix over 1..n
 bit_reverse_rank <- function(n) {
   if (n <= 1) return(seq_len(n))
