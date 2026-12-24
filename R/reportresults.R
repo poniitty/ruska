@@ -470,11 +470,20 @@ rr_flags_ruska <- function(cx) {
             paste0(poor, " of ", n, if (tp_ok) paste0(" (", tpd$start[1], "-", tpd$end[1], ")") else "",
                    " have a median pixel with fewer than 5 kept observations"),
             "these years rest on the cluster priors; early Landsat records are sparse")
-    ud <- sum(!as.logical(yp$spring_determined), na.rm = TRUE) + sum(!as.logical(yp$autumn_determined), na.rm = TRUE)
-    nn <- 2 * sum(!is.na(yp$spring_determined))
-    rr_flag(cx, A, "Yearly timing shifts determined", if (tna) "info" else if (ud / nn < 0.25) "ok" else if (ud / nn < 0.5) "check" else "fail",
-            paste0(nn - ud, " of ", nn, " spring and autumn shifts"),
-            if (tna) "timing is not applicable at this site" else "undetermined phases get the landscape's shift and no trend information")
+    # spring and autumn apart: northern autumns are often too poorly seen for a yearly shift, which leaves the
+    # springs and the level results untouched
+    for (ph in c("spring", "autumn")) {
+      d <- as.logical(yp[[paste0(ph, "_determined")]])
+      nd <- sum(!is.na(d))
+      if (!nd) next
+      ud <- sum(!d, na.rm = TRUE) / nd
+      rr_flag(cx, A, paste("Yearly", ph, "shifts determined"),
+              if (tna) "info" else if (ud < 0.25) "ok" else if (ud < 0.5 || ph == "autumn") "check" else "fail",
+              paste0(sum(d, na.rm = TRUE), " of ", nd, " season-years"),
+              if (tna) "timing is not applicable at this site" else
+                paste0("the others get the value of the line through these years and give no trend information",
+                       if (ph == "autumn") "; the level results do not depend on them"))
+    }
   }
   if (!is.null(tpd) && nrow(tpd)) {
     rr_flag(cx, A, "Trend period", if (tp_ok) "info" else "fail",

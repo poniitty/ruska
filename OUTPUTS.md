@@ -917,7 +917,7 @@ ruska checks are:
 | Scenes rejected by the geometry check | CHECK at >= 15 %, PROBLEM at >= 30 % (`provenance/geometry.csv`) |
 | Landscape timing model converged | CHECK if the cluster priors did not converge (`site.csv`) |
 | Season-years with few observations | CHECK at >= 20 %, PROBLEM at >= 60 % of the years (`years.csv`) |
-| Yearly timing shifts determined | CHECK at >= 25 % undetermined, PROBLEM at >= 50 % (`years.csv`) |
+| Yearly spring shifts determined, Yearly autumn shifts determined | CHECK at >= 25 % undetermined; springs PROBLEM at >= 50 % (`years.csv`). In the far north many autumns are undetermined |
 | Timing trends supported by early years | CHECK if any metric of the index is not `reliable` in `landscape_trends.csv` (fewer than 5 determined early years); notes the first mostly determined spring (`timing_support.csv`) |
 | Sensor offsets | CHECK if an offset comes from the global prior only, or the site's pairs differ from the prior by |z| > 2.5 (`sensor_offsets.csv`) |
 | Harmonisation diagnostics | CHECK if `trend_diagnostics()` raised flags |
