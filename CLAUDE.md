@@ -2438,7 +2438,7 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     autumns spread by less than their errors: no real year-to-year variation detectable), 14 of 26 stay. Now 0.2 d RMS
     between starting points (landscape and clusters). SE vs a scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d.
     Pizol (47 N, 4050 px): autumn SE ~4 d, 33 of 36 determined, and no start dependence with the old code either
-    (0.1-0.2 d): the problem is the short, dark, snowy autumn of high latitudes. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
+    (0.1-0.2 d; NDVI mean +0.0090 +- 0.0035, spring -2.5 +- 1.8, autumn +1.1 +- 0.7 d per decade): the problem is the short, dark, snowy autumn of high latitudes. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
     1984-2026, scene_noise 0.3, 6 seeds, spring -3 and autumn +2 d / decade): yearly RMSE spring 2.67 -> 2.08 d, autumn
     2.19 -> 1.89 d, coverage of +-1.96 SE 0.98-0.99; RMS error of the landscape's trend 0.64 -> 0.39 and 1.04 -> 0.90 d /
     decade. About 1 min per site. site_report() years.csv: spring_shift_se, autumn_shift_se.
@@ -2452,7 +2452,7 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     strong for 16-year records (test-trends: spring -6 of -12 d / decade); over the record's length it is not (four
     16-year sites, RMS error without / with the prior: spring 7.6 / 5.8, autumn 0.4 / 0.8 d, season mean 0.015 / 0.013
     per decade; RMS z 0.3-0.9). Svalbard_sub NDVI season mean 2006-2026: original priors 0.0193 +-
-    0.0109, profile alone 0.0127 +- 0.0128, with the slope prior 0.0166 +- 0.0093 (MODIS-only series +0.020 +- 0.006).
+    0.0109, profile alone 0.0127 +- 0.0128, final code 0.0166 +- 0.0077 (MODIS-only series +0.020 +- 0.006).
     Synthetic sites on Svalbard's calendar (24 x 24 px, 6 seeds, 477 dates, 71 of them before 2013; offsets prior
     of production width around the truth 0), RMS error of the landscape trends over trend_period(), per decade,
     original / profile alone / with the slope prior: season mean 0.0163 / 0.0170 / 0.0112, autumn 2.9 / 3.5 / 2.2 d, spring
@@ -2469,12 +2469,12 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     amplitude) and landscape shifts (0.7 d spring, 0.3 d autumn) in about half the time; 5000 px do not (levels
     0.025, trend 0.037). So not below 10 000 px; the default stays 1e5 (all pixels of a small site).
   - `annual_drops()` table: `n_rise`, `share_rise` = pixels as far above their level by the same rule (an empirical
-    false-alarm rate). Kilpisjarvi: rises <= 0.7 % of the pixels in every year (years without 2004-06: 476 px-years
-    against 2736 new drops), 2004 0.1 % rises vs 13.7 % drops; the mirrored series give the same.
+    false-alarm rate). Kilpisjarvi: rises <= 0.7 % of the pixels in every year (years without 2004-06: 451 px-years
+    against 2642 new drops), 2004 0.1 % rises vs 13.6 % drops; the mirrored series give the same.
   - Kilpisjarvi Landsat subset, whole chain before and after (one worker; trends on 4000 px): NDVI season-mean trend
-    0.0048 +- 0.0035 -> 0.0055 +- 0.0053 per decade, peak 0.0060 +- 0.0036 -> 0.0069 +- 0.0056; spring -1.4 +- 2.0 ->
-    -0.6 +- 1.8 d, autumn -3.2 +- 2.1 (called reliable) -> -0.2 +- 2.6 (not reliable: one determined autumn before 2006);
-    drops 2004 201 -> 230 ha, 2005 176 -> 209 (47 new), 2013 42 -> 94, 2021 49 -> 63.
+    0.0048 +- 0.0035 -> 0.0055 +- 0.0043 per decade, peak 0.0060 +- 0.0036 -> 0.0070 +- 0.0057; spring -1.4 +- 2.0 ->
+    -0.6 +- 1.8 d, autumn -3.2 +- 2.1 (called reliable) -> -0.2 +- 2.2 (not reliable: one determined autumn before 2006);
+    drops 2004 201 -> 228 ha, 2005 176 -> 207 (47 new), 2013 42 -> 82, 2021 49 -> 65.
   - Kilimanjaro (110 x 110 px of the SW quarter, 5000 px in the priors): the landscape's shifts have errors of 7-19 d, so
-    all but one phase of 38 season-years stay undetermined and the shifts 0: the timing part switches itself off where
+    all but two phases of 38 season-years stay undetermined and the shifts 0: the timing part switches itself off where
     no season comes back, and level trends remain.

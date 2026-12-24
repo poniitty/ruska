@@ -554,9 +554,9 @@ A drop must lie below `z` = 3 standard errors and be at least `min_drop` = 0.03 
 too few observations of their own in a year (Landsat 7's scan-line gaps after 2003, cloud edges) are
 judged together with the well-observed pixels of the same cluster within 3 pixels (empirical Bayes), so
 the maps are not striped; `drops_*_basis.tif` says which pixels were judged so. In quiet years such
-pixels are flagged as often as well-observed ones. Kilpisjärvi subset: 2004 230 ha (14 % of the tested
-pixels), the mid-2000s geometrid outbreak in mountain birch; 2005 209 ha, of which 47 ha were new; 2013
-94 ha (5 %); other years below 4 %. Rises of the same size (`share_rise`), which show the rate of false
+pixels are flagged as often as well-observed ones. Kilpisjärvi subset: 2004 228 ha (14 % of the tested
+pixels), the mid-2000s geometrid outbreak in mountain birch; 2005 207 ha, of which 47 ha were new; 2013
+82 ha (5 %); other years below 4 %. Rises of the same size (`share_rise`), which show the rate of false
 alarms, stay below 1 % in every year.
 
 **Events versus smooth trends.** `event_trends(cube)` splits each pixel's trend of the yearly season mean
