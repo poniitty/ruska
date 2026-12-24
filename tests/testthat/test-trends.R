@@ -21,6 +21,16 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_true(all(pr$shift_se[det] <= rep(pr$shift_limit, each = length(yrs))[det]))
   expect_true(all(pr$shift_limit >= pr$settings$max_shift_se))
   expect_gt(sum(det[, 1]), 8)
+  # springs known in the last years only: the prior of the slope holds the timing trend and its error
+  few <- pr
+  few$determined$ndvi[, yrs < max(yrs) - 4, ] <- FALSE
+  sg <- seq(pr$axis$window[1], pr$axis$window[2], by = 5)
+  ct <- ruska:::cluster_trends(few, "ndvi", mean(range(yrs)), sg)
+  expect_true(all(ct[, c("sp_se", "au_se")] <= pr$settings$trend_sd))
+  few$settings$trend_sd <- Inf
+  ct0 <- ruska:::cluster_trends(few, "ndvi", mean(range(yrs)), sg)
+  expect_gt(ct0[1, "sp_se"], ct[1, "sp_se"])
+  expect_equal(ct0[, "amp"], ct[, "amp"])
   true_sp <- colMeans(tr$timing$spring)[match(yrs, tr$years$year)]
   err <- (pr$timing$ndvi[1, , 1] - true_sp)[det[, 1]]
   expect_lt(sqrt(mean((err - mean(err))^2)), 4)
@@ -185,6 +195,24 @@ test_that("timing that jumps between years is left out, and landscape timing nee
   expect_true(all(is.na(ta$trend[2:3])))
   expect_match(ta$note[2], "not applicable")
   expect_equal(ta$trend[1], 1)
+})
+
+test_that("a line through a few recent years is not extended over the whole record", {
+  yrs <- 1985:2026
+  y <- rep(0, length(yrs))
+  known <- yrs >= 2021
+  y[known] <- c(-5, -3, 0, 1, 4, 5)                       # by chance 2 days later every year
+  expect_lt(ruska:::timing_line(y, known, yrs, trend_sd = Inf)[1], -50)
+  expect_gt(ruska:::timing_line(y, known, yrs, trend_sd = 5)[1], -20)
+  # many known years: close to the least-squares line
+  set.seed(1)
+  y2 <- -4 * (yrs - 2005) / 10 + stats::rnorm(length(yrs), 0, 5)
+  b <- unname(stats::coef(stats::lm(y2 ~ yrs))[2])
+  l2 <- ruska:::timing_line(y2, rep(TRUE, length(yrs)), yrs, trend_sd = 5)
+  expect_equal(diff(l2)[1] / b, 1, tolerance = 0.1)
+  expect_equal(mean(l2), mean(y2))
+  # fewer than four known years: no line
+  expect_equal(ruska:::timing_line(y, yrs > 2023, yrs, trend_sd = 5), rep(0, length(yrs)))
 })
 
 test_that("shift_limit() follows the real spread of the shifts between years", {

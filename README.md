@@ -182,7 +182,9 @@ additive level.
   its cluster, while a cluster-wide drought still moves the level.
 - Priors are expressed in "scenes' worth" of information, because thousands of correlated pixels
   overstate it; otherwise standard errors of 0.1 days let any prior vanish.
-- Undetermined phases (e.g. no spring imagery in the first year) take the landscape's value.
+- Undetermined phases (e.g. no spring imagery in the first year) take the landscape's value; where the
+  landscape's own shift is unknown, the value of a line through the known years. A weak prior on its slope
+  (20 days over the whole record) keeps a few recent years from carrying it far back.
 - The landscape's shifts come from the profile of the objective over a grid of shifts, not only from
   linearised passes. In autumn the objective is often broad or has two minima (an early autumn or a less
   green one), and the passes then depended on their start. A shift known to worse than 7 days (or than the

@@ -457,7 +457,7 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   tv <- timing_info_var(priors, v)
   info <- priors$info[[tv]]
   det <- priors$determined[[tv]]
-  wls <- function(y, w) {
+  wls <- function(y, w, s2_min = 0) {
     ok <- is.finite(y) & is.finite(w) & w > 0
     if (sum(ok) < 4) return(c(0, NA))
     x <- tt[ok]
@@ -467,7 +467,7 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
     sxx <- sum(w * (x - xb)^2)
     b <- sum(w * (x - xb) * (y - sum(w * y) / sum(w))) / sxx
     e <- y - (sum(w * y) / sum(w)) - b * (x - xb)
-    s2 <- sum(w * e^2) / (length(y) - 2)
+    s2 <- max(sum(w * e^2) / (length(y) - 2), s2_min)
     r <- c(b, sqrt(s2 / sxx))
     attr(r, "resid") <- replace(rep(NA_real_, length(ok)), which(ok), e)
     r
@@ -480,6 +480,8 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   # simulation: landscape spring trend errors 1.6 x their SE). The shrinkage is undone with each
   # season-year's data share lam before the regression (priors$lam; capped at 1 / 0.25)
   lam <- if (!is.null(priors$lam)) priors$lam[[tv]] else NULL
+  # the prior of the timing trends, as for the line that undetermined years follow (cluster_priors(timing_sd = ))
+  tsd <- if (is.null(priors$settings$trend_sd)) Inf else priors$settings$trend_sd
   # kept observations per cluster and season-year (in the season window), for the level weights of
   # clusters without timing
   Nobs <- NULL
@@ -513,7 +515,7 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
           y <- raw_land[, h] + (y - D[1, , h]) / lm_h
         }
       }
-      f <- wls(y, w)
+      f <- wls(y, w, s2_min = if (is.finite(tsd)) 16 else 0)    # as in timing_line(): at least 4 days
       out[i, (h - 1) * 2 + 1:2] <- f
       if (!is.null(attr(f, "resid"))) E[i, , h] <- attr(f, "resid")
     }
@@ -533,6 +535,19 @@ cluster_trends <- function(priors, v, t0, sg, inyr = NULL) {
   # about 0.3, that of the shifts 0): the scatter of the years then understates the error of a trend
   ac <- vapply(1:3, function(h) pooled_ac1(matrix(E[, , h], ncl)), numeric(1))
   for (h in 1:3) out[, 2 * h] <- out[, 2 * h] * ac_inflation(ac[h])
+  if (is.finite(tsd)) {
+    # where few years fix a timing trend, it and its error stay within what the prior allows; too few years:
+    # no trend, known to +-trend_sd only. Clusters without timing (flexible mode) have neither
+    gen <- if (is.null(priors$general)) rep(FALSE, ncl - 1) else priors$general
+    timed <- c(!all(gen) || !length(gen), !gen)
+    for (h in 1:2) {
+      share <- trend_prior_share(out[, 2 * h], tsd)
+      share[is.na(share)] <- 0
+      out[, 2 * h - 1] <- ifelse(share > 0, out[, 2 * h - 1] * share, 0)
+      out[, 2 * h] <- ifelse(share > 0, out[, 2 * h] * sqrt(share), tsd)
+      out[!timed, 2 * h - 1:0] <- 0
+    }
+  }
   out[is.na(out)] <- 0
   attr(out, "ac1") <- stats::setNames(ac, c("spring", "autumn", "level"))
   out

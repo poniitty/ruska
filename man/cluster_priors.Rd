@@ -72,7 +72,12 @@ variables use the shifts of the first of them (timing is a property of the veget
 indices such as mARI determine it poorly). In \code{\link[=fit_pixels]{fit_pixels()}}, every variable still gets its own
 sensitivity and pixel-level shifts.}
 
-\item{timing_sd}{Prior standard deviation (days) of the shifts (default 20; weak).}
+\item{timing_sd}{Prior standard deviation (days) of the shifts (default 20; weak). It also holds for the
+change of the shifts from the first to the last year: the line of \code{prior_trend} and the timing trends of
+\code{\link[=fit_trends]{fit_trends()}} have the prior N(0, \code{timing_sd} / length of the record) for their slope (4.8 days per decade
+for 1984-2026). With many determined years it hardly matters (a trend known to +-1.5 days per decade
+keeps 91 \% of its size). Where only a few recent years are determined, it keeps their line from being
+extended over the whole record: at Svalbard the autumns of the 1980s came out 45 days early.}
 
 \item{rates}{Experimental (default FALSE): also estimate the speed of green-up and senescence of every
 cluster and season-year: a spring (autumn) rate r stretches the pixel's green-up (senescence)

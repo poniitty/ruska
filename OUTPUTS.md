@@ -814,7 +814,7 @@ One row per season-year (landscape medians over a pixel sample):
 | Column | Meaning |
 |---|---|
 | `var`, `metric` | Index and metric (as in `trend_<index>.tif`) |
-| `trend` | Mean of the pixel trends, per decade |
+| `trend` | Mean of the pixel trends, per decade. Timing trends have a weak prior (a change of 20 days over the whole record), which matters only where few years are known |
 | `se` | SE including the errors all pixels share (cluster trends, prior mean, sensor offsets) |
 | `se_sensor` | The part of `se` from the sensor offsets alone |
 | `z` | trend / se |

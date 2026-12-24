@@ -49,7 +49,8 @@
 #' @param ... Passed to the estimation: `group` ("pixel", default: sensors compared within the same pixel,
 #'   season-year and 20-day window; "cluster": within the same cluster), `offset_source` ("auto", default: from
 #'   the shared windows of step 1 where a sensor shares at least `min_overlap_years` (3) season-years with
-#'   the others, else from step 2; "trend": always step 2; "overlap": always step 1), `bin_days`,
+#'   the others, else from step 2; "trend": always step 2; "overlap": always step 1; with fewer shared years
+#'   the level and season terms, too, stay at their priors), `bin_days`,
 #'   `shape_z`, `continuity` ("diagnostic", default: an offset that only trend continuity could identify,
 #'   i.e. without enough shared years or pairs, stays at the prior, and the continuity estimate is reported
 #'   as continuity_offset / continuity_z; "update": it moves the offset, as before). In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2
@@ -514,22 +515,31 @@ sensor_estimate <- function(dd, reference = "OLI", priors = sensor_priors(), rw_
       prec <- 1 / est_se^2 + 1 / p[["sd"]]^2
       c((est / est_se^2 + p[["mean"]] / p[["sd"]]^2) / prec, sqrt(1 / prec))
     }
+    # a sensor that shares only a year or two with the others cannot tell a dependence on the level or the
+    # season from the errors of its few shared scenes, and clustered standard errors of one to three scenes
+    # come out far too small (synthetic sites on Svalbard's calendar, one shared year: level slopes of -0.3
+    # and -0.55 where the truth was 0, and season-mean trends 0.04-0.07 per decade too low). Like its offset,
+    # these terms then stay at their priors
+    n_shared <- vapply(sens, function(s) length(unique(x$year[x$sensor == s & x$shared])), numeric(1))
+    local <- intersect(use, sens[offset_source == "overlap" | n_shared >= min_overlap_years])
     shp <- lapply(stats::setNames(sens, sens), function(s) {
       nm <- paste0(s, c("_offset", "_slope", "_shape1", "_shape2"))
-      if (s %in% use) {
+      # the season shape of the global prior is known well enough to be used without local evidence
+      known <- sec_term && shape == "season" && pr(s, "shape2")[["sd"]] < 0.025
+      if (s %in% local) {
         # the seasonal shape is kept only where the data show it clearly (|z| > shape_z for either term);
         # a weak shape would mostly trade off against the timing of the season-years
-        keep_shape <- sec_term && (any(abs(co[nm[3:4]] / se[nm[3:4]]) > shape_z, na.rm = TRUE) ||
-                                     (shape == "season" && pr(s, "shape2")[["sd"]] < 0.025))
+        keep_shape <- known || (sec_term && any(abs(co[nm[3:4]] / se[nm[3:4]]) > shape_z, na.rm = TRUE))
         list(overlap = co[nm[1]], overlap_se = se[nm[1]], slope = post(co[nm[2]], se[nm[2]], pr(s, "slope")),
              curv = post(co[paste0(s, "_curv")], se[paste0(s, "_curv")], pr(s, "curv")),
              sec = if (keep_shape) post(co[nm[3]], se[nm[3]], pr(s, "shape1")) else c(0, 0),
              sec2 = if (keep_shape) post(co[nm[4]], se[nm[4]], pr(s, "shape2")) else c(0, 0),
              shape_z = if (sec_term) max(abs(co[nm[3:4]] / se[nm[3:4]]), na.rm = TRUE) else NA)
       } else {
-        list(overlap = NA, overlap_se = NA, slope = unname(pr(s, "slope")), curv = unname(pr(s, "curv")),
-             sec = c(0, 0), sec2 = c(0, 0),
-             shape_z = NA)
+        list(overlap = if (s %in% use) co[nm[1]] else NA, overlap_se = if (s %in% use) se[nm[1]] else NA,
+             slope = unname(pr(s, "slope")), curv = unname(pr(s, "curv")),
+             sec = if (known) unname(pr(s, "shape1")) else c(0, 0),
+             sec2 = if (known) unname(pr(s, "shape2")) else c(0, 0), shape_z = NA)
       }
     })
     il <- c(dsun = 0, dsun_lev = 0, dcosi = 0, dcosi_lev = 0, ddark = 0)

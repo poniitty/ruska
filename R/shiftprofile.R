@@ -157,6 +157,28 @@ shift_profile <- function(cube, v, ss, axis, D, typ, amp, k_level, lambda, mu, g
   out
 }
 
+# Internal: a straight line through the yearly shifts y (days) of the determined season-years ok, its slope
+# with the weak prior N(0, trend_sd) per decade. A least-squares line through a few recent years would be
+# extended over the whole record: at Svalbard, where the springs of 2019 and 2022-2026 are known, it gave
+# those of the 1980s a shift of -20 days, which the greenness levels of these years then had to make up for
+# (synthetic sites on Svalbard's calendar: error of the season-mean NDVI trend 0.017 per decade without the
+# prior, 0.011 with it).
+# The variance of the years around the line is at least min_sd^2, since few years can lie close to a line by
+# chance. Returns the line's value in every season-year (0 with fewer than 4 determined years).
+timing_line <- function(y, ok, years, trend_sd, min_sd = 4) {
+  if (sum(ok) < 4) return(rep(0, length(y)))
+  x <- years / 10
+  xb <- mean(x[ok])
+  yb <- mean(y[ok])
+  sxx <- sum((x[ok] - xb)^2)
+  b <- sum((x[ok] - xb) * (y[ok] - yb)) / sxx
+  s2 <- max(sum((y[ok] - yb - b * (x[ok] - xb))^2) / (sum(ok) - 2), min_sd^2)
+  yb + b * trend_prior_share(sqrt(s2 / sxx), trend_sd) * (x - xb)
+}
+
+# Internal: the data's share of a timing trend known to `se` (days per decade) under the prior N(0, trend_sd)
+trend_prior_share <- function(se, trend_sd) if (is.finite(trend_sd)) trend_sd^2 / (trend_sd^2 + se^2) else rep(1, length(se))
+
 # Internal: the largest standard error per phase with which a landscape shift counts as determined:
 # `max_se` days, or the real spread of the shifts between season-years where that is larger (at a site whose
 # springs differ by +-9 days, a shift known to +-8 days still tells an early from a late spring). The

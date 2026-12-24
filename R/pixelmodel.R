@@ -508,7 +508,12 @@ limit_gdal_cache <- function(mb = 256) {
 #'   Kilpisjarvi lambda 0.3 predicted held-out observations 2 % better than 3 but gave 25 % smaller
 #'   shifts). Default 3: smooth level anomalies, timing in the shifts.
 #' @param timing Estimate timing shifts (default TRUE).
-#' @param timing_sd Prior standard deviation (days) of the shifts (default 20; weak).
+#' @param timing_sd Prior standard deviation (days) of the shifts (default 20; weak). It also holds for the
+#'   change of the shifts from the first to the last year: the line of `prior_trend` and the timing trends of
+#'   [fit_trends()] have the prior N(0, `timing_sd` / length of the record) for their slope (4.8 days per decade
+#'   for 1984-2026). With many determined years it hardly matters (a trend known to +-1.5 days per decade
+#'   keeps 91 % of its size). Where only a few recent years are determined, it keeps their line from being
+#'   extended over the whole record: at Svalbard the autumns of the 1980s came out 45 days early.
 #' @param timing_vars Variables from which the cluster shifts are estimated (default NDVI); the other
 #'   variables use the shifts of the first of them (timing is a property of the vegetation, and noisy
 #'   indices such as mARI determine it poorly). In [fit_pixels()], every variable still gets its own
@@ -701,12 +706,9 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
   # centre of the landscape's shifts: none, or the line through the determined shifts of the last pass
   m_land <- lapply(vars, function(v) matrix(0, ny, nt))
   names(m_land) <- vars
-  line_fit <- function(y, ok) {
-    if (sum(ok) < 4) return(rep(0, length(y)))
-    x <- axis$years
-    b <- stats::coef(stats::lm(y[ok] ~ x[ok]))
-    b[1] + b[2] * x
-  }
+  # weak prior of its slope: a change of timing_sd days over the whole record
+  trend_sd <- timing_sd / max(diff(range(axis$years)) / 10, 0.1)
+  line_fit <- function(y, ok) timing_line(y, ok, axis$years, trend_sd)
   # scene noise variance per variable and cluster (0 in the first pass of a variable: plain weights)
   svar <- lapply(vars, function(v) rep(0, ncl + 1))
   names(svar) <- vars
@@ -964,7 +966,7 @@ cluster_priors <- function(cube, vars = default_indices(cube), k = 48, k_level =
                  settings = list(lambda = lambda, mu = mu, timing = timing, timing_sd = timing_sd, timing_vars = timing_vars,
                                  rates = timing && rates, rate_sd = rate_sd, max_rate_step = max_rate_step,
                                  typ = typ, exclude_scenes = exclude_scenes, scene_offsets = scene_offsets,
-                                 timing_scenes = timing_scenes, prior_trend = prior_trend,
+                                 timing_scenes = timing_scenes, prior_trend = prior_trend, trend_sd = trend_sd,
                                  cluster_scenes = cluster_scenes, min_info = min_info, max_shift_se = max_shift_se,
                                  max_step = max_step, init_range = init_range,
                                  passes = passes, tol = tol,

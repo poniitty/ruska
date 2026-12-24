@@ -2434,16 +2434,40 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     the landscape's shifts (held in the final passes: `prior_solve(fixed = )`), clusters keep their distance
     (`apply_profile()`), one more timing pass for them. Undetermined (line's value, no trend information) when the SE is
     above `shift_limit()`: 7 d, or the real spread of the shifts between years (robust variance around the line minus the
-    typical SE^2) where larger. Kilpisjarvi: spring limit 11.4 d, 29 of 30 springs stay; autumn 7 d (the estimated
-    autumns spread by less than their errors: no real year-to-year variation detectable), 14 of 25 stay. Now 0.2 d RMS
+    typical SE^2) where larger. Kilpisjarvi: spring limit 11.4 d, 28 of 29 springs stay (1992: too few scenes); autumn 7 d (the estimated
+    autumns spread by less than their errors: no real year-to-year variation detectable), 14 of 26 stay. Now 0.2 d RMS
     between starting points (landscape and clusters). SE vs a scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d.
-    Pizol (47 N, 4050 px): autumn SE ~4 d, 34 of 37 determined, and no start dependence with the old code either
+    Pizol (47 N, 4050 px): autumn SE ~4 d, 33 of 36 determined, and no start dependence with the old code either
     (0.1-0.2 d): the problem is the short, dark, snowy autumn of high latitudes. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
     1984-2026, scene_noise 0.3, 6 seeds, spring -3 and autumn +2 d / decade): yearly RMSE spring 2.67 -> 2.08 d, autumn
     2.19 -> 1.89 d, coverage of +-1.96 SE 0.98-0.99; RMS error of the landscape's trend 0.64 -> 0.39 and 1.04 -> 0.90 d /
     decade. About 1 min per site. site_report() years.csv: spring_shift_se, autumn_shift_se.
-  - Fewer pixels for the priors are not a safe speed-up: with 5000 of 22 500 px (3 instead of 13 min) the NDVI level
-    curves differed by 0.043 RMS (their SD 0.072).
+  - The line through the yearly shifts (`timing_line()`; undetermined years take its value): a least-squares line from
+    a few recent years was extended over the whole record. Svalbard_sub (36 season-years 1985-2026): original code
+    autumn slope +15.6 d / decade from 19 "determined" autumns, so 1985 at -44.5 d (spring +21.6 d); with the profile
+    step alone spring 1985 at -19.5 d, from 2019 and 2022-26. Now the slope has the prior N(0, `timing_sd` 20 d /
+    length of the record), 4.8 d per decade for 43 years, the scatter of the years counts as at least 4 d, and
+    cluster_trends() uses the same prior for the timing trends (`trend_prior_share()`; fewer than 4 known years: no
+    trend, SE = prior width; flexible clusters 0 / 0): 1985 at -4.3 / +4.6 d. A prior per decade (5 d) was too
+    strong for 16-year records (test-trends: spring -6 of -12 d / decade); over the record's length it is not (four
+    16-year sites, RMS error without / with the prior: spring 7.6 / 5.8, autumn 0.4 / 0.8 d, season mean 0.015 / 0.013
+    per decade; RMS z 0.3-0.9). Svalbard_sub NDVI season mean 2006-2026: original priors 0.0193 +-
+    0.0109, profile alone 0.0127 +- 0.0128, with the slope prior 0.0166 +- 0.0093 (MODIS-only series +0.020 +- 0.006).
+    Synthetic sites on Svalbard's calendar (24 x 24 px, 6 seeds, 477 dates, 71 of them before 2013; offsets prior
+    of production width around the truth 0), RMS error of the landscape trends over trend_period(), per decade,
+    original / profile alone / with the slope prior: season mean 0.0163 / 0.0170 / 0.0112, autumn 2.9 / 3.5 / 2.2 d, spring
+    2.8 / 3.1 / 3.7 d (SE 6.4 / 8.5 / 4.2), peak 0.019 in all (bias +0.015, z 2: flagged not reliable, rightly).
+  - Sensor terms from few shared years (`sensor_estimate()`): `min_overlap_years` 3 now also holds for the level
+    slope, curvature and season shape, which were fitted to any shared windows (>= 200 observations). With one
+    shared year the clustered SEs of one to three scenes are far too small and override the priors: synthetic
+    Svalbard site 3, truth 0: slope -0.15 +- 0.017 with a prior of +-0.02 (-0.55 with the literature prior), trends
+    lower by 0.011 (mean) and 0.021 (peak) per decade. Real sites: Svalbard ETM / TM slopes had stayed near the prior
+    (-0.02), Kilimanjaro TM NIRv slope "known" to +-0.002 from 2 scenes. Sensors with fewer years also take the
+    global prior's season shape (was 0 without shared windows).
+  - Fewer pixels for the priors (Kilpisjarvi, final code, against all 22 500 px): 10 000 px give the same yearly NDVI
+    levels (RMS difference 0.011, SD between years 0.076), level trend (0.0186 vs 0.0183 per decade, relative
+    amplitude) and landscape shifts (0.7 d spring, 0.3 d autumn) in about half the time; 5000 px do not (levels
+    0.025, trend 0.037). So not below 10 000 px; the default stays 1e5 (all pixels of a small site).
   - `annual_drops()` table: `n_rise`, `share_rise` = pixels as far above their level by the same rule (an empirical
     false-alarm rate). Kilpisjarvi: rises <= 0.7 % of the pixels in every year (years without 2004-06: 476 px-years
     against 2736 new drops), 2004 0.1 % rises vs 13.7 % drops; the mirrored series give the same.

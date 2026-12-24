@@ -110,6 +110,34 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   expect_true(all(c("early", "middle", "late") %in% rb$season$third))
 })
 
+test_that("a sensor's level and season terms need three shared years, as its offset does", {
+  set.seed(1)
+  site <- function(etm_years, slope) {
+    sc <- rbind(expand.grid(sensor = "OLI", year = 2013:2018, s = c(150, 170, 190, 210), stringsAsFactors = FALSE),
+                expand.grid(sensor = "ETM", year = etm_years, s = c(152, 172, 192, 212), stringsAsFactors = FALSE))
+    sc$scene <- seq_len(nrow(sc))
+    sc$err <- stats::rnorm(nrow(sc), 0, 0.01)
+    level <- stats::runif(80, 0.2, 0.8)
+    d <- merge(sc, data.frame(cell = 1:80, level = level, cluster = 1 + (level > 0.5)))
+    d$lev <- d$level - 0.5
+    d$ndvi <- d$err + (d$sensor == "ETM") * (-0.03 + slope * d$lev) + stats::rnorm(nrow(d), 0, 0.02)
+    d[c("sec", "dsun", "dcosi", "ddark")] <- 0
+    list(d = d, vars = "ndvi", x_site = 0, terrain = FALSE, illumination = FALSE, window = c(140, 220), s_scene = sc$s)
+  }
+  p <- sensor_priors(source = "literature")
+  one <- ruska:::sensor_estimate(site(2018, -0.3), priors = p)$coef
+  expect_equal(one$shared_years, 1)
+  expect_equal(c(one$slope, one$curv, one$shape1, one$shape2), rep(0, 4))
+  expect_equal(one$slope_sd, 0.1)
+  many <- ruska:::sensor_estimate(site(2013:2018, -0.3), priors = p)$coef
+  expect_equal(many$shared_years, 6)
+  expect_lt(many$slope, -0.2)
+  # a narrow prior of the season shape (the global one) is used also without local evidence
+  p$shape2 <- -0.011
+  p$shape2_sd <- 0.01
+  expect_equal(ruska:::sensor_estimate(site(2018, 0), priors = p)$coef$shape2, -0.011)
+})
+
 test_that("the global sensor prior gives site-specific means and widths", {
   g <- sensor_priors()
   etm <- g[g$var == "ndvi" & g$sensor == "ETM", ]
