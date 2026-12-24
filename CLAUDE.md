@@ -2445,5 +2445,12 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   - Fewer pixels for the priors are not a safe speed-up: with 5000 of 22 500 px (3 instead of 13 min) the NDVI level
     curves differed by 0.043 RMS (their SD 0.072).
   - `annual_drops()` table: `n_rise`, `share_rise` = pixels as far above their level by the same rule (an empirical
-    false-alarm rate). Kilpisjarvi with mirrored series: rises <= 0.8 % of the pixels in every year (sum of the years
-    without 2004-06: 502 px-years started, against 2658 drops), 2004 0.1 % rises vs 13.4 % drops.
+    false-alarm rate). Kilpisjarvi: rises <= 0.7 % of the pixels in every year (years without 2004-06: 476 px-years
+    against 2736 new drops), 2004 0.1 % rises vs 13.7 % drops; the mirrored series give the same.
+  - Kilpisjarvi Landsat subset, whole chain before and after (one worker; trends on 4000 px): NDVI season-mean trend
+    0.0048 +- 0.0035 -> 0.0055 +- 0.0053 per decade, peak 0.0060 +- 0.0036 -> 0.0069 +- 0.0056; spring -1.4 +- 2.0 ->
+    -0.6 +- 1.8 d, autumn -3.2 +- 2.1 (called reliable) -> -0.2 +- 2.6 (not reliable: one determined autumn before 2006);
+    drops 2004 201 -> 230 ha, 2005 176 -> 209 (47 new), 2013 42 -> 94, 2021 49 -> 63.
+  - Kilimanjaro (110 x 110 px of the SW quarter, 5000 px in the priors): the landscape's shifts have errors of 7-19 d, so
+    all but one phase of 38 season-years stay undetermined and the shifts 0: the timing part switches itself off where
+    no season comes back, and level trends remain.
