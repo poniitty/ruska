@@ -14,6 +14,10 @@
 #' season window (index x days, the "large integral"). With `snow = TRUE` and snow.tif from
 #' [snow_dates()], the melt-out day gets its Sen slope too (years where melt-out was bracketed).
 #'
+#' Intervals and z assume independent years, but green and brown years often come in runs. Both are
+#' therefore widened for the lag-1 autocorrelation of the detrended yearly values, one value per metric
+#' estimated over a sample of the site's pixels (a single pixel's 30-40 years cannot tell it).
+#'
 #' @param cube A ruska cube.
 #' @param vars Indices (default "ndvi").
 #' @param metrics Yearly metrics (default season mean and peak).
@@ -56,16 +60,26 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
     names(out) <- lnames
     terra::writeStart(out, out_file, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
     nr <- terra::nrow(src)
+    rd <- function(m, r0, nrb, okm) {
+      sl <- src[[lay_of(m)]]
+      terra::readStart(sl); on.exit(terra::readStop(sl))
+      y <- terra::readValues(sl, row = r0, nrows = nrb, mat = TRUE) * scale[[m]]
+      y[!okm] <- NA
+      y
+    }
+    # lag-1 autocorrelation of the detrended yearly values, over up to 10 rows across the site
+    smp <- unique(round(seq(1, nr, length.out = min(10, nr))))
+    oks <- lapply(smp, function(r) ok_of(r, 1))
+    ac <- vapply(mets, function(m) {
+      y <- do.call(rbind, lapply(seq_along(smp), function(q) rd(m, smp[q], 1, oks[[q]])))
+      pooled_ac1(detrended_years(y, years, min_years))
+    }, numeric(1))
+    if (any(ac > 0.05)) message("Lag-1 autocorrelation of the yearly values (intervals and z widened): ",
+                                paste(mets, round(ac, 2), collapse = ", "))
     for (r0 in seq(1, nr, by = rows_per_block)) {
       nrb <- min(rows_per_block, nr - r0 + 1)
       okm <- ok_of(r0, nrb)
-      res <- lapply(mets, function(m) {
-        sl <- src[[lay_of(m)]]
-        terra::readStart(sl); on.exit(terra::readStop(sl))
-        y <- terra::readValues(sl, row = r0, nrows = nrb, mat = TRUE) * scale[[m]]
-        y[!okm] <- NA
-        sen_rows(y, years, min_years)
-      })
+      res <- lapply(mets, function(m) sen_rows(rd(m, r0, nrb, okm), years, min_years, ac[[m]]))
       terra::writeValues(out, do.call(cbind, res), r0, nrb)
     }
     terra::writeStop(out)
@@ -108,9 +122,22 @@ sen_trends <- function(cube, vars = "ndvi", metrics = c("mean", "peak"), min_sup
   invisible(files)
 }
 
+# Internal: yearly values minus each row's least-squares line, with a column for every year from the first to
+# the last (for the autocorrelation); rows with fewer than min_years values left out
+detrended_years <- function(y, years, min_years = 10) {
+  m <- is.finite(y)
+  y <- y[rowSums(m) >= min_years, , drop = FALSE]
+  m <- is.finite(y)
+  e <- matrix(NA_real_, nrow(y), diff(range(years)) + 1)
+  if (!nrow(y)) return(e)
+  f <- ols_rows(y, m, years)
+  e[, years - min(years) + 1] <- ifelse(m, y - f$a - outer(f$b, years), NA)
+  e
+}
+
 # Internal: Theil-Sen slope per decade, its 95 % rank interval and the Mann-Kendall z for every row of y
-# (pixels x years; NA = year left out)
-sen_rows <- function(y, years, min_years = 10) {
+# (pixels x years; NA = year left out); both widened for the lag-1 autocorrelation `ac` of the yearly values
+sen_rows <- function(y, years, min_years = 10, ac = 0) {
   n <- nrow(y)
   out <- matrix(NA_real_, n, 5)
   ij <- which(upper.tri(diag(length(years))), arr.ind = TRUE)
@@ -123,7 +150,7 @@ sen_rows <- function(y, years, min_years = 10) {
     sl <- sweep(d, 2, dt, "/")
     s_mk <- rowSums(sign(d), na.rm = TRUE)
     nn <- ny[b]
-    v_mk <- nn * (nn - 1) * (2 * nn + 5) / 18
+    v_mk <- nn * (nn - 1) * (2 * nn + 5) / 18 * ac_inflation(ac)^2
     z <- (s_mk - sign(s_mk)) / sqrt(v_mk)
     cc <- 1.96 * sqrt(v_mk)
     res <- t(vapply(seq_along(b), function(k) {

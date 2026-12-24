@@ -2391,3 +2391,90 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   NDVI: max_shift 2 -> 3 (snowman's in-place tolerance), verified Tier 2 scenes ("in place" / "relocated") are kept
   when untested here, scenes snowman found no match for fail when untested; geometry.csv has geo_status and the message
   cross-tabulates it. Test: test-geolocation.R.
+- Review of snowman, kinos and ruska together (2026-12-24, branch `review-fixes` in all three; the maintainer asked for
+  a check of methods, logic, maths, code, speed and outputs). Changes in ruska:
+  - QA_PIXEL of images made by snowman before 2026-12-24 can hold averaged flags (two WRS rows mosaicked with a mean;
+    `snowman::repair_landsat_qa()`): `landsat_qa_invalid()` finds the values that Collection 2 never issues (a flag
+    that disagrees with its confidence bits, a reserved confidence; 24088 / 24216 are documented and allowed) and
+    `landsat_scl()` makes them class 2 (uncertain: the screening decides). Medium cloud confidence (documented for OLI
+    since 2020-21; 2 % of summer pixels) is also 2, not 8. `landsat_qa_version` 3: cubes are rebuilt.
+  - The straight bands without a class in TM / ETM+ scenes (Kilpisjarvi columns 44-51) were pixels without surface
+    temperature (gaps of its emissivity source; 8 % of the pixels there), now filled by snowman: reclassify TM / ETM+.
+  - `annual_drops(baseline = "before")` (default): a year is judged by the pixel's level in the years before
+    (forward random-walk filter with relative_change()'s tau; `drops_start()`, `drops_update()`), the level held during
+    drop years for at most `hold_years` 5. The smooth path through all years follows a lasting drop, so departures
+    from it found only passing ones (simulated drop of 7 SE, 43 years: found 99.9 / 99 / 90 / 8 / 0.1 % for recovery
+    time constants 0.5 / 1.5 / 3 / 10 years / none; now >= 99.7 % in all; false alarms 0.020 -> 0.026 %). Columns
+    n_new / area_new_ha: events that start in the year.
+  - `recovery()`: an event spans years without data; low point = lowest of its first three years; `rec_noise` = the
+    share of recovery that scatter alone shows after a selected minimum. `event_trends()`: drops not regained within
+    max_after years are lasting (own level after the event, step counted to the event's effect; `n_lasting`,
+    `share_px_lasting`); simulated effect of lasting drops -0.030..-0.042 per decade: found 0 before, now the same.
+  - Autocorrelation of years: `pooled_ac1()` / `ac_inflation()` widen the errors of cluster_trends() (so of the pixel
+    and landscape trends), sen_trends() (one value per metric and site) and event_trends()' landscape lines. Kilpisjarvi
+    Landsat subset, lag-1 after a linear trend: NDVI level 0.35 (landscape), 0.05-0.56 (clusters), NIRv about 0.2, NDMI
+    0.3, spring and autumn shifts about 0. Simulated 95 % intervals (36 years, rho 0.35): 81 % -> 93 %.
+  - `trend_diagnostics()` and `aspect_diagnostics()` looked the shade-darkness surface up with the observation's own NIR
+    and cos i (the key before 2026-12-23) while the models use the pixel's intrinsic ones: `obs_covariates()` now gives
+    both the models' covariates.
+  - `greening_drivers()`: bands and p values from a spatial block jackknife (`block_vcov()`); bands for independent
+    pixels held the true effect in 17-37 % of simulated cases with spatially correlated residuals, now 83-91 %.
+  - Small: the neighbour pooling of annual_drops() used 1.4826 x mad() (mad() holds the factor); static_curves()
+    looked for the metrics in the cube folder; site_report()'s spring_info / autumn_info are relative to a
+    well-observed year (upper quartile), as cluster_priors() judges it; run_full_site.R can run kinos too.
+  - Landscape shifts from the profile of the objective (R/shiftprofile.R; `cluster_priors(max_shift_se = 7)`): the
+    linearised passes settle near where they start when the objective is broad or has two minima. Kilpisjarvi Landsat
+    (22 500 px), all pixels vs a 5000-px sample: autumn shifts differed by 5.2 d RMS (2019 -17.0 vs +4.0), the
+    landscape's autumn trend -2.2 vs -0.3 d / decade; the same sample from three starting points: 2011 +9.5 or -12.3 d;
+    springs within 0.6 d by start, 1.0 d by sample. The level curve is not the cause (after profiling it out 40 % of
+    the spring and 51 % of the autumn information is left). `shift_profile()`: 3000 px (at least 12 rows), per
+    season-year and phase a grid of +-45 d (3 d), level curve solved robustly at each value, scenes as units (weight n /
+    (n + 5 % of the sample)), information of a scene = 1 / variance of the scenes' mean standardised residuals (sd 0.31
+    here), prior N(line, 20 d): mode, SE, number of modes. Run twice when the passes have settled; its modes replace
+    the landscape's shifts (held in the final passes: `prior_solve(fixed = )`), clusters keep their distance
+    (`apply_profile()`), one more timing pass for them. Undetermined (line's value, no trend information) when the SE is
+    above `shift_limit()`: 7 d, or the real spread of the shifts between years (robust variance around the line minus the
+    typical SE^2) where larger. Kilpisjarvi: spring limit 11.4 d, 28 of 29 springs stay (1992: too few scenes); autumn 7 d (the estimated
+    autumns spread by less than their errors: no real year-to-year variation detectable), 14 of 26 stay. Now 0.2 d RMS
+    between starting points (landscape and clusters). SE vs a scene bootstrap: spring 3.1 / 2.6 d, autumn 5.9 / 5.2 d.
+    Pizol (47 N, 4050 px): autumn SE ~4 d, 33 of 36 determined, and no start dependence with the old code either
+    (0.1-0.2 d; NDVI mean +0.0090 +- 0.0035, spring -2.5 +- 1.8, autumn +1.1 +- 0.7 d per decade): the problem is the short, dark, snowy autumn of high latitudes. Synthetic sites on Kilpisjarvi's calendar (24 x 24 px,
+    1984-2026, scene_noise 0.3, 6 seeds, spring -3 and autumn +2 d / decade): yearly RMSE spring 2.67 -> 2.08 d, autumn
+    2.19 -> 1.89 d, coverage of +-1.96 SE 0.98-0.99; RMS error of the landscape's trend 0.64 -> 0.39 and 1.04 -> 0.90 d /
+    decade. About 1 min per site. site_report() years.csv: spring_shift_se, autumn_shift_se.
+  - The line through the yearly shifts (`timing_line()`; undetermined years take its value): a least-squares line from
+    a few recent years was extended over the whole record. Svalbard_sub (36 season-years 1985-2026): original code
+    autumn slope +15.6 d / decade from 19 "determined" autumns, so 1985 at -44.5 d (spring +21.6 d); with the profile
+    step alone spring 1985 at -19.5 d, from 2019 and 2022-26. Now the slope has the prior N(0, `timing_sd` 20 d /
+    length of the record), 4.8 d per decade for 43 years, the scatter of the years counts as at least 4 d, and
+    cluster_trends() uses the same prior for the timing trends (`trend_prior_share()`; fewer than 4 known years: no
+    trend, SE = prior width; flexible clusters 0 / 0): 1985 at -4.3 / +4.6 d. A prior per decade (5 d) was too
+    strong for 16-year records (test-trends: spring -6 of -12 d / decade); over the record's length it is not (four
+    16-year sites, RMS error without / with the prior: spring 7.6 / 5.8, autumn 0.4 / 0.8 d, season mean 0.015 / 0.013
+    per decade; RMS z 0.3-0.9). Svalbard_sub NDVI season mean 2006-2026: original priors 0.0193 +-
+    0.0109, profile alone 0.0127 +- 0.0128, final code 0.0166 +- 0.0077 (MODIS-only series +0.020 +- 0.006).
+    Synthetic sites on Svalbard's calendar (24 x 24 px, 6 seeds, 477 dates, 71 of them before 2013; offsets prior
+    of production width around the truth 0), RMS error of the landscape trends over trend_period(), per decade,
+    original / profile alone / with the slope prior: season mean 0.0163 / 0.0170 / 0.0112, autumn 2.9 / 3.5 / 2.2 d, spring
+    2.8 / 3.1 / 3.7 d (SE 6.4 / 8.5 / 4.2), peak 0.019 in all (bias +0.015, z 2: flagged not reliable, rightly).
+  - Sensor terms from few shared years (`sensor_estimate()`): `min_overlap_years` 3 now also holds for the level
+    slope, curvature and season shape, which were fitted to any shared windows (>= 200 observations). With one
+    shared year the clustered SEs of one to three scenes are far too small and override the priors: synthetic
+    Svalbard site 3, truth 0: slope -0.15 +- 0.017 with a prior of +-0.02 (-0.55 with the literature prior), trends
+    lower by 0.011 (mean) and 0.021 (peak) per decade. Real sites: Svalbard ETM / TM slopes had stayed near the prior
+    (-0.02), Kilimanjaro TM NIRv slope "known" to +-0.002 from 2 scenes. Sensors with fewer years also take the
+    global prior's season shape (was 0 without shared windows).
+  - Fewer pixels for the priors (Kilpisjarvi, final code, against all 22 500 px): 10 000 px give the same yearly NDVI
+    levels (RMS difference 0.011, SD between years 0.076), level trend (0.0186 vs 0.0183 per decade, relative
+    amplitude) and landscape shifts (0.7 d spring, 0.3 d autumn) in about half the time; 5000 px do not (levels
+    0.025, trend 0.037). So not below 10 000 px; the default stays 1e5 (all pixels of a small site).
+  - `annual_drops()` table: `n_rise`, `share_rise` = pixels as far above their level by the same rule (an empirical
+    false-alarm rate). Kilpisjarvi: rises <= 0.7 % of the pixels in every year (years without 2004-06: 451 px-years
+    against 2642 new drops), 2004 0.1 % rises vs 13.6 % drops; the mirrored series give the same.
+  - Kilpisjarvi Landsat subset, whole chain before and after (one worker; trends on 4000 px): NDVI season-mean trend
+    0.0048 +- 0.0035 -> 0.0055 +- 0.0043 per decade, peak 0.0060 +- 0.0036 -> 0.0070 +- 0.0057; spring -1.4 +- 2.0 ->
+    -0.6 +- 1.8 d, autumn -3.2 +- 2.1 (called reliable) -> -0.2 +- 2.2 (not reliable: one determined autumn before 2006);
+    drops 2004 201 -> 228 ha, 2005 176 -> 207 (47 new), 2013 42 -> 82, 2021 49 -> 65.
+  - Kilimanjaro (110 x 110 px of the SW quarter, 5000 px in the priors): the landscape's shifts have errors of 7-19 d, so
+    all but two phases of 38 season-years stay undetermined and the shifts 0: the timing part switches itself off where
+    no season comes back, and level trends remain.

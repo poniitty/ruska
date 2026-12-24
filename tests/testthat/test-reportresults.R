@@ -22,6 +22,11 @@ test_that("report_results() plans the report from the files that exist", {
                    file.path(d, "ruska", "summary", "site.csv"), row.names = FALSE)
   res2 <- report_results(d, out_dir = out, quiet = TRUE)
   expect_true(any(attr(res2, "flags")$area == "Greenness (ruska)"))
+  # the flags as a table, which collect_summaries() binds over sites
+  res3 <- report_results(d, figures = FALSE, html = FALSE, quiet = TRUE)
+  cs <- collect_summaries(file.path(d, "ruska", "summary"), "quality_flags")
+  expect_equal(nrow(cs$quality_flags), nrow(attr(res3, "flags")))
+  expect_true(all(cs$quality_flags$site == "rr_site"))
   expect_error(report_results(file.path(tempdir(), "nothing_here")), "Neither")
 })
 

@@ -1,7 +1,7 @@
 Package: ruska
 Type: Package
 Title: Pixel-Wise Multi-Index Land Surface Phenology from Sentinel-2 and Landsat
-Version: 0.0.1
+Version: 0.0.2
 Authors@R:
     person("Pekka", "Niittynen", , "pekka.niittynen@oulu.fi", role = c("aut", "cre"),
            comment = c(ORCID = "0000-0002-7290-029X"))
@@ -25,6 +25,7 @@ Imports:
     grDevices,
     graphics,
     Matrix,
+    parallelly,
     splines,
     stats,
     tools,

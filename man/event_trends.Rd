@@ -27,7 +27,8 @@ the same \code{var} and \code{source}) must have run.}
 
 \item{source}{Which drop maps define the events: "relchange" (default) or "anomaly" (see \code{\link[=annual_drops]{annual_drops()}}).}
 
-\item{max_after}{Years after a drop that can be left out as recovery (default 5; 0: only the drop years).}
+\item{max_after}{Years after an event's first drop year that can be left out as recovery (default 5; 0:
+only the drop years, and no lasting events).}
 
 \item{recovered}{Share of the drop that must be regained before a year counts as background again
 (default 0.75).}
@@ -43,7 +44,8 @@ the same \code{var} and \code{source}) must have run.}
 \value{
 Invisibly, the landscape table. Writes \verb{results/event_trends_<var>.tif} (layers \code{trend_all},
 \code{trend_background}, \code{event_effect} with their \verb{_se}, \code{n_years}, \code{n_event_years} (drop years),
-\code{n_excluded} (drop and recovery years), \code{first_event}; per decade, index units) and
+\code{n_excluded} (drop and recovery years), \code{first_event}, \code{n_lasting} (events not regained); per decade,
+index units) and
 \verb{summary/event_trends_<var>.csv} (landscape and per cluster: trends, event effect, event share, share
 of pixels with events, period).
 }
@@ -61,7 +63,10 @@ down). A drop year comes from \code{\link[=annual_drops]{annual_drops()}} (by de
 rest of the landscape, i.e. local events; use \code{source = "anomaly"} for drops of the pixel against its
 own typical year, which also catches landscape-wide events). After a drop, the following years stay
 left out until the metric has regained \code{recovered} (default 75 \%) of the drop, for at most
-\code{max_after} years: an event's effect on a trend includes the slow regrowth.
+\code{max_after} years from the event's first year: an event's effect on a trend includes the slow regrowth.
+A drop that has not been regained by then is a lasting one (\code{n_lasting}): the later years count for the
+background trend again, but on a level of their own (one slope before and after the event, with a step
+between), and the step belongs to the event's effect.
 }
 \details{
 The landscape values come from the landscape-mean series of all fitted pixels (years a pixel lacks
@@ -69,7 +74,7 @@ filled by its own line), once as observed and once with every left-out pixel-yea
 pixel's background value: their
 slopes are the landscape trend and its background, their difference the event effect, each with an
 SE from the scatter of the series about its line (years as units, so landscape-wide year anomalies
-are in it). These yearly-metric slopes are close to, but not the same as, \code{\link[=fit_trends]{fit_trends()}}' trends
+are in it; widened for their lag-1 autocorrelation). These yearly-metric slopes are close to, but not the same as, \code{\link[=fit_trends]{fit_trends()}}' trends
 (no typical-curve model, no priors); compare the two only through the event share.
 }
 \examples{

@@ -15,6 +15,9 @@ annual_drops(
   spatial = TRUE,
   radius = 3,
   min_neighbours = 5,
+  baseline = c("before", "smooth"),
+  min_before = 3,
+  hold_years = 5,
   years = NULL,
   suffix = "",
   plot = TRUE,
@@ -47,6 +50,13 @@ lowered by its robust annual means when a drop splits the season into a normal a
 \item{radius, min_neighbours}{Neighbourhood in pixels (default 3, i.e. 7 x 7) and the fewest well-observed
 neighbours of the same cluster needed.}
 
+\item{baseline}{For \code{"relchange"}: compare a year with the pixel's level in the years \code{"before"} it (default)
+or with its \code{"smooth"} path through all years (see above).}
+
+\item{min_before}{Observed years a pixel needs before its first test (default 3; \code{baseline = "before"}).}
+
+\item{hold_years}{Drop years after which a low level counts as the pixel's new level (default 5).}
+
 \item{years}{Season-years to map (default all).}
 
 \item{suffix}{Suffix of the \code{\link[=relative_change]{relative_change()}} run to read (default "").}
@@ -58,7 +68,9 @@ neighbours of the same cluster needed.}
 \value{
 Invisibly, the table per season-year: \code{season_year}, \code{source}, \code{var}, \code{n_tested}, \code{n_drop},
 \code{share} (of the tested pixels), \code{area_ha}, \code{tested_ha}, \code{area_ha_pooled} (of \code{area_ha}, from pixels
-judged with their neighbours), \code{n_pooled}, \code{median_drop} and \code{p10_drop} (index units, negative),
+judged with their neighbours), \code{n_pooled}, \code{n_new} and \code{area_new_ha} (pixels whose event starts in that
+year; the others were already down), \code{n_rise} and \code{share_rise} (pixels as far above their level by the
+same rule: about the rate of false alarms, because abrupt rises are rare), \code{median_drop} and \code{p10_drop} (index units, negative),
 \code{median_z}. Writes \verb{results/drops_<source>_<var>.tif} (one layer per season-year: the drop
 in index units where significant, 0 where tested and not, NA where not tested),
 \verb{summary/drop_area_<source>_<var>.csv} and, with \code{plot}, \verb{figures/drop_area_<source>_<var>.png} (area
@@ -70,11 +82,10 @@ their area. Three definitions, each answering its own question:
 }
 \details{
 \itemize{
-\item \code{"relchange"} (default; needs \code{\link[=relative_change]{relative_change()}}): the year's departure from the pixel's own
-smooth multi-year path, after the landscape-wide year effects (weather, sensor) are removed by the
-scene terms. A local, transient drop: outbreaks, browning, disturbance that the pixel recovers from
-or that starts a new level (the step is then also in \verb{break_*}). Long-term trends do not count, and
-a drop shared by the whole landscape does not either.
+\item \code{"relchange"} (default; needs \code{\link[=relative_change]{relative_change()}}): the year's position within the landscape (the
+landscape-wide year effects of weather and sensor are removed by the scene terms) against the
+pixel's own level in the years before. A local drop: outbreaks, browning, disturbance. Slow changes do
+not count (the level follows them), and a drop shared by the whole landscape does not either.
 \item \code{"anomaly"} (needs \code{\link[=fit_pixels]{fit_pixels()}} with \code{n_draws} > 0): the year's metric (default the season mean)
 against the pixel's typical value, in the pixel's own standard errors. An absolute drop, so a dry
 year that hits the whole landscape counts, and so does the low end of a long-term trend (with a 40-year
@@ -86,6 +97,19 @@ defoliation: season-mean drop -0.03 here vs -0.13 in \code{"relchange"}).
 after normal ones, which does not recover). Strict: with Landsat's few observations per season it
 finds little, and damage before the peak is not an abrupt drop by design.
 }
+
+The level before (\code{baseline = "before"}): a random-walk level with the yearly variation estimated by
+\code{\link[=relative_change]{relative_change()}}, filtered forward through the years, so that a year is judged by nothing that
+comes after it. In a drop year the level stays where it was, so the years that follow are still compared
+with the state before the event and count as drop years until the pixel is back (or no longer
+significantly below). After \code{hold_years} such years the low level is taken as the pixel's new level.
+The first \code{min_before} observed years of a pixel cannot be judged. Until 2026-12-24 drops were departures
+from the smooth path through all years (\code{baseline = "smooth"}). That path follows a drop that lasts, so
+only drops with a quick recovery were found: in simulations with a drop of 7 standard errors, all of those
+that were gone after a year or two, 9 \% of those that recovered over a decade and none of those that did
+not recover; against the years before, all of them, at a similar rate of false alarms (0.03 against
+0.02 \% of the pixel-years). At Kilpisjarvi (Landsat) 13 \% of the pixels fell in 2004 and 5 \% in 2013, while
+rises of the same size (\code{share_rise}) stayed below 0.8 \% in every year.
 
 A pixel-year is tested when it has data (for \code{"relchange"} and \code{"anomaly"} at least \code{min_obs} kept
 observations); it is a drop when its z value is below \code{-z} and the drop is at least \code{min_drop} index

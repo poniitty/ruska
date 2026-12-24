@@ -43,7 +43,8 @@ from a browser.}
 }
 \value{
 The path of the markdown report (invisibly), with attributes \code{html} (the html file or NULL), \code{flags} (the quality flags as a data
-frame) and \code{missing} (the sections that were left out and the files they needed).
+frame, also written as \code{quality_flags.csv} beside the report, which \code{\link[=collect_summaries]{collect_summaries()}} binds over
+sites) and \code{missing} (the sections that were left out and the files they needed).
 }
 \description{
 Reads the result files that kinos and ruska have written for one site and writes a readable

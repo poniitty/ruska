@@ -12,6 +12,28 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   suppressMessages(sensor_offsets(cube, priors = sensor_priors(source = "literature")))
   suppressMessages(cluster_priors(cube))
   expect_true(file.exists(file.path(cube$dir, "sensors.rds")))
+  # the landscape's shifts come from the profile of the objective: a standard error for every shift, those
+  # above max_shift_se undetermined, and the determined ones close to the simulated shifts
+  pr <- readRDS(file.path(cube$dir, "priors.rds"))
+  yrs <- pr$axis$years
+  expect_equal(dim(pr$shift_se), c(length(yrs), 2L))
+  det <- pr$determined$ndvi[1, , ]
+  expect_true(all(pr$shift_se[det] <= rep(pr$shift_limit, each = length(yrs))[det]))
+  expect_true(all(pr$shift_limit >= pr$settings$max_shift_se))
+  expect_gt(sum(det[, 1]), 8)
+  # springs known in the last years only: the prior of the slope holds the timing trend and its error
+  few <- pr
+  few$determined$ndvi[, yrs < max(yrs) - 4, ] <- FALSE
+  sg <- seq(pr$axis$window[1], pr$axis$window[2], by = 5)
+  ct <- ruska:::cluster_trends(few, "ndvi", mean(range(yrs)), sg)
+  expect_true(all(ct[, c("sp_se", "au_se")] <= pr$settings$trend_sd))
+  few$settings$trend_sd <- Inf
+  ct0 <- ruska:::cluster_trends(few, "ndvi", mean(range(yrs)), sg)
+  expect_gt(ct0[1, "sp_se"], ct[1, "sp_se"])
+  expect_equal(ct0[, "amp"], ct[, "amp"])
+  true_sp <- colMeans(tr$timing$spring)[match(yrs, tr$years$year)]
+  err <- (pr$timing$ndvi[1, , 1] - true_sp)[det[, 1]]
+  expect_lt(sqrt(mean((err - mean(err))^2)), 4)
   suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 10))
   v <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
   expect_equal(colnames(v), ruska:::trend_layer_names())
@@ -173,4 +195,51 @@ test_that("timing that jumps between years is left out, and landscape timing nee
   expect_true(all(is.na(ta$trend[2:3])))
   expect_match(ta$note[2], "not applicable")
   expect_equal(ta$trend[1], 1)
+})
+
+test_that("a line through a few recent years is not extended over the whole record", {
+  yrs <- 1985:2026
+  y <- rep(0, length(yrs))
+  known <- yrs >= 2021
+  y[known] <- c(-5, -3, 0, 1, 4, 5)                       # by chance 2 days later every year
+  expect_lt(ruska:::timing_line(y, known, yrs, trend_sd = Inf)[1], -50)
+  expect_gt(ruska:::timing_line(y, known, yrs, trend_sd = 5)[1], -20)
+  # many known years: close to the least-squares line
+  set.seed(1)
+  y2 <- -4 * (yrs - 2005) / 10 + stats::rnorm(length(yrs), 0, 5)
+  b <- unname(stats::coef(stats::lm(y2 ~ yrs))[2])
+  l2 <- ruska:::timing_line(y2, rep(TRUE, length(yrs)), yrs, trend_sd = 5)
+  expect_equal(diff(l2)[1] / b, 1, tolerance = 0.1)
+  expect_equal(mean(l2), mean(y2))
+  # fewer than four known years: no line
+  expect_equal(ruska:::timing_line(y, yrs > 2023, yrs, trend_sd = 5), rep(0, length(yrs)))
+})
+
+test_that("shift_limit() follows the real spread of the shifts between years", {
+  set.seed(1)
+  se <- matrix(rep(c(3, 6), each = 40), 40)
+  # springs that differ by 12 days, autumns that differ by their errors only
+  best <- cbind(rnorm(40, 0, 12) + rnorm(40, 0, 3), rnorm(40, 0, 6))
+  lim <- ruska:::shift_limit(best, se, 7)
+  expect_true(lim[1] > 9 && lim[1] < 16)
+  expect_equal(lim[2], 7)
+  # too few years: the given limit
+  expect_equal(ruska:::shift_limit(best[1:5, ], se[1:5, ], 7), c(7, 7))
+})
+
+test_that("apply_profile() centres the landscape's shifts and moves the clusters with them", {
+  D <- array(0, c(3, 6, 2))
+  D[1, , 1] <- c(1, 2, 3, 4, 5, 6)
+  D[2, , 1] <- D[1, , 1] + 2
+  D[3, , 1] <- D[1, , 1] - 1
+  best <- cbind(c(4, 8, NA, 0, -4, 2), rep(NA_real_, 6))
+  det <- cbind(c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE), rep(FALSE, 6))
+  line <- function(y, ok) rep(if (any(ok)) mean(y[ok]) else 0, length(y))
+  up <- ruska:::apply_profile(D, best, det, line)
+  # centred over the determined season-years; the undetermined one on the line, clusters at the landscape
+  expect_equal(up$D[1, , 1], c(2, 6, 0, -2, -6, 0))
+  expect_equal(up$line[, 1], rep(0, 6))
+  expect_equal(up$D[2, det[, 1], 1], up$D[1, det[, 1], 1] + 2)
+  expect_equal(up$D[, 3, 1], rep(0, 3))
+  expect_equal(up$D[, , 2], matrix(0, 3, 6))
 })
