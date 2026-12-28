@@ -95,7 +95,8 @@ each observation's own near-infrared and cos i (runs before 2026-12-23).}
 \item{...}{Passed to the estimation: \code{group} ("pixel", default: sensors compared within the same pixel,
 season-year and 20-day window; "cluster": within the same cluster), \code{offset_source} ("auto", default: from
 the shared windows of step 1 where a sensor shares at least \code{min_overlap_years} (3) season-years with
-the others, else from step 2; "trend": always step 2; "overlap": always step 1), \code{bin_days},
+the others, else from step 2; "trend": always step 2; "overlap": always step 1; with fewer shared years
+the level and season terms, too, stay at their priors), \code{bin_days},
 \code{shape_z}, \code{continuity} ("diagnostic", default: an offset that only trend continuity could identify,
 i.e. without enough shared years or pairs, stays at the prior, and the continuity estimate is reported
 as continuity_offset / continuity_z; "update": it moves the offset, as before). In a sampling-replay simulation (Kilpisjarvi calendar, simulated band gains) step 2

@@ -158,13 +158,18 @@ site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", scre
     D <- priors$timing[[tv]]
     det <- priors$determined[[tv]]
     info <- priors$info[[tv]]
-    rel <- sweep(info, c(1, 3), apply(info, c(1, 3), stats::median), "/")
+    # relative to a well-observed year, as cluster_priors(min_info = ) judges whether a phase is determined
+    rel <- sweep(info, c(1, 3), apply(info, c(1, 3), function(x) if (any(x > 0)) stats::quantile(x[x > 0], 0.75) else NA), "/")
     years$spring_shift <- round(D[1, , 1], 1)
     years$autumn_shift <- round(D[1, , 2], 1)
     years$spring_info <- round(rel[1, , 1], 2)
     years$autumn_info <- round(rel[1, , 2], 2)
     years$spring_determined <- det[1, , 1]
     years$autumn_determined <- det[1, , 2]
+    if (!is.null(priors$shift_se)) {
+      years$spring_shift_se <- round(priors$shift_se[, 1], 1)
+      years$autumn_shift_se <- round(priors$shift_se[, 2], 1)
+    }
     if (dim(D)[3] >= 4) {
       years$spring_rate <- round(D[1, , 3], 3)
       years$autumn_rate <- round(D[1, , 4], 3)
@@ -210,7 +215,10 @@ site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", scre
     und <- c(if (any(!det[1, , 1])) paste("spring", yrs[!det[1, , 1]]),
              if (any(!det[1, , 2])) paste("autumn", yrs[!det[1, , 2]]))
     if (length(und)) {
-      add_warn("Undetermined phases (too little data; no shift is estimated): ", paste(und, collapse = ", "))
+      add_warn("Undetermined phases (too little data",
+               if (!is.null(priors$shift_limit)) paste0(", or a shift known to worse than ", round(priors$shift_limit[1]),
+                                                        " days in spring or ", round(priors$shift_limit[2]), " in autumn"),
+               "; no shift is estimated): ", paste(und, collapse = ", "))
     }
     big <- which(abs(D[1, , 1:2]) > 20 & det[1, , 1:2], arr.ind = TRUE)
     if (length(big)) {

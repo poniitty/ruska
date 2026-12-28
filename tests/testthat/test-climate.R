@@ -94,8 +94,11 @@ test_that("climate_response() and recovery() run on a synthetic site with kinos 
   expect_lt(md(e$rec_1_2), md(e$rec_9_11))
   expect_gt(md(e$rec_9_11), 0.4)
   expect_lt(md(e$completeness), 1)
+  expect_true(all(e$rec_noise >= 0 & e$rec_noise <= 1))
+  expect_lt(md(e$rec_noise), 0.3)
   expect_true(file.exists(ruska_file(cube, "recovery_ndvi.tif")))
-  # drops judged with neighbours only (scan-line gaps) have no own position in the drop year: skipped, no error
+  # drops judged with neighbours only (scan-line gaps) have no own position in the drop year: no error, and the
+  # low point is a later year of the event (or the event is skipped)
   yf <- ruska_file(cube, "relchange_ndvi_years.tif")
   ry <- terra::rast(yf); vals <- terra::values(ry)
   vals[ev[1:5], c("2008_rel", "2008_anom")] <- NA
@@ -103,6 +106,7 @@ test_that("climate_response() and recovery() run on a synthetic site with kinos 
   terra::writeRaster(terra::rast(ry, vals = vals), tmp)
   file.copy(tmp, yf, overwrite = TRUE)
   rec2 <- suppressMessages(recovery(cube))
-  expect_false(any(rec2$cell %in% ev[1:5] & rec2$event_start == 2008))
+  gap <- rec2[rec2$cell %in% ev[1:5] & rec2$event_start == 2008, ]
+  expect_true(all(gap$trough_year > 2008 & gap$resistance > 0))
   expect_gt(nrow(rec2), 10)
 })

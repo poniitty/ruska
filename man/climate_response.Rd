@@ -108,6 +108,9 @@ sensitive ones; raw z-values are kept.
 (sensitivity x the trend of each climate variable) and an unexplained part (the trend term).
 "Unexplained" means not explained by the year-to-year climate sensitivity: grazing, people, disturbance,
 but also slow vegetation change that lags climate by decades, and any error of the sensor correction.
+It is therefore not the same as "non-climatic": errors in the climate variables (melt-out dates,
+reanalysis weather) also pull the sensitivities, and with them the climate-expected part, towards
+zero, and the sensitivity to a warm year need not equal the response to decades of warming.
 \item \strong{Stability.} Per pixel the standard deviation of the climate-driven part, the residual standard
 deviation beyond measurement error (erratic variation), the climate share of the year-to-year variance
 and the lag-1 autocorrelation of the residuals (slow return to the typical state).

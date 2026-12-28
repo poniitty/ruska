@@ -1,11 +1,12 @@
 # ==========================================================================
-# Full run of one study area with snowman + ruska, every step timed.
+# Full run of one study area with snowman, kinos (optional) and ruska, every step timed.
 # Run in an RStudio Server session on Roihu, one site per fresh session
 # (Session > Restart R between sites).
 #
 # Once before the first run (and after each update: the worker processes
 # load the installed ruska, so reinstall before running):
 # remotes::install_github("poniitty/snowman")   # download, geolocation, classification
+# remotes::install_github("poniitty/kinos")     # daily snow (optional; also install.packages("lightgbm"))
 # remotes::install_github("poniitty/ruska")
 # install.packages("mgcv")                       # only for greening_drivers()
 #
@@ -31,7 +32,7 @@ polys <- st_read("/projappl/project_2003061/project_2003061/repos/global_snow_tr
 
 site       <- "rastigaisa"
 base_dir   <- "/scratch/project_2018604/snowman"      # <base_dir>/<site>/ (snowman), <base_dir>/<site>/ruska/ (ruska)
-cores      <- future::availableCores()               # the cores of this session, not of the node
+cores      <- parallelly::availableCores()               # the cores of this session, not of the node
 memmax     <- 3                                      # GB per worker; ruska lowers it to fit the job's memory
 n_clusters <- 8
 n_draws    <- 10                                     # posterior draws in fit_pixels(): SEs of the yearly metrics,
@@ -39,7 +40,10 @@ n_draws    <- 10                                     # posterior draws in fit_pi
                                                      # fit_pixels' time (the trends have their own draws)
 
 run_snowman   <- FALSE  # TRUE: download, geolocate and classify (steps already logged as done are skipped)
-run_snow_vars <- FALSE  # TRUE: snowman's snow variables (snow-cover days etc.; a predictor in greening_drivers())
+run_snow_vars <- FALSE  # TRUE: snowman's snow variables (needed once by kinos; a predictor in greening_drivers())
+run_kinos_too <- FALSE  # TRUE: kinos between snowman and ruska: daily snow since 1950, its trends and drivers. ruska
+                        # uses its weather and snow maps (climate_response(), greening_drivers()). Needs the
+                        # Copernicus token described in kinos' README
 run_tuning    <- FALSE  # tune_smoothing(): ~20 min per site on one core
 run_y99       <- TRUE   # sensitivity: trends over 1999-2026 on 3000 sampled pixels (TM-era check)
 run_eras      <- TRUE   # trends within each sensor era (TM, ETM+, OLI): independent of the sensor correction;
@@ -115,6 +119,9 @@ if (run_snowman) {
     aoi = aoi, site_name = site, aoi_size = 5, start_date = "1984-01-01", end_date = "2026-12-31",
     months = 1:12, sats = c("LT04", "LT05", "LE07", "LC08", "LC09"), minclouds = 90,
     base_landsat_dir = base_dir, workers = cores, process_workers = cores); NULL })
+  # images downloaded before 2026-12-24 where the area covers two WRS rows of a path hold averaged quality
+  # flags: they are downloaded again (new downloads: nothing to do)
+  timed("snowman: quality flags", repair_landsat_qa(site, base_dir, workers = cores))
   image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)
   timed("snowman: static predictors", {
     calc_static_predictors(image_df, site_name = site, base_landsat_dir = base_dir); NULL })
@@ -129,6 +136,14 @@ if (run_snow_vars) {
   image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)
   timed("snowman: snow variables", { calc_snow_variables(image_df, site_name = site, base_landsat_dir = base_dir,
                                                          workers = cores); NULL })
+}
+
+if (run_kinos_too) {
+  # called with kinos:: because the two packages share some function names (find_treeline(), screen_predictors(),
+  # collect_summaries()); finished steps are skipped on a rerun
+  timed("kinos: run_kinos", {
+    kl <- kinos::kinos_landscape(site, snowman_dir = base_dir, aoi = aoi)
+    kinos::run_kinos(kl, summary_map = TRUE); NULL })
 }
 
 # ---- 1. cube, screening, clusters -------------------------------------------------------------------
@@ -193,8 +208,9 @@ timed("ruska: sen_trends", { sen_trends(cube()); NULL })
 # relative_change() peaked at ~9.6 GB at Rastigaisa (1500 scenes): fewer workers if memory is tight
 timed("ruska: relative_change", { relative_change(cube(), workers = cores, memmax = memmax); NULL })
 timed("ruska: relchange_diagnostics", relchange_diagnostics(cube()))
-# Annual maps of significant NDVI drops: relative to each pixel's own path and the landscape (z < -3,
-# >= 0.03 NDVI); pixels with too few observations (Landsat 7 scan-line gaps) judged with their neighbours.
+# Annual maps of significant NDVI drops: relative to the landscape and to each pixel's own level in the years
+# before (z < -3, >= 0.03 NDVI), so that lasting drops are found as well as passing ones; pixels with too few
+# observations (Landsat 7 scan-line gaps) judged with their neighbours.
 # results/drops_relchange_ndvi.tif (+ _basis.tif), summary/drop_area_relchange_ndvi.csv, figures.
 timed("ruska: annual_drops", annual_drops(cube()))
 if (n_draws > 0) {
@@ -237,7 +253,7 @@ if (run_analyses) {
     greening_drivers(cube(), "typical", vars = "ndvi", extra = extra_predictors)$fit })
 }
 
-# ---- 5b. climate responses and recovery (needs kinos' weather and snow maps of the site) -------------
+# ---- 5b. recovery, and climate responses (these need kinos' weather and snow maps of the site) --------
 # kinos must have run for the same site (<base>/<site>/kinos/weather/ and results/maps/sdd_annual.tif).
 # climate_response(): per response (green-up and senescence timing, peak and season-mean NDVI) the
 # landscape's climate model chosen by blocked cross-validation (+ permutation test), every pixel's
@@ -245,11 +261,9 @@ if (run_analyses) {
 # parts, and stability (climate share, residual SD, residual autocorrelation). results/climate_ndvi.tif,
 # summary/climate_*.csv. recovery(): resistance and recovered shares after each significant drop
 # (annual_drops() above), results/recovery_ndvi.tif / .csv.gz, summary/recovery_ndvi.csv.
+timed("ruska: recovery", recovery(cube()))
 kinos_ok <- file.exists(file.path(base_dir, site, "kinos", "weather", "daily.csv.gz"))
-if (kinos_ok && n_draws > 0) {
-  timed("ruska: climate_response", climate_response(cube())$landscape)
-  timed("ruska: recovery", recovery(cube()))
-}
+if (kinos_ok && n_draws > 0) timed("ruska: climate_response", climate_response(cube())$landscape)
 
 # ---- 6. report and summary --------------------------------------------------------------------------
 # site_report(): per-year table, warnings, figures, and summary/ (site.csv / site.json, years, clusters,

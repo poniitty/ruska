@@ -14,7 +14,9 @@ collect_summaries(paths, tables = NULL)
 as \code{"diagnostics/trend_eras_ndvi"}); default all.}
 }
 \value{
-A named list of data frames, one per table, each with a \code{site} column.
+A named list of data frames, one per table, each with a \code{site} column; \code{quality_flags} holds the
+checks of \code{\link[=report_results]{report_results()}} (status ok, check, fail or info per site and check), with which sites can be
+left out or weighted by rule.
 }
 \description{
 Reads the CSV tables of the \verb{summary/} folders of many sites (written by \code{\link[=site_report]{site_report()}},

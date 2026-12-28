@@ -211,7 +211,7 @@ static_curves <- function(st, cell, vars, step) {
     cf <- bv[, paste0(v, sprintf("_c%02d", seq_len(k))), drop = FALSE]
     if (!all(is.finite(cf))) next
     tv <- as.vector(predict_baseline(cf, doy))
-    mf <- file.path(st$cube$dir, paste0("metrics_", v, ".tif"))
+    mf <- ruska_file(st$cube, paste0("metrics_", v, ".tif"))
     mv <- if (file.exists(mf)) unlist(terra::extract(terra::rast(mf), cell)) else NULL
     for (y in axis$years) {
       off <- if (!is.null(mv)) mv[paste0(y, "_mean")] - mv["typical_mean"] else 0

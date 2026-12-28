@@ -182,7 +182,8 @@ From the trend curves the function derives the trends (per decade) of the season
 amplitude (peak minus the window minimum), the peak day, the half-way days of green-up and senescence
 and the season length between them, as differences between the curves 1 decade apart around the
 reference year. Standard errors come from posterior draws of the pixel coefficients, of the cluster
-trends removed from the priors (their year scatter), of the landscape trend (prior mean, in proportion to
+trends removed from the priors (their year scatter, widened for the lag-1 autocorrelation of the yearly
+values: green and brown years come in runs), of the landscape trend (prior mean, in proportion to
 the prior's share of the posterior) and of the sensor offsets.
 
 Multi-sensor cubes are harmonised with the sensor offsets of \code{\link[=sensor_offsets]{sensor_offsets()}} (sensors.rds, made by

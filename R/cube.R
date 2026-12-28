@@ -390,7 +390,7 @@ capped_distance <- function(m, max_buffer) {
 #   block per worker, and a threaded BLAS in every worker oversubscribes the cores (Roihu: 8 workers x 8
 #   OpenMP threads on 8 cores, about 4x slower). The thread counts are fixed when a library loads, so they
 #   must be set in the worker's environment at start-up; the parent session's setting is left as it was.
-# - `workers` is capped at the cores this job may use (future::availableCores(): Slurm, cgroups,
+# - `workers` is capped at the cores this job may use (parallelly::availableCores(): Slurm, cgroups,
 #   mc.cores), so asking for more than the allocation does not oversubscribe either.
 # - A plan the user set beforehand is kept; its workers are checked once and a message suggests the fix
 #   if they run threaded.
@@ -491,7 +491,7 @@ set_workers <- function(workers) {
   }
   cpus <- job_cpus()
   # availableCores() follows this session's affinity among others, which may be narrower than the job
-  cores <- tryCatch(as.integer(future::availableCores()), error = function(e) NA_integer_)
+  cores <- tryCatch(as.integer(parallelly::availableCores()), error = function(e) NA_integer_)
   if (length(cpus) && (is.na(cores) || length(cpus) > cores)) cores <- length(cpus)
   if (!is.na(cores) && workers > cores) {
     message(sprintf("  %d workers requested but %d cores available: using %d", workers, cores, cores))

@@ -25,7 +25,7 @@ landsat_band_map <- list(
 )
 landsat_cube_bands <- c("B02", "B03", "B04", "B08", "B11", "B12")
 # Version of the QA_PIXEL / QA_RADSAT translation; Landsat cubes of other versions are rebuilt
-landsat_qa_version <- 2L
+landsat_qa_version <- 3L
 
 # Collection 2 Level-2 surface reflectance scaling
 landsat_sr_scale <- 2.75e-05
@@ -92,23 +92,49 @@ read_landsat_scene_table <- function(site_name, base_dir) {
   st
 }
 
+# Internal: QA_PIXEL values that Collection 2 cannot contain. The flags follow the confidence fields
+# exactly: cloud, cloud shadow, snow and cirrus are set where, and only where, their confidence is high
+# (3); the cloud confidence is never 0, those of shadow and snow are 1 or 3 and that of cirrus is not 2;
+# fill is 1 and nothing else. An average of two different values breaks these rules: snowman averaged
+# all layers, the bit field included, where an area covers two WRS rows of a path (until 2026-12-24), so
+# older downloads hold such values where the two rows' masks differ or only one row has data (Kilpisjarvi
+# path 196: 14 % of the OLI pixels, read as fill, snow or water). snowman::repair_landsat_qa() downloads
+# them again; until then their mask is unknown.
+landsat_qa_invalid <- function(qa) {
+  q <- as.integer(qa)
+  bit <- function(b) bitwAnd(q, bitwShiftL(1L, b)) > 0
+  conf <- function(b) bitwAnd(bitwShiftR(q, b), 3L)
+  cloud <- conf(8)
+  shadow <- conf(10)
+  snow <- conf(12)
+  cirrus <- conf(14)
+  # (the USGS tables list Landsat 8 / 9 "medium-confidence cloud with shadow", 24088, with the cloud flag set)
+  flag <- bit(3) & !(cloud == 2L & bit(4))
+  !is.na(q) & q != 1L & (bit(0) | cloud == 0L | !(shadow %in% c(1L, 3L)) | !(snow %in% c(1L, 3L)) |
+    cirrus == 2L | flag != (cloud == 3L) | bit(4) != (shadow == 3L) | bit(5) != (snow == 3L) |
+    bit(2) != (cirrus == 3L))
+}
+
 # Internal: Sen2Cor-like scene classes from Landsat Collection 2 QA_PIXEL (and QA_RADSAT): 0 fill
-# (also dropped / terrain-occluded pixels), 1 saturated (clear pixels only), 9 / 8 cloud (high / lower confidence), 3 cloud shadow, 10 cirrus, 11 snow, 6 water,
-# 2 dilated cloud (the buffer around clouds: uncertain, judged by the screening, as Sentinel-2
-# observations near clouds), 4 clear, 7 none of these. Precedence in that order.
+# (also dropped / terrain-occluded pixels), 1 saturated (clear pixels only), 9 cloud (high confidence), 3 cloud
+# shadow, 10 cirrus, 11 snow, 6 water, 2 uncertain, judged by the screening as Sentinel-2 observations
+# near clouds: dilated cloud (the buffer around clouds), medium cloud confidence (no cloud flag; 2 % of the
+# summer pixels at Kilpisjarvi, a quarter of them cloud by snowman for TM / ETM+) and impossible values
+# (landsat_qa_invalid()); 4 clear, 7 none of these. Precedence in that order.
 landsat_scl <- function(qa, radsat = NULL) {
   bit <- function(b) !is.na(qa) & bitwAnd(as.integer(qa), bitwShiftL(1L, b)) > 0
   conf <- function(b) ifelse(is.na(qa), 0L, bitwAnd(bitwShiftR(as.integer(qa), b), 3L))
   scl <- rep(7L, length(qa))
   scl[bit(6)] <- 4L
-  scl[bit(1)] <- 2L
+  scl[bit(1) | conf(8) == 2L] <- 2L
   scl[bit(7)] <- 6L
   scl[bit(5)] <- 11L
   scl[bit(2)] <- 10L
   scl[bit(4)] <- 3L
-  cl <- bit(3)
-  scl[cl] <- ifelse(conf(8)[cl] == 3L, 9L, 8L)
-  fill <- is.na(qa) | bit(0)
+  scl[bit(3)] <- 9L
+  invalid <- landsat_qa_invalid(qa)
+  scl[invalid] <- 2L
+  fill <- is.na(qa) | (bit(0) & !invalid)
   if (!is.null(radsat)) {
     rs <- ifelse(is.na(radsat), 0L, as.integer(radsat))
     # bits 0-6: band saturation (marks only otherwise clear pixels: bright snow and cloud saturate
@@ -183,19 +209,18 @@ image_bands <- function(lnames, platform, satid) {
   c(names(map)[map %in% lnames], if ("QA_PIXEL" %in% lnames) "SCL")
 }
 
-# Internal: Landsat Collection 2 QA_PIXEL values from Sen2Cor-like scene classes (the inverse of
-# landsat_scl(), for synthetic sites)
+# Internal: Landsat Collection 2 QA_PIXEL values (as Landsat 8 / 9 has them) from Sen2Cor-like scene classes
+# (the inverse of landsat_scl(), for synthetic sites; cloud class 8 becomes cloud 9, as Collection 2 sets its
+# cloud flag at high confidence only)
 landsat_qa_from_scl <- function(scl) {
-  b <- function(i) bitwShiftL(1L, i)
-  qa <- rep(b(6), length(scl))                                  # clear
-  qa[scl %in% 6L] <- b(6) + b(7)                                 # water
-  qa[scl %in% 2L] <- b(1)                                        # dilated cloud (uncertain)
-  qa[scl %in% 3L] <- b(4)                                        # cloud shadow
-  qa[scl %in% 10L] <- b(2)                                       # cirrus
-  qa[scl %in% 11L] <- b(5)                                       # snow
-  qa[scl %in% 8L] <- b(3) + bitwShiftL(2L, 8)                    # cloud, medium confidence
-  qa[scl %in% 9L] <- b(3) + bitwShiftL(3L, 8)                    # cloud, high confidence
-  qa[is.na(scl) | scl %in% 0L] <- b(0)                           # fill
+  qa <- rep(21824L, length(scl))                                 # clear
+  qa[scl %in% 6L] <- 21952L                                      # water
+  qa[scl %in% 2L] <- 21826L                                      # dilated cloud (uncertain)
+  qa[scl %in% 3L] <- 23888L                                      # cloud shadow
+  qa[scl %in% 10L] <- 54596L                                     # cirrus
+  qa[scl %in% 11L] <- 30048L                                     # snow
+  qa[scl %in% c(8L, 9L)] <- 22280L                               # cloud
+  qa[is.na(scl) | scl %in% 0L] <- 1L                             # fill
   qa
 }
 

@@ -126,6 +126,9 @@ write_readmes <- function(cube) {
     "support.tif              kept observations per pixel and season-year (read with every anomaly)",
     "drops.tif, events.tif    abrupt drops (defoliation, frost) and NDMI steps (fire, harvest)",
     "drops_<source>_<index>.tif  annual_drops(): per season-year the significant drop (index units), 0 none",
+    "recovery_<index>.tif     recovery(): size, resistance and recovery of the drop events",
+    "event_trends_<index>.tif event_trends(): trend = background + effect of the drop events",
+    "climate_<variable>.tif   climate_response(): sensitivities, climate-expected and unexplained trends",
     "trend_<index>.tif        trends per decade with SEs, typical values at the reference year [Landsat]",
     "trends.rds               settings, prior widths, cluster trends, landscape trend table",
     "relchange_<index>.tif    relative change within the landscape: periods, changes, breaks, episodes",
@@ -153,6 +156,7 @@ write_readmes <- function(cube) {
     "treeline.csv             the elevational treeline; treeline_profile_* / treeline_tests_*: greening across it",
     "drivers/                 greening_drivers(): model fit, variable importance and response shapes",
     "drop_area_<source>_<index>.csv  annual_drops(): area and share of significant drops per season-year",
+    "recovery_*.csv, event_trends_*.csv, climate_*.csv  recovery, events' part in the trends, weather sensitivity",
     "diagnostics/             trend, aspect, relative-change and MODIS diagnostics, convergence, haze",
     "figures/                 report plots",
     "provenance/              scene tables, screening, clusters, priors and sensor corrections as used",
@@ -251,7 +255,9 @@ organise_outputs <- function(cube, dry_run = TRUE) {
 #'   `Sys.glob(file.path(base_dir, "*", "ruska", "summary"))`).
 #' @param tables Names of the tables to read (e.g. `c("site", "landscape_trends")`; tables in subfolders
 #'   as `"diagnostics/trend_eras_ndvi"`); default all.
-#' @return A named list of data frames, one per table, each with a `site` column.
+#' @return A named list of data frames, one per table, each with a `site` column; `quality_flags` holds the
+#'   checks of [report_results()] (status ok, check, fail or info per site and check), with which sites can be
+#'   left out or weighted by rule.
 #' @examples
 #' \dontrun{
 #' s <- collect_summaries(Sys.glob("/scratch/project/LS/*/ruska/summary"), c("site", "landscape_trends"))
@@ -288,6 +294,11 @@ collect_summaries <- function(paths, tables = NULL) {
     rbind_fill(parts[!vapply(parts, is.null, logical(1))])
   })
   names(out) <- names_all
+  # the quality flags of report_results(), in <site>/report/ (outside the ruska folder)
+  qf <- file.path(dirname(dirname(sdirs)), "report", "quality_flags.csv")
+  qf <- qf[file.exists(qf)]
+  if (length(qf) && (is.null(tables) || "quality_flags" %in% tables))
+    out$quality_flags <- rbind_fill(lapply(qf, utils::read.csv, stringsAsFactors = FALSE))
   out
 }
 

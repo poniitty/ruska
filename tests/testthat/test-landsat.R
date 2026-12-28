@@ -4,14 +4,30 @@ ls_truth <- suppressMessages(simulate_landsat_site(ls_base, nrow = 12, ncol = 14
 ls_cube <- suppressMessages(build_cube("synthetic_ls", ls_base))
 
 test_that("QA_PIXEL is translated into scene classes and back", {
-  scl <- c(0L, 2L, 3L, 4L, 6L, 8L, 9L, 10L, 11L)
+  scl <- c(0L, 2L, 3L, 4L, 6L, 9L, 10L, 11L)
   expect_equal(landsat_scl(landsat_qa_from_scl(scl)), scl)
+  expect_equal(landsat_scl(landsat_qa_from_scl(8L)), 9L)   # Collection 2 flags high-confidence cloud only
+  expect_false(any(landsat_qa_invalid(landsat_qa_from_scl(scl))))
   # real Collection 2 values: 21824 clear land, 21952 clear water, 22280 high-confidence cloud,
   # 23888 cloud shadow, 30048 snow, 1 fill
   expect_equal(landsat_scl(c(21824, 21952, 22280, 23888, 30048, 1)), c(4L, 6L, 9L, 3L, 11L, 0L))
   expect_equal(landsat_scl(21824, radsat = 2), 1L)
   expect_equal(landsat_scl(30048, radsat = 2), 11L)        # saturated snow stays snow
   expect_equal(landsat_scl(21824, radsat = 512), 0L)       # dropped pixel
+  expect_equal(landsat_scl(c(22080, 5696)), c(2L, 2L))     # medium cloud confidence: uncertain
+})
+
+test_that("averaged QA_PIXEL values are recognised and left to the screening", {
+  # real values of Landsat 8 / 9 and of Landsat 4-7: clear, water, snow, shadow, cloud, dilated cloud, cirrus, fill
+  real <- c(1, 21824, 21826, 21952, 22080, 22280, 23888, 24088, 24344, 30048, 54596, 55052,
+            5440, 5442, 5504, 5696, 5896, 7440, 7568, 7696, 7960, 13600, 13664)
+  expect_false(any(landsat_qa_invalid(c(real, NA))))
+  # one WRS row with data and one without (fill 1), averaged and rounded down or up
+  for (q in setdiff(real, 1)) expect_true(all(landsat_qa_invalid(c(floor((q + 1) / 2), ceiling((q + 1) / 2)))))
+  # the two rows' masks differ: clear with cloud, shadow or snow
+  expect_true(all(landsat_qa_invalid((21824 + c(22280, 23888, 30048)) / 2)))
+  expect_true(all(landsat_qa_invalid((5440 + c(5896, 7440, 13600)) / 2)))
+  expect_equal(landsat_scl(c((21824 + 1) %/% 2, (21824 + 22280) / 2)), c(2L, 2L))
 })
 
 test_that("Landsat file names are parsed", {
@@ -92,6 +108,34 @@ test_that("sensor_offsets() recovers a simulated sensor bias and none where ther
   expect_s3_class(rb, "ruska_sensor_check")
   expect_true(all(c("empirical_sd", "ratio") %in% names(rb$split)))
   expect_true(all(c("early", "middle", "late") %in% rb$season$third))
+})
+
+test_that("a sensor's level and season terms need three shared years, as its offset does", {
+  set.seed(1)
+  site <- function(etm_years, slope) {
+    sc <- rbind(expand.grid(sensor = "OLI", year = 2013:2018, s = c(150, 170, 190, 210), stringsAsFactors = FALSE),
+                expand.grid(sensor = "ETM", year = etm_years, s = c(152, 172, 192, 212), stringsAsFactors = FALSE))
+    sc$scene <- seq_len(nrow(sc))
+    sc$err <- stats::rnorm(nrow(sc), 0, 0.01)
+    level <- stats::runif(80, 0.2, 0.8)
+    d <- merge(sc, data.frame(cell = 1:80, level = level, cluster = 1 + (level > 0.5)))
+    d$lev <- d$level - 0.5
+    d$ndvi <- d$err + (d$sensor == "ETM") * (-0.03 + slope * d$lev) + stats::rnorm(nrow(d), 0, 0.02)
+    d[c("sec", "dsun", "dcosi", "ddark")] <- 0
+    list(d = d, vars = "ndvi", x_site = 0, terrain = FALSE, illumination = FALSE, window = c(140, 220), s_scene = sc$s)
+  }
+  p <- sensor_priors(source = "literature")
+  one <- ruska:::sensor_estimate(site(2018, -0.3), priors = p)$coef
+  expect_equal(one$shared_years, 1)
+  expect_equal(c(one$slope, one$curv, one$shape1, one$shape2), rep(0, 4))
+  expect_equal(one$slope_sd, 0.1)
+  many <- ruska:::sensor_estimate(site(2013:2018, -0.3), priors = p)$coef
+  expect_equal(many$shared_years, 6)
+  expect_lt(many$slope, -0.2)
+  # a narrow prior of the season shape (the global one) is used also without local evidence
+  p$shape2 <- -0.011
+  p$shape2_sd <- 0.01
+  expect_equal(ruska:::sensor_estimate(site(2018, 0), priors = p)$coef$shape2, -0.011)
 })
 
 test_that("the global sensor prior gives site-specific means and widths", {

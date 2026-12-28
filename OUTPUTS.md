@@ -340,8 +340,8 @@ season-years with at least 3 kept observations count, and at least 10 such years
 | Layer | Meaning |
 |---|---|
 | `<metric>_sen` | Theil-Sen slope per decade |
-| `<metric>_sen_lo`, `<metric>_sen_hi` | 95 % interval of the slope |
-| `<metric>_mk_z` | Mann-Kendall z |
+| `<metric>_sen_lo`, `<metric>_sen_hi` | 95 % interval of the slope, widened for the autocorrelation of the yearly values (one value per metric and site) |
+| `<metric>_mk_z` | Mann-Kendall z, reduced for the same |
 | `<metric>_n_years` | Years used |
 
 `sen_melt.tif` holds the same for the melt-out day (`melt_*`), in days per decade.
@@ -407,7 +407,7 @@ large steps per year.
 
 Written by `annual_drops()`. One layer per season-year (named by the year):
 
-- the significant drop in index units (negative), where the pixel-year is below -3 SE and at least 0.03
+- the significant drop in index units (negative), where the pixel-year is more than 3 SE and at least 0.03
   index units below expectation;
 - 0 = tested, no drop;
 - NA = not tested.
@@ -416,18 +416,26 @@ Written by `annual_drops()`. One layer per season-year (named by the year):
 
 | Source | Compared with | Captures |
 |---|---|---|
-| `relchange` (main) | the pixel's own smooth path, landscape-wide year effects removed | Local, transient browning: outbreaks, disturbance. A drop shared by the whole landscape does not count |
+| `relchange` (main) | the pixel's own level in the years before, landscape-wide year effects removed | Local browning: outbreaks, disturbance, whether it passes or lasts. Slow change does not count, nor a drop shared by the whole landscape |
 | `anomaly` | the pixel's typical value, in its own SEs | Absolute low years, incl. landscape-wide dry years and the low early end of a greening trend |
 | `abrupt` | `drops.tif` | Within-season drops only (rare with Landsat) |
+
+In `relchange`, a pixel that stays down keeps its drop (measured from the level before the event) in the
+following years, until it is back or, after 5 such years, the low level counts as its new level. So a year's
+area holds the damage of that year and what is left of earlier damage; `n_new` / `area_new_ha` count only the
+pixels whose event started in that year. The first three observed years of a pixel cannot be judged.
+(Files made before 2026-12-24 compared each year with the smooth path through all years, which follows a
+drop that lasts: they hold only drops that were soon regained.)
 
 `drops_<source>_<index>_basis.tif` says how each pixel-year was judged: 0 own observations; 1 own
 observations below `min_obs`, pooled with the well-observed neighbours of the same cluster (e.g. Landsat
 7 scan-line gaps); 2 neighbours only.
 
 `summary/drop_area_<source>_<index>.csv`: per season-year `n_tested`, `n_drop`, `share` (of tested),
-`area_ha`, `tested_ha`, `area_ha_pooled` (part of the area from pooled pixels), `n_pooled`,
-`median_drop`, `p10_drop` (index units), `median_z`. Figures: `summary/figures/drop_area_*.png`,
-`drop_maps_*.png`.
+`area_ha`, `tested_ha`, `area_ha_pooled` (part of the area from pooled pixels), `n_pooled`, `n_new`,
+`area_new_ha` (events that started in that year), `n_rise`, `share_rise` (pixels as far above their level by
+the same rule: about the rate of false alarms, so compare `share` with it), `median_drop`, `p10_drop` (index
+units), `median_z`. Figures: `summary/figures/drop_area_*.png`, `drop_maps_*.png`.
 
 ### 6.2b Trends with and without the events: `event_trends_<index>.tif`, `summary/event_trends_<index>.csv`
 
@@ -435,7 +443,9 @@ observations below `min_obs`, pooled with the well-observed neighbours of the sa
 weight per season-year), split into a background trend and the events' effect. Event years are the drop
 years of `drops_<source>_<index>.tif` (default relchange: local events; with source "anomaly" also
 landscape-wide ones; the file name does not say which, the CSV's `source` column does) and the following
-years until 75 % of the drop is regained (at most 5). Background = the pixel's own line over the other
+years until 75 % of the drop is regained (at most 5 years from the event's first year). An event that is not
+regained by then is a lasting one: the later years count again, on a level of their own, and the step
+belongs to the event's effect. Background = the pixel's own line over the other
 years relative to its cluster's year values, plus the cluster's slope. Vegetated pixels only (`class.tif`
 2-4); static, masked and pixels with fewer than 8 usable years are NA.
 
@@ -446,11 +456,12 @@ years relative to its cluster's year values, plus the cluster's slope. Vegetated
 | `event_effect`, `event_effect_se` | `trend_all - trend_background`; negative: the events pulled the trend down |
 | `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; drop + recovery years replaced |
 | `first_event` | Season-year of the first drop |
+| `n_lasting` | Events whose drop was not regained (each with a step in the background fit) |
 
 CSV rows: `landscape` (from the mean series of all fitted pixels, a pixel's missing years taken from its own
 line; SEs from the series' year-to-year scatter), `pixels`
 (means of the pixel values) and per `cluster`; columns `trend_all`, `trend_background`, `event_effect`,
-`event_share` (effect / trend), `share_px_with_events`, `share_px_effect_sig` (|effect| > 2 SE),
+`event_share` (effect / trend), `share_px_with_events`, `share_px_lasting`, `share_px_effect_sig` (|effect| > 2 SE),
 `period_start` / `period_end`, `source`. Synthetic check: the effect is found where planted but about 20 %
 too small (events missed by the drop maps and events at the end of the period, where the background is
 extrapolated).
@@ -458,15 +469,16 @@ extrapolated).
 ### 6.3 Recovery: `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`
 
 Written by `recovery()`, from the relative positions (`_rel + _anom`) of pixels with a relchange drop.
-Consecutive drop years form one event.
+Drop years without a tested normal year between them form one event.
 
 | Variable | Unit | Meaning |
 |---|---|---|
 | `event_start`, `event_end`, `trough_year` | season-year | The event and its lowest year |
 | `pre` | index | Mean relative position over the 5 years before the event (>= 2 with data) |
-| `resistance` | index | Drop: pre minus the trough (larger = less resistant) |
+| `resistance` | index | Drop: pre minus the trough, the lowest of the event's first three years (larger = less resistant) |
 | `resistance_rel` | fraction | Drop relative to the pixel's typical seasonal amplitude |
 | `rec_1_2`, `rec_4_6`, `rec_9_11`, `rec_14_16` | fraction | **Model-free recovered share**: mean position 1-2, 4-6, 9-11, 14-16 years after the trough relative to the drop (0 = still at the trough, 1 = back at the pre-event position, > 1 overshoot); NA beyond the record |
+| `rec_noise` | fraction | Recovered share that noise alone gives a pixel that did not recover at all (the trough is a low noisy year that passed a test): read `rec_*` against it; about 0.1 |
 | `tau` | years | Time scale of an exponential recovery curve (small = fast) |
 | `completeness` | fraction | Asymptote of the curve relative to the drop (< 1 = a new, lower state) |
 | `recovered_5` | fraction | Share of the drop regained 5 years after the trough (from the curve) |
@@ -588,7 +600,7 @@ Per response `<r>` and each feature `<f>` of the selected model:
 | `<r>_<f>_std` | Effect of a one-standard-deviation year of that feature |
 | `<r>_trend_obs` | Observed trend of the response, per decade |
 | `<r>_trend_climate` | Climate-expected part: sensitivity x the trend of each feature |
-| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error) |
+| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error, and the part of the climate signal lost through errors in the weather and melt-out data): not the same as non-climatic |
 | `<r>_climate_sd` | SD of the climate-driven part of the yearly values |
 | `<r>_resid_sd` | Residual SD beyond measurement error (erratic variation) |
 | `<r>_climate_share` | Climate share of the year-to-year variance |
@@ -781,8 +793,9 @@ One row per season-year (landscape medians over a pixel sample):
 |---|---|
 | `scenes`, `scenes_used`, `scenes_in_window`, `whole_scene_flags`, `cloud_fraction` | Data |
 | `spring_shift`, `autumn_shift` | Landscape shifts (days, positive = later) from the cluster priors |
-| `spring_info`, `autumn_info` | Timing information relative to the median year |
-| `spring_determined`, `autumn_determined` | FALSE = too little data: no shift estimated (it takes the landscape's or 0) |
+| `spring_info`, `autumn_info` | Timing information relative to a well-observed year (upper quartile of the years with data); below 0.2 the shift is not determined |
+| `spring_shift_se`, `autumn_shift_se` | Standard error of the landscape's shift (days), from the profile of its objective with the scenes as independent units |
+| `spring_determined`, `autumn_determined` | FALSE = too little data, or a standard error above 7 days (above the spread of the shifts between years where that is larger): no shift estimated (it takes the value of the line through the other years, or 0) |
 | `spring_cluster_sd`, `autumn_cluster_sd` | Spread of the cluster shifts (days) |
 | `level` | Landscape level anomaly of the report index (season-window mean of its level curve) |
 | `support_median`, `support_low` | Median kept observations per pixel; share of pixels below 5 |
@@ -801,7 +814,7 @@ One row per season-year (landscape medians over a pixel sample):
 | Column | Meaning |
 |---|---|
 | `var`, `metric` | Index and metric (as in `trend_<index>.tif`) |
-| `trend` | Mean of the pixel trends, per decade |
+| `trend` | Mean of the pixel trends, per decade. Timing trends have a weak prior (a change of 20 days over the whole record), which matters only where few years are known |
 | `se` | SE including the errors all pixels share (cluster trends, prior mean, sensor offsets) |
 | `se_sensor` | The part of `se` from the sensor offsets alone |
 | `z` | trend / se |
@@ -875,6 +888,7 @@ writes `<site>/report/`:
 | `report.md` | The report in markdown |
 | `report.html` | The same as one self-contained page with the figures embedded (share it alone, print it to PDF from a browser) |
 | `figures/*.png` | Its figures: maps aggregated to about 240 px across, time series, and copies of the figures ruska and kinos made |
+| `quality_flags.csv` | "Quality at a glance" as a table (site, area, check, status `ok` / `check` / `fail` / `info`, value, note): over many sites, `collect_summaries(paths)$quality_flags` |
 
 Sections, in order:
 
@@ -903,7 +917,7 @@ ruska checks are:
 | Scenes rejected by the geometry check | CHECK at >= 15 %, PROBLEM at >= 30 % (`provenance/geometry.csv`) |
 | Landscape timing model converged | CHECK if the cluster priors did not converge (`site.csv`) |
 | Season-years with few observations | CHECK at >= 20 %, PROBLEM at >= 60 % of the years (`years.csv`) |
-| Yearly timing shifts determined | CHECK at >= 25 % undetermined, PROBLEM at >= 50 % (`years.csv`) |
+| Yearly spring shifts determined, Yearly autumn shifts determined | CHECK at >= 25 % undetermined; springs PROBLEM at >= 50 % (`years.csv`). In the far north many autumns are undetermined |
 | Timing trends supported by early years | CHECK if any metric of the index is not `reliable` in `landscape_trends.csv` (fewer than 5 determined early years); notes the first mostly determined spring (`timing_support.csv`) |
 | Sensor offsets | CHECK if an offset comes from the global prior only, or the site's pairs differ from the prior by |z| > 2.5 (`sensor_offsets.csv`) |
 | Harmonisation diagnostics | CHECK if `trend_diagnostics()` raised flags |

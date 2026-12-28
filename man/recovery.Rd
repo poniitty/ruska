@@ -10,6 +10,7 @@ recovery(
   pre_years = 5,
   min_post = 3,
   max_years = 20,
+  z = 3,
   suffix = ""
 )
 }
@@ -24,12 +25,14 @@ recovery(
 
 \item{max_years}{Years after the trough that enter the curve.}
 
+\item{z}{The threshold of the drop test (as in \code{\link[=annual_drops]{annual_drops()}}; for \code{rec_noise}).}
+
 \item{suffix}{Suffix of the relative-change and drop outputs.}
 }
 \value{
 A data frame, one row per pixel-event (cell, x, y, cluster, event_start, event_end, trough_year,
 pre, resistance, resistance_rel, tau, completeness, recovered_5, years_to_80, rec_1_2, rec_4_6,
-rec_9_11, rec_14_16, n_post), written as
+rec_9_11, rec_14_16, rec_noise, n_post), written as
 \verb{results/recovery_<var>.csv.gz}; a raster \verb{results/recovery_<var>.tif} of the largest event per
 pixel; and \verb{summary/recovery_<var>.csv} per event start year and cluster (medians and pixel counts).
 }
@@ -37,13 +40,15 @@ pixel; and \verb{summary/recovery_<var>.csv} per event start year and cluster (m
 For every pixel with a significant drop (\code{\link[=annual_drops]{annual_drops()}}), measures how deep it fell and how it came
 back, from its yearly position within the landscape (\code{\link[=relative_change]{relative_change()}}: yearly value relative to the
 rest of the landscape, so a landscape-wide year cancels and the recovery is not credited to a run of good
-summers). Consecutive drop years form one event (e.g. two years of a moth outbreak); per event:
+summers). Drop years without a tested normal year between them form one event (e.g. two years of a moth
+outbreak, or a deficit that lasts); per event:
 }
 \details{
 \itemize{
 \item \code{pre}: the pixel's mean position over the \code{pre_years} before the event (at least 2 years with data);
-\item \code{resistance}: the drop, pre minus the lowest position in the event (index units; larger = less
-resistant), and \code{resistance_rel}, the drop relative to the pixel's typical seasonal amplitude;
+\item \code{resistance}: the drop, pre minus the lowest position in the first three years of the event (index
+units; larger = less resistant), and \code{resistance_rel}, the drop relative to the pixel's typical
+seasonal amplitude;
 \item a recovery curve after the lowest year, position = trough + A (1 - exp(-k / tau)) for k years later,
 fitted by weighted least squares (tau on a grid of 0.5-50 years, A linear):
 \code{tau} (years; small = fast), \code{completeness} = A / drop (1 = back to the pre-event position, below 1 = a
@@ -54,12 +59,20 @@ years) and \code{years_to_80} (fitted years to regain 80 \%; NA when the fitted 
 the pre-event position; NA where those years lie beyond the record or lack data). They describe a
 fast regrowth with a lasting deficit (e.g. 0.75 already after 1-2 years, still 0.75 after 15) that a
 single exponential curve cannot;
+\item \code{rec_noise}: the recovered share that noise alone would give to a pixel that did not recover at all. The
+lowest of up to three noisy years that passed a drop test is on average too low, and the next years
+come back by that much (about 0.13 for drops of 4 standard errors, 0.1 for drops of 7). Read the
+recovered shares against it;
 \item \code{n_post}: years with data after the trough. Events with fewer than \code{min_post} such years are
 censored: their pre and resistance are kept, the recovery measures are NA.
 }
 
-The yearly position is the smoothed path plus the year's departure from it (\verb{<year>_rel} + \verb{_anom}),
-with its standard error as weight. The curve is a description, not a process model: with Landsat's
+The drops must come from \code{annual_drops(baseline = "before")} (its default), which finds a drop whether
+the pixel recovers or not. With drops from the smooth path (the only kind until 2026-12-24) lasting drops
+are missing, and the recovered shares describe the pixels that recovered fast.
+
+The yearly position is the smoothed path plus the year's departure from it (\verb{<year>_rel} + \verb{_anom}), i.e.
+the year's own value, weighted by its own precision. The curve is a description, not a process model: with Landsat's
 sparse years, \code{tau} is uncertain for slow recoveries; \code{recovered_5} and \code{completeness} are the more
 robust measures.
 }
