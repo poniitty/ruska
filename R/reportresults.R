@@ -82,7 +82,8 @@ report_results <- function(site, out_dir = NULL, file = "report.md", title = NUL
   }
   # the quality section is built last (it uses what the sections found) but comes first
   q <- rr_quality(cx)
-  heads <- rr_headlines(cx)
+  heads <- tryCatch(rr_headlines(cx), error = function(e) {
+    rr_missing(cx, "In short", paste("error:", conditionMessage(e))); character() })
   out <- c(paste("#", title), "",
            paste0("_Site ", name, ". Report made ", format(Sys.time(), "%Y-%m-%d %H:%M"),
                   " from the files of ", paste(c(if (cx$has_kinos) "kinos", if (cx$has_ruska) "ruska"),
@@ -340,6 +341,17 @@ rr_flag <- function(cx, area, check, status, value, note = "") {
   invisible(NULL)
 }
 
+# How far kinos reports the snow measures at this site (results/diagnostics/reliability.csv): 2 all series, 1 only the
+# reconstruction where the images carry it, 0 left out, with kinos' reason. No rows without the table (older kinos).
+rr_snow_reported <- function(cx) {
+  r <- rr_csv(cx, "kinos/results/diagnostics/reliability.csv")
+  if (is.null(r) || !all(c("metric", "model_ok", "season_ok", "reason") %in% names(r)))
+    return(data.frame(metric = character(), reported = integer(), reason = character(), label = character()))
+  data.frame(metric = r$metric, reported = ifelse(!as.logical(r$season_ok), 0L, ifelse(as.logical(r$model_ok), 2L, 1L)),
+             reason = r$reason, label = unname(c(sdd = "melt-out", onset = "snow onset", scd = "snow-covered days")[r$metric]),
+             stringsAsFactors = FALSE)
+}
+
 # ---- 1. quality at a glance --------------------------------------------------------------------
 
 rr_quality <- function(cx) {
@@ -389,16 +401,26 @@ rr_flags_kinos <- function(cx) {
     rr_flag(cx, A, "Skill in the worst held-out fold", if (mn >= 0.3) "ok" else if (mn >= 0.15) "check" else "fail",
             paste0(rr_fmt(mn, 2), " (folds ", rr_fmt(min(cv$skill), 2), "-", rr_fmt(max(cv$skill), 2), ")"), "")
   }
+  sr <- rr_snow_reported(cx)
+  if (nrow(sr)) {
+    part <- sr$label[sr$reported == 1]; no <- sr$label[sr$reported == 0]
+    rr_flag(cx, A, "Snow measures reported", if (all(sr$reported == 2)) "ok" else "info",
+            paste(c(if (any(sr$reported == 2)) paste(sr$label[sr$reported == 2], collapse = ", "),
+                    if (length(part)) paste(paste(part, collapse = ", "), "only where the images carry it"),
+                    if (length(no)) paste(paste(no, collapse = ", "), "left out")), collapse = "; "),
+            paste(sr$reason[sr$reported < 2], collapse = "; "))
+  }
+  no_melt <- any(sr$metric == "sdd" & sr$reported == 0)
   mt <- rr_csv(cx, "kinos/results/diagnostics/skill_melt_timing.csv")
   if (!is.null(mt)) {
     r <- suppressWarnings(min(mt$r_anomaly, na.rm = TRUE)); e <- suppressWarnings(max(mt$mae_sdd, na.rm = TRUE))
-    rr_flag(cx, A, "Melt-out timing", if (r >= 0.8 && e <= 6) "ok" else if (r >= 0.6) "check" else "fail",
+    rr_flag(cx, A, "Melt-out timing", if (no_melt) "info" else if (r >= 0.8 && e <= 6) "ok" else if (r >= 0.6) "check" else "fail",
             paste0("anomaly r ", rr_fmt(r, 2), " or higher, mean error up to ", rr_fmt(e, 2), " d"),
-            "in early, intermediate and late melting pixels")
+            if (no_melt) "melt-out is not reported at this site" else "in early, intermediate and late melting pixels")
   }
   va <- rr_csv(cx, "kinos/results/maps/validation.csv")
   if (!is.null(va)) {
-    v <- va[va$metric %in% c("sdd", "scd"), , drop = FALSE]
+    v <- va[va$metric %in% setdiff(c("sdd", "scd"), sr$metric[sr$reported == 0]), , drop = FALSE]
     v <- v[v$method == "per_year" | !any(v$method == "per_year"), , drop = FALSE]
     if (nrow(v)) {
       ratio <- max(v$rmse_trend / v$sd_trend_observed, na.rm = TRUE)
@@ -547,7 +569,8 @@ rr_headlines <- function(cx) {
   if (!is.null(lt)) {
     g <- function(m, s = "recon") lt[lt$series == s & lt$metric == m, , drop = FALSE]
     d <- g("snow_days"); m50 <- g("melt50")
-    if (nrow(d)) h <- c(h, paste0("- **Snow:** snow cover lasts ", rr_fmt(d$mean, 3), " days a year on average, ",
+    m50 <- m50[is.finite(m50$trend_per_decade), , drop = FALSE]        # left out where the snow comes and goes
+    if (nrow(d) && is.finite(d$trend_per_decade)) h <- c(h, paste0("- **Snow:** snow cover lasts ", rr_fmt(d$mean, 3), " days a year on average, ",
                                   rr_fmt(abs(d$trend_per_decade), 2), " days per decade ", if (d$trend_per_decade < 0) "less" else "more",
                                   " (SE ", rr_fmt(d$se, 2), ", ", d$first, "-", d$last, ")",
                                   if (nrow(m50)) paste0("; half of the snow is gone ", rr_fmt(abs(m50$trend_per_decade), 2),
@@ -682,23 +705,28 @@ rr_sec_snow <- function(cx) {
            melt90 = "Melt-out of 90 % of the snow", melt10 = "Last 10 % of the snow melted", onset50 = "Snow onset (half cover)",
            min_cover = "Minimum snow cover (share)")
   sel <- lt[lt$metric %in% names(lab), , drop = FALSE]
+  sel <- sel[is.finite(sel$mean) | is.finite(sel$trend_per_decade), , drop = FALSE]
   sel <- sel[order(match(sel$metric, names(lab)), match(sel$series, c("recon", "model", "combined"))), , drop = FALSE]
   rr_why(cx, "How much snow cover has changed over the record. Snow timing is the main control of when vegetation can start growing, so this frames the greenness results.")
   rr_h3(cx, "Landscape trends")
   rr_p(cx, "Snow of the whole landscape per hydrological year. `recon` is reconstructed from the satellite scenes (",
-       min(sel$first[sel$series == "recon"]), "-", max(sel$last[sel$series == "recon"]),
+       min(lt$first[lt$series == "recon"]), "-", max(lt$last[lt$series == "recon"]),
        "); `model` is the daily model run over the longer weather record; `combined` joins the two.")
   rr_p(cx, "Trends are per decade. The Sen column is the Theil-Sen slope, a check that does not depend on single years.")
+  sr <- rr_snow_reported(cx); sr <- sr[sr$reported < 2, , drop = FALSE]
+  if (nrow(sr)) rr_p(cx, "Not everything is reported at this site: ", paste0(sr$label, ifelse(sr$reported == 0, " is left out (", " is given only where the images carry it ("),
+                                                                            sr$reason, ")", collapse = "; "), ".")
   rr_tab(cx, data.frame(Metric = lab[sel$metric], Series = sel$series, Years = paste0(sel$first, "-", sel$last),
                         Mean = sel$mean, `Trend / decade` = sel$trend_per_decade, SE = sel$se, `Sen / decade` = sel$sen_per_decade,
                         `Mann-Kendall z` = sel$mk_z, Unit = sel$unit, check.names = FALSE), 3)
   rr_why(cx, "Year-to-year variation against the long-term trend; the longer daily model shows whether the satellite period is typical of the longer record.")
-  rr_png(cx, "snow_landscape", 7.2, 5.2, function() {
-    op <- graphics::par(mfrow = c(2, 1), mar = c(3, 4, 1.6, 0.5), mgp = c(2.2, 0.7, 0))
+  ms <- Filter(function(m) any(is.finite(la[[m]])), intersect(c("snow_days", "melt50"), names(la)))
+  if (length(ms)) rr_png(cx, "snow_landscape", 7.2, if (length(ms) == 2) 5.2 else 2.9, function() {
+    op <- graphics::par(mfrow = c(length(ms), 1), mar = c(3, 4, 1.6, 0.5), mgp = c(2.2, 0.7, 0))
     on.exit(graphics::par(op))
-    for (m in c("snow_days", "melt50")) {
-      if (!m %in% names(la)) next
-      plot(NA, xlim = range(la$hyear), ylim = range(la[[m]], na.rm = TRUE), xlab = "", ylab = lab[[m]],
+    for (m in ms) {
+      yl <- range(la[[m]], na.rm = TRUE); yl[2] <- yl[2] + 0.2 * diff(yl)         # room for the legend
+      plot(NA, xlim = range(la$hyear), ylim = yl, xlab = "", ylab = if (m == "snow_days") "days" else "day",
            main = lab[[m]], cex.main = 0.9, cex.lab = 0.75)
       for (s in c("model", "recon")) {
         d <- la[la$series == s, , drop = FALSE]
@@ -706,10 +734,13 @@ rr_sec_snow <- function(cx) {
         col <- if (s == "recon") "#08519c" else "grey55"
         graphics::lines(d$hyear, d[[m]], col = col, lwd = if (s == "recon") 1.6 else 1)
         graphics::points(d$hyear, d[[m]], col = col, pch = 16, cex = 0.5)
-        if (s == "recon" && sum(is.finite(d[[m]])) > 4) graphics::abline(stats::lm(d[[m]] ~ d$hyear), col = "#cb181d", lty = 2)
+        if (s == "recon" && sum(is.finite(d[[m]])) > 4) {                      # over its own years only
+          b <- stats::coef(stats::lm(d[[m]] ~ d$hyear)); x <- range(d$hyear[is.finite(d[[m]])])
+          graphics::lines(x, b[[1]] + b[[2]] * x, col = "#cb181d", lty = 2)
+        }
       }
       graphics::legend("topright", c("reconstructed", "daily model", "trend (recon)"), col = c("#08519c", "grey55", "#cb181d"),
-                       lty = c(1, 1, 2), cex = 0.7, bty = "n")
+                       lty = c(1, 1, 2), cex = 0.7, bty = "n", horiz = TRUE)
     }
   }, "Landscape snow cover per hydrological year.")
 
@@ -727,6 +758,7 @@ rr_sec_snow <- function(cx) {
                    `Pixels with significant decrease (%)` = 100 * g(paste0(m, "_mk_share_neg")),
                    `Pixels with significant increase (%)` = 100 * g(paste0(m, "_mk_share_pos")), check.names = FALSE)
       }))
+      df <- df[is.finite(df[["Mean trend / decade"]]), , drop = FALSE]
       rr_why(cx, "Shows how uniform the change is across the landscape and in how many pixels it is statistically clear.")
       rr_tab(cx, df, 3, "Trends of the individual pixels (reconstruction)")
     }
@@ -768,11 +800,8 @@ rr_sec_snow <- function(cx) {
 
 # ---- 4. snow drivers ----------------------------------------------------------------------------
 
-rr_sec_snow_drivers <- function(cx) {
-  if (!cx$has_kinos) return()
-  cc <- rr_csv(cx, "kinos/results/climate_controls_summary.csv")
-  if (is.null(cc)) { rr_missing(cx, "What drives the snow change (kinos)", "kinos/results/climate_controls_summary.csv"); return() }
-  cc <- cc[1, ]
+# the weather's part in the melt-out trend (climate_controls(); cc: its one-row summary)
+rr_climate_controls <- function(cx, cc) {
   rr_why(cx, "To see whether the snow change follows from the weather (temperature, precipitation) and which season of weather matters.")
   rr_p(cx, "Melt-out timing explained by the weather of each pixel (", cc$first, "-", cc$last, ", ", format(cc$n_pixels, big.mark = " "),
        " sampled pixels). The weather explains ", rr_fmt(100 * cc$r2, 2), " % of the variation in melt-out between years. Of that, ",
@@ -799,11 +828,22 @@ rr_sec_snow_drivers <- function(cx) {
                         main = "Temperature trend by month", cex.main = 0.75, cex.names = 0.7)
     }
   }, "What the weather trends contribute to the melt-out trend, and the monthly temperature trends (kinos).")
+}
+
+rr_sec_snow_drivers <- function(cx) {
+  if (!cx$has_kinos) return()
+  cc <- rr_csv(cx, "kinos/results/climate_controls_summary.csv")
+  if (!is.null(cc)) rr_climate_controls(cx, cc[1, ]) else {
+    sr <- rr_snow_reported(cx); sr <- sr[sr$metric == "sdd" & sr$reported == 0, , drop = FALSE]
+    if (nrow(sr)) rr_p(cx, "The weather's part in the melt-out trend is not given: melt-out is left out at this site (", sr$reason[1], ").") else
+      rr_missing(cx, "What drives the snow change (kinos)", "kinos/results/climate_controls_summary.csv")
+  }
   rr_why(cx, "What the earlier melt means for plants: a longer snow-free season and more accumulated warmth, and how much of it is from earlier melt versus warmer weather.")
   ex <- rr_csv(cx, "kinos/results/exposure_summary_recon.csv")
   if (!is.null(ex) && nrow(ex)) {
     e <- ex[1, ]
-    rr_p(cx, "Snow-free season: ", rr_fmt(e$mean_free_days, 3), " days on average, ", rr_fmt(e$trend_free_days, 2), " days per decade longer; warmth sums over the snow-free season (growing degree days) rise by ",
+    rr_p(cx, "Snow-free season: ", rr_fmt(e$mean_free_days, 3), " days on average, ", rr_fmt(abs(e$trend_free_days), 2), " days per decade ",
+         if (isTRUE(e$trend_free_days < 0)) "shorter" else "longer", "; warmth sums over the snow-free season (growing degree days) rise by ",
          rr_fmt(e$trend_gdd_free, 2), " per decade, of which ", rr_fmt(e$gdd_free_snow, 2), " come from earlier snow melt and ", rr_fmt(e$gdd_free_climate, 2), " from warmer weather.")
   }
   rr_why(cx, "Which landscape properties (elevation, sunshine, shelter from the wind, terrain, mean snow) decide where the snow change is stronger.")
@@ -820,9 +860,11 @@ rr_sec_snow_drivers <- function(cx) {
                  `Unique deviance` = x$unique_dev, check.names = FALSE)
     })
     rr_tab(cx, do.call(rbind, rows), 2, paste0("Where the snow changes more: strongest factors of the pixel trends, ",
-           ft$period_start[1], "-", ft$period_end[1], " (skill on blocks of land that the model did not see, CV R2: ",
-           paste(tolower(nm), rr_fmt(ft$cv_r2, 2), collapse = ", "), ")"))
-    rr_copyfig(cx, "kinos/results/drivers/figures/snow_drivers_trend_sdd.png", "Partial effects of the factors on the pixel trend of melt-out (kinos).")
+           ft$period_start[1], "-", ft$period_end[1], if (any(is.finite(ft$cv_r2)))
+             paste0(" (skill on blocks of land that the model did not see, CV R2: ", paste(tolower(nm), rr_fmt(ft$cv_r2, 2), collapse = ", "), ")")
+           else " (the area is too small for a test on land that the model did not see)"))
+    rr_copyfig(cx, paste0("kinos/results/drivers/figures/snow_drivers_trend_", names(nm)[1], ".png"),
+               paste0("Partial effects of the factors on the pixel trend of ", tolower(nm[[1]]), " (kinos)."))
   }
   if (!is.null(cr)) {
     top <- cr[order(-cr$partial_r2), , drop = FALSE]

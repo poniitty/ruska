@@ -3,6 +3,9 @@
 * `report_results()` shows the tables and the figure of kinos' `snow_drivers()`: which properties of the landscape go with
   more or less change in melt-out, snow cover and snow onset. It still read the table of `change_controls()`, which
   kinos no longer writes, and left this part out without a word. Sites made with an older kinos keep the old table.
+* `report_results()` works at sites where kinos leaves out melt-out and snow onset because the snow comes and goes
+  (tropical mountains): it stopped with an error there. The report says what is left out and why, and the checks of
+  melt-out are not applied.
 
 # ruska 0.0.3 (2026-12-29)
 

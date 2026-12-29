@@ -66,3 +66,33 @@ test_that("report_results() writes a self-contained html file", {
   ref <- gsub("\n", "", system2("base64", f, stdout = TRUE))
   if (nzchar(Sys.which("base64"))) expect_identical(ruska:::rr_b64(f), paste(ref, collapse = ""))
 })
+
+test_that("report_results() works where kinos leaves out melt-out and onset", {
+  d <- file.path(tempdir(), "rr_site3"); unlink(d, recursive = TRUE)
+  k <- file.path(d, "kinos")
+  for (x in c("summary", "results/diagnostics", "results/maps", "results/drivers")) dir.create(file.path(k, x), recursive = TRUE)
+  csv <- function(x, ...) utils::write.csv(x, file.path(k, ...), row.names = FALSE)
+  csv(data.frame(section = "site", metric = c("n_scenes", "skill_oof"), value = c(500, 0.3), unit = "", series = "", first = NA,
+                 last = NA, description = ""), "summary", "key_numbers.csv")
+  csv(data.frame(series = "recon", metric = c("snow_days", "melt50"), first = 1984, last = 2026, mean = c(149, NA),
+                 trend_per_decade = c(-6.8, NA), se = c(2.7, NA), sen_per_decade = c(-7, NA), mk_z = c(-2.3, NA), unit = "days"),
+      "results", "landscape_trends.csv")
+  csv(data.frame(series = "recon", hyear = 1984:2026, snow_days = 150 + sin(1:43), melt50 = NA), "results", "landscape_annual.csv")
+  csv(data.frame(metric = c("sdd", "scd"), model_ok = c(FALSE, TRUE), season_ok = c(FALSE, TRUE),
+                 reason = c("snow comes and goes", "model reliable")), "results", "diagnostics", "reliability.csv")
+  csv(data.frame(r_anomaly = 0.4, mae_sdd = 74), "results", "diagnostics", "skill_melt_timing.csv")
+  csv(data.frame(metric = c("sdd", "scd"), method = "per_year", rmse_trend = c(9, 0.5), sd_trend_observed = 1), "results", "maps", "validation.csv")
+  csv(data.frame(mean_free_days = 216, trend_free_days = -2, trend_gdd_free = 22, gdd_free_snow = 5, gdd_free_climate = 17),
+      "results", "exposure_summary_recon.csv")
+  res <- report_results(d, out_dir = file.path(tempdir(), "rr_out3"), quiet = TRUE)
+  txt <- readLines(res)
+  expect_true(any(grepl("Snow:.*149 days a year on average, 6.8 days per decade less", txt)))
+  expect_false(any(grepl("half of the snow is gone", txt)))
+  expect_true(any(grepl("melt-out is left out \\(snow comes and goes\\)", txt)))
+  expect_false(any(grepl("^\\| Melt-out of half", txt)))
+  expect_true(any(grepl("2 days per decade shorter", txt)))
+  expect_true(file.exists(file.path(tempdir(), "rr_out3", "figures", "snow_landscape.png")))
+  fl <- attr(res, "flags"); st <- stats::setNames(fl$status, fl$check)
+  expect_equal(unname(st[c("Snow measures reported", "Melt-out timing", "Annual maps vs the pixel trends")]), c("info", "info", "ok"))
+  expect_false(any(grepl("could not be built|error:", txt)))
+})
