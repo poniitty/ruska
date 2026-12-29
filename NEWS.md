@@ -1,3 +1,9 @@
+# ruska 0.0.4 (2026-12-29)
+
+* `report_results()` shows the tables and the figure of kinos' `snow_drivers()`: which properties of the landscape go with
+  more or less change in melt-out, snow cover and snow onset. It still read the table of `change_controls()`, which
+  kinos no longer writes, and left this part out without a word. Sites made with an older kinos keep the old table.
+
 # ruska 0.0.3 (2026-12-29)
 
 * **snowman checks the geolocation.** Where `snowman::locate_landsat()` of version 0.3.0 or later has checked the

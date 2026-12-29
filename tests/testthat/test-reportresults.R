@@ -15,6 +15,25 @@ test_that("report_results() plans the report from the files that exist", {
   expect_true(any(grepl("Not available", txt)))
   fl <- attr(res, "flags")
   expect_true(all(fl$area == "Snow (kinos)"))
+  # the snow drivers of kinos: tables of snow_drivers(), and of change_controls() where only an older kinos has run
+  dir.create(file.path(d, "kinos", "results", "drivers"), recursive = TRUE)
+  utils::write.csv(data.frame(first = 1984, last = 2026, n_pixels = 100, r2 = 0.7, temperature_share = 0.6, precipitation_share = 0.4,
+                              winter_share = 0.3, contrib_acc_snowfall = 1, contrib_acc_temperature = -1,
+                              contrib_melt_warmth = -2, contrib_melt_radiation = 0),
+                   file.path(d, "kinos", "results", "climate_controls_summary.csv"), row.names = FALSE)
+  utils::write.csv(data.frame(response = "sdd_trend", predictor = "old_relation", coef_per_sd = 1, p = 0.01, partial_r2 = 0.2, r2 = 0.4),
+                   file.path(d, "kinos", "results", "change_relations.csv"), row.names = FALSE)
+  expect_true(any(grepl("old_relation", readLines(report_results(d, out_dir = out, quiet = TRUE)))))
+  utils::write.csv(data.frame(response = c("sdd", "scd"), period_start = 1984, period_end = 2026, cv_r2 = c(0.35, NA)),
+                   file.path(d, "kinos", "results", "drivers", "snow_drivers_trend_fit.csv"), row.names = FALSE)
+  utils::write.csv(data.frame(response = rep(c("sdd", "scd"), c(4, 1)), term = c("elevation", "tpi_small", "radiation", "weakest", "typical"),
+                              unique_dev = c(0.1, 0.05, 0.2, 0.001, 0.3), shape = "rising", effect_range = 1:5),
+                   file.path(d, "kinos", "results", "drivers", "snow_drivers_trend_importance.csv"), row.names = FALSE)
+  txt <- readLines(report_results(d, out_dir = out, quiet = TRUE))
+  expect_true(any(grepl("strongest factors of the pixel trends, 1984-2026 .*melt-out 0.35, snow cover", txt)))
+  tab <- grep("^\\| (Melt-out|Snow cover) ", txt, value = TRUE)
+  expect_match(tab[1], "radiation"); expect_match(tab[4], "typical"); expect_length(tab, 4)
+  expect_false(any(grepl("old_relation|weakest", txt)))
   # a ruska site table adds the greenness flags
   utils::write.csv(data.frame(scenes = 10, sensors = "LC08:10", pass_masks = 0.3, kept_of_passed = 0.6,
                               whole_scene_flag_share = 0.05, masked_share = 0, static_share = 0, weak_share = 0,

@@ -806,8 +806,24 @@ rr_sec_snow_drivers <- function(cx) {
     rr_p(cx, "Snow-free season: ", rr_fmt(e$mean_free_days, 3), " days on average, ", rr_fmt(e$trend_free_days, 2), " days per decade longer; warmth sums over the snow-free season (growing degree days) rise by ",
          rr_fmt(e$trend_gdd_free, 2), " per decade, of which ", rr_fmt(e$gdd_free_snow, 2), " come from earlier snow melt and ", rr_fmt(e$gdd_free_climate, 2), " from warmer weather.")
   }
-  rr_why(cx, "Which landscape properties (elevation, terrain, mean snow) decide where the snow change is stronger.")
-  cr <- rr_csv(cx, "kinos/results/change_relations.csv")
+  rr_why(cx, "Which landscape properties (elevation, sunshine, shelter from the wind, terrain, mean snow) decide where the snow change is stronger.")
+  im <- rr_csv(cx, "kinos/results/drivers/snow_drivers_trend_importance.csv")
+  ft <- rr_csv(cx, "kinos/results/drivers/snow_drivers_trend_fit.csv")
+  cr <- if (is.null(im) || is.null(ft)) rr_csv(cx, "kinos/results/change_relations.csv")   # kinos before snow_drivers()
+  nm <- c(sdd = "Melt-out", scd = "Snow cover", onset = "Snow onset")
+  nm <- nm[names(nm) %in% intersect(im$response, ft$response)]
+  if (length(nm)) {
+    ft <- ft[match(names(nm), ft$response), , drop = FALSE]
+    rows <- lapply(names(nm), function(r) {
+      x <- im[im$response == r, , drop = FALSE]; x <- utils::head(x[order(-x$unique_dev), , drop = FALSE], 3)
+      data.frame(`Trend of` = nm[[r]], Factor = x$term, Shape = x$shape, `Range of its effect (days per decade)` = x$effect_range,
+                 `Unique deviance` = x$unique_dev, check.names = FALSE)
+    })
+    rr_tab(cx, do.call(rbind, rows), 2, paste0("Where the snow changes more: strongest factors of the pixel trends, ",
+           ft$period_start[1], "-", ft$period_end[1], " (skill on blocks of land that the model did not see, CV R2: ",
+           paste(tolower(nm), rr_fmt(ft$cv_r2, 2), collapse = ", "), ")"))
+    rr_copyfig(cx, "kinos/results/drivers/figures/snow_drivers_trend_sdd.png", "Partial effects of the factors on the pixel trend of melt-out (kinos).")
+  }
   if (!is.null(cr)) {
     top <- cr[order(-cr$partial_r2), , drop = FALSE]
     top <- top[top$response == top$response[1], , drop = FALSE]
