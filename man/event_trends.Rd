@@ -8,74 +8,86 @@ event_trends(
   cube,
   var = "ndvi",
   metric = "mean",
-  source = c("relchange", "anomaly"),
   max_after = 5,
-  recovered = 0.75,
   min_support = 2,
   min_years = 8,
+  min_before = 3,
   year_range = NULL,
-  rows_per_block = 40
+  rows_per_block = 40,
+  source = "relchange"
 )
 }
 \arguments{
-\item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory; \code{\link[=fit_pixels]{fit_pixels()}} and \code{\link[=annual_drops]{annual_drops()}} (with
-the same \code{var} and \code{source}) must have run.}
+\item{cube}{A \code{ruska_cube} (see \code{\link[=open_cube]{open_cube()}}) or its directory; \code{\link[=fit_pixels]{fit_pixels()}}, \code{\link[=relative_change]{relative_change()}} and
+\code{\link[=annual_drops]{annual_drops()}} (with the same \code{var}) must have run.}
 
 \item{var}{Index (default "ndvi").}
 
 \item{metric}{Yearly metric of \code{\link[=fit_pixels]{fit_pixels()}} (default "mean"; "peak" works too).}
 
-\item{source}{Which drop maps define the events: "relchange" (default) or "anomaly" (see \code{\link[=annual_drops]{annual_drops()}}).}
-
-\item{max_after}{Years after an event's first drop year that can be left out as recovery (default 5; 0:
-only the drop years, and no lasting events).}
-
-\item{recovered}{Share of the drop that must be regained before a year counts as background again
-(default 0.75).}
+\item{max_after}{Years after an event's last drop in which regrowth can bend the pixel's course: they do not
+inform its own slope (default 5).}
 
 \item{min_support}{Kept observations a season-year needs in the window to count (default 2).}
 
-\item{min_years}{Fewest years of a pixel's background fit (default 8).}
+\item{min_years}{Fewest years of a pixel's trend (default 8).}
+
+\item{min_before}{Fewest undisturbed years before a pixel's first event (default 3).}
 
 \item{year_range}{Optional c(first, last) season-year; default the period of \code{\link[=trend_period]{trend_period()}}.}
 
 \item{rows_per_block}{Rows processed at a time (default 40).}
+
+\item{source}{Only "relchange"; "anomaly" (up to ruska 0.0.4) gives a message and no result.}
 }
 \value{
-Invisibly, the landscape table. Writes \verb{results/event_trends_<var>.tif} (layers \code{trend_all},
-\code{trend_background}, \code{event_effect} with their \verb{_se}, \code{n_years}, \code{n_event_years} (drop years),
-\code{n_excluded} (drop and recovery years), \code{first_event}, \code{n_lasting} (events not regained); per decade,
-index units) and
-\verb{summary/event_trends_<var>.csv} (landscape and per cluster: trends, event effect, event share, share
-of pixels with events, period).
+Invisibly, the table. Writes \verb{results/event_trends_<var>.tif} and \verb{summary/event_trends_<var>.csv}
+(landscape and per cluster: trends, event effect, event share, share of pixels with events, period). Layers
+(per decade, index units): \code{trend_all}, \code{trend_background}, \code{event_effect} with their \verb{_se}; \code{n_years},
+\code{n_event_years} (drop years), \code{n_excluded} (years with data from the first drop on), \code{first_event};
+\code{legacy}, \code{legacy_se}: the mean departure from the course without the event in the years after the last
+drop (index units; negative: not all of the loss has been regained).
 }
 \description{
-Splits each pixel's trend into a background trend and the part that its browning events (significant
-drops and the years until it recovered) add to it. The full trend is the least-squares slope of the
-pixel's yearly metric (\code{\link[=fit_pixels]{fit_pixels()}}, e.g. the season mean NDVI) over the trend period
-(\code{\link[=trend_period]{trend_period()}}), every season-year with equal weight. The background trend replaces the event years
-by what the pixel would have done without the event: its own line over the other years, relative to its
-cluster's year-to-year values (the cluster's pixels without events in that year: the shared weather),
-plus the cluster's slope over all years. (Simply dropping the event years changes the slope by the
-weather of the dropped years; on a synthetic site with defoliation in the last 5 of 18 years that put the
-background at +0.028 instead of +0.011 / decade.) The event effect is the difference (negative: the events pull the trend
-down). A drop year comes from \code{\link[=annual_drops]{annual_drops()}} (by default its "relchange" maps: drops relative to the
-rest of the landscape, i.e. local events; use \code{source = "anomaly"} for drops of the pixel against its
-own typical year, which also catches landscape-wide events). After a drop, the following years stay
-left out until the metric has regained \code{recovered} (default 75 \%) of the drop, for at most
-\code{max_after} years from the event's first year: an event's effect on a trend includes the slow regrowth.
-A drop that has not been regained by then is a lasting one (\code{n_lasting}): the later years count for the
-background trend again, but on a level of their own (one slope before and after the event, with a step
-between), and the step belongs to the event's effect.
+Splits each pixel's trend into a background trend and the part that its browning events add to it. The full
+trend is the least-squares slope of the pixel's yearly metric (\code{\link[=fit_pixels]{fit_pixels()}}, e.g. the season mean NDVI) over
+the trend period (\code{\link[=trend_period]{trend_period()}}), every season-year with equal weight. The background trend is the slope of
+the same series with all years from the pixel's first event on replaced by its course without the event. The
+event effect is the difference (negative: the events pull the trend down): the drop itself, the regrowth
+and whatever is left of the loss.
 }
 \details{
-The landscape values come from the landscape-mean series of all fitted pixels (years a pixel lacks
-filled by its own line), once as observed and once with every left-out pixel-year replaced by that
-pixel's background value: their
-slopes are the landscape trend and its background, their difference the event effect, each with an
-SE from the scatter of the series about its line (years as units, so landscape-wide year anomalies
-are in it; widened for their lag-1 autocorrelation). These yearly-metric slopes are close to, but not the same as, \code{\link[=fit_trends]{fit_trends()}}' trends
-(no typical-curve model, no priors); compare the two only through the event share.
+\strong{Events} are the drop years of the relative-change maps of \code{\link[=annual_drops]{annual_drops()}}, i.e. drops relative to the rest of
+the landscape. A bad year of the whole landscape is no event: no undisturbed pixel would tell the course
+without it, and it belongs to the scatter of the years. For the same reason pixels with an event get no
+result where nearly their whole cluster was hit (fewer than 10 pixels, or 5 \%, without an event).
+
+\strong{The course without the event} is the course of the cluster (the year values of its pixels without events:
+the shared weather and change) plus the pixel's own level and slope relative to it. The level comes from the
+undisturbed years before the first event (at least \code{min_before}), the slope from these and from the
+years more than \code{max_after} after the last drop, on a level of their own (after the regrowth). A pixel has few
+such years, so the own slope is drawn towards the cluster's by the weight of its evidence, t^2 / (t^2 + se^2):
+se is its standard error, t the spread of the true own slopes in the cluster (from the pixels without events).
+
+No rule decides when a pixel has recovered: every departure after the first drop counts for the event,
+in either direction, also one with another cause. (Counting a pixel as recovered once three quarters of the
+drop were back, as ruska did up to 0.0.4, booked the rest of the loss to the background. In a long record this rest is most
+of the effect: an event in the middle hardly bends a linear trend, but a lasting step there does.)
+
+The standard errors combine the scatter of the years around the expected course (that of the cluster's
+pixels without events, widened for the lag-1 correlation of the years) with the spread of the own slopes. Events
+planted in the real series of 3000 Kilpisjarvi pixels (nine kinds: early, late, passing, staying) were
+found without bias (at most 0.0002 NDVI per decade, error per pixel 0.002-0.003), and 1.96 standard errors held
+the truth in 89-97 \% of the pixels.
+
+The landscape values come from the landscape-mean series of all fitted pixels, once as observed and once with
+the years since the events replaced. Years a pixel lacks are filled alike in both (by its own line or, where
+it had an event, by its course without the event, after the last drop at the level found since). The errors of
+the two trends come from the scatter of the series about its line (years as units, so landscape-wide year
+anomalies are in it; widened for their lag-1 correlation), the error of the effect from the year-to-year
+scatter that the event pixels share before their events. These yearly-metric slopes are close to, but not the
+same as, \code{\link[=fit_trends]{fit_trends()}}' trends (no typical-curve model, no priors); compare the two only through the event
+share.
 }
 \examples{
 \dontrun{
