@@ -35,7 +35,7 @@ are flagged as data-poor (default 5).}
 
 \item{summary}{Write the summary folder (default TRUE): \code{site.csv} / \code{site.json} (key facts, versions),
 \code{years.csv}, \code{clusters.csv}, \code{classes.csv}, \code{shifts.csv}, \code{warnings.txt}, the sensor correction used
-(\code{sensor_offsets.csv}, \code{sensor_sharpness.csv}), the landscape trends (\code{landscape_trends.csv},
+(\code{sensor_offsets.csv}, \code{sensor_sharpness.csv}, \code{sensor_positions.csv}), the landscape trends (\code{landscape_trends.csv},
 \code{timing_support.csv}), diagnostics (convergence, haze, MODIS) and \verb{provenance/} (scene tables,
 screening, clusters, priors and sensor corrections as used, ~1 MB). Every CSV has a \code{site} column, so
 \code{\link[=collect_summaries]{collect_summaries()}} binds them over sites.}

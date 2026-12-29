@@ -2478,3 +2478,32 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   - Kilimanjaro (110 x 110 px of the SW quarter, 5000 px in the priors): the landscape's shifts have errors of 7-19 d, so
     all but two phases of 38 season-years stay undetermined and the shifts 0: the timing part switches itself off where
     no season comes back, and level trends remain.
+- Geolocation from snowman (2026-12-29, branch `geolocation-from-snowman`; the maintainer: snowman's check replaces those of
+  kinos and ruska, which stay for backward compatibility; the metre-level offsets of the sensors are crucial and must
+  stay). snowman 0.3.0 `locate_landsat()` finds the place of all TM and Tier 2 scenes and of 40 clear snow-free Tier 1
+  scenes per later sensor by the fine pattern of the near infrared (minus its 3 x 3 mean, divided by the 9 x 9 spread)
+  against the season's mean pattern of 10 clear Landsat 8-9 scenes, all shifts by FFT; displaced scenes are downloaded
+  again, whole-pixel offsets moved in the file, missing terrain correction added, old Tier 2 scenes without a place set
+  aside in `imagery/geolocation_rejected/`. lss_final.csv: geo_status ("in place", "relocated", "unverified", "not
+  checked"), geo_dx / geo_dy (moved back), geo_x / geo_y (offset left, pixels east / south), geo_z (height of the match),
+  geo_terrain, geo_version 2.
+  - ruska: `geo_columns()` carries them into scenes.csv; `geometry_check(source = "auto")` = `snowman_geometry()` where any
+    geo_version >= 2: every scene is used (geom_ok TRUE), geometry.csv has shift_est_x / _y = geo_x / _y, z = geo_z, source
+    "snowman". Cubes with whole-pixel shifts of ruska's own check are rebuilt by `build_cube()`. The own check (image
+    comparison) stays for sites without geo_version 2, Sentinel-2 and `source = "images"`.
+  - `geometry_vectors()` with snowman's offsets: Tier 1 scenes with z >= 12 and snow_fraction <= max(0.2, the 10 % quantile +
+    0.1), class medians minus OLI's, shrunk as before. Known sub-pixel shifts of real OLI scenes (Fourier; 5 sites, 0.1-0.4
+    px): RMSE 0.010-0.015 px, 93-97 % of the shift; ruska's own correlation of raw NDVI with a parabola 0.03-0.11 px, 71-108 %
+    (it feels the broad NDVI pattern). Offsets relative to OLI (m east / south) at Kilpisjarvi: ETM 0.0 / -1.4, ETMd -1.8 /
+    -1.2, TM 0.0 / -0.9, TM0 0.0 / -0.5. Independent measurement on snow-free scenes against OLI only (11 sites): the class
+    medians on red, green, SWIR1 and NDVI differ from the near infrared's by 0.8-1.0 m RMS (so one vector per sensor holds
+    for all indices); snowman's medians differ from it by 0.54 m RMS (all seasons 0.68 m; 32 medians of >= 10 scenes),
+    in the high Arctic by 2.5 m (Svalbard, Adventdalen; 3 medians of 10-30 scenes, SE 1.3-2.2 m). Largest offsets: ETMd Pizol
+    6.5 / -3.4, Furka 5.0 / -1.4, Kilimanjaro -4.7 / -0.7; OLIe Svalbard 11 / 17 and Adventdalen 13 / 20, where the bands
+    disagree by 2-6 m RMS (NDVI and near infrared by 1.9): part of it is the evening light, not position.
+  - Of 973 scenes at the Kilpisjarvi 10 km subset ruska's own check fails 12, 10 of them scenes whose place snowman could
+    not verify either (cloudy).
+  - `sensor_positions()`: the offsets in metres, written to summary/sensor_positions.csv and shown in the results report;
+    sensor_offsets() warns when it has no offsets (a message where the site has < 2000 px). Whole chain on the real
+    Kilpisjarvi 10 km subset from the scene table of snowman 0.3.0 (cube, screening, offsets, priors on 3300 px, trends on
+    2000 px, report): no errors, priors converged in 13 passes.

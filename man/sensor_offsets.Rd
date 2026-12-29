@@ -75,8 +75,8 @@ centre), and early TM (class TM0, before 1999) takes the TM offset plus the 1999
 uncertainty; "none": no period terms (TM0 then takes TM's offset with the same extra uncertainty).}
 
 \item{geometry}{Correct the sensors' systematic sub-pixel position offsets (default TRUE; needs geometry.csv
-from \code{\link[=geometry_check]{geometry_check()}} with shift estimates): per sensor class the median remaining shift of its Tier 1
-scenes against the OLI reference (\code{\link[=geometry_vectors]{geometry_vectors()}}); the models then add the expected
+from \code{\link[=geometry_check]{geometry_check()}}, whose offsets are measured by \code{snowman::locate_landsat()}): per sensor class the median
+remaining shift of its Tier 1 scenes against the OLI reference (\code{\link[=geometry_vectors]{geometry_vectors()}}); the models then add the expected
 misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
 which matters at sharp edges (snowbeds, shores, treeline). No resampling.}
 

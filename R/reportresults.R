@@ -435,7 +435,12 @@ rr_flags_ruska <- function(cx) {
   if (!is.na(wf)) rr_flag(cx, A, "Scenes flagged as a whole", if (wf < 0.15) "ok" else if (wf < 0.3) "check" else "fail",
                           paste0(round(100 * wf), " %"), "")
   gm <- rr_csv(cx, "ruska/summary/provenance/geometry.csv")
-  if (!is.null(gm) && "ok" %in% names(gm)) {
+  if (!is.null(gm) && any(gm$source %in% "snowman")) {
+    unv <- sum(gm$geo_status %in% "unverified"); sh <- unv / nrow(gm)
+    rr_flag(cx, A, "Geolocation of the scenes", if (sh < 0.15) "ok" else "check",
+            paste0(nrow(gm), " scenes, checked by snowman; the place of ", unv, " (", round(100 * sh), " %) could not be verified"),
+            paste0(sum(gm$geo_status %in% "relocated"), " were displaced and are in place now"))
+  } else if (!is.null(gm) && "ok" %in% names(gm)) {
     bad <- sum(!as.logical(gm$ok), na.rm = TRUE); n <- nrow(gm)
     # failed for being untested (Tier 2 or no snowman match), not every scene whose reason mentions it
     unt <- if ("reason" %in% names(gm)) sum(!as.logical(gm$ok) & grepl("^untested", gm$reason), na.rm = TRUE) else 0
@@ -1066,6 +1071,11 @@ rr_sec_appendix <- function(cx) {
     if (nrow(s)) rr_tab(cx, data.frame(Sensor = s$sensor, `Sharpness term` = s$k, SE = s$k_se, Source = s$source, check.names = FALSE), 3,
                         "Sharpness correction (older sensors blur narrow features more than Landsat 8)")
   }
+  rr_why(cx, "The images of the sensors differ in position by a few metres, which can create false trends along edges; this correction removes that.")
+  po <- rr_csv(cx, "ruska/summary/sensor_positions.csv")
+  if (!is.null(po)) rr_tab(cx, data.frame(Sensor = po$sensor, `East (m)` = po$east_m, `South (m)` = po$south_m, `SE east (m)` = po$east_se_m,
+                                          `SE south (m)` = po$south_se_m, Scenes = po$n_scenes, check.names = FALSE), 3,
+                           "Position of the sensors' images relative to Landsat 8-9")
   rr_why(cx, "Timing trends need early years with enough data; this shows how many years are usable in each half of the record.")
   ts <- rr_csv(cx, "ruska/summary/timing_support.csv")
   if (!is.null(ts)) rr_tab(cx, data.frame(Phase = ts$phase, Period = paste0(ts$period_start, "-", ts$period_end),

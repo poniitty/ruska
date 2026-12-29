@@ -70,10 +70,12 @@ scl_snow_classes <- 11L
 #' @param memmax Approximate memory (GB) used for the blocks of rows written at a time (default 2).
 #' @param force Rebuild even if a cube with the same scenes exists.
 #' @param geometry Run [geometry_check()] on the cube (default TRUE; also on an existing up-to-date cube that
-#'   has not been checked, or whose snowman geolocation status has changed). The cube keeps snowman's
-#'   geolocation columns (`geo_status`, `geo_dx`, `geo_dy`, `geo_z` from `snowman::locate_landsat()`) and the
+#'   has not been checked, or whose snowman geolocation status has changed). Where `snowman::locate_landsat()`
+#'   (version 0.3.0 or later) has checked the site, this only takes its result over. The cube keeps snowman's
+#'   geolocation columns (`geo_status`, `geo_dx`, `geo_dy`, `geo_x`, `geo_y`, ...) and the
 #'   file times of the images and classifications it was built from; a cube whose files changed (a scene
-#'   relocated and downloaded again, a classification redone) is rebuilt. Scenes that fail it are rejected in [qa_classes()].
+#'   relocated and downloaded again, a classification redone) is rebuilt, and so is one with whole-pixel shifts of
+#'   ruska's own check once snowman has checked the site. Scenes that fail it are rejected in [qa_classes()].
 #' @param geometry_args Arguments passed to [geometry_check()].
 #' @return The cube (a `ruska_cube` object, see [open_cube()]), invisibly.
 #' @examples
@@ -150,8 +152,10 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
     old <- open_cube(out_dir)
     changed <- cube_files_changed(old, file.path(img_dir, st$file),
                                   ifelse(st$has_class, file.path(cls_dir, st$file), NA_character_))
+    # scenes that ruska's own geometry check had moved in the cube files are in place in snowman's images now
+    own_shifts <- snowman_checked(st) && any(c(old$scenes$shift_x, old$scenes$shift_y) != 0, na.rm = TRUE)
     if (identical(old$scenes$key, st$key) && identical(old$scenes$has_class, st$has_class) &&
-        identical(old$meta$settings, settings) && !any(changed)) {
+        identical(old$meta$settings, settings) && !any(changed) && !own_shifts) {
       message("Cube is up to date: ", out_dir)
       restripe_cube(old)
       # snowman's geolocation status (locate_landsat()) may have been added or changed without new images
@@ -164,6 +168,9 @@ build_cube <- function(site_name, base_dir, bands = NULL, cloud_prob = 50, snow_
     if (identical(old$scenes$key, st$key) && any(changed)) {
       message(sum(changed), " image(s) or classification(s) changed since the cube was built (e.g. scenes ",
               "relocated by snowman::locate_landsat() and classified again): the cube is rebuilt")
+    } else if (own_shifts) {
+      message("The cube holds whole-pixel shifts of ruska's own geometry check, and snowman has checked the images ",
+              "since: the cube is rebuilt")
     } else {
       message("Scenes or settings changed: the cube is rebuilt")
     }
@@ -880,12 +887,26 @@ scene_solar_hour <- function(time, meta) {
 }
 
 # Internal: snowman's geolocation columns of a scene table (lss_final.csv of snowman's locate_landsat():
-# geo_status "in place", "relocated", "unverified", "no match, Tier 1 kept", ...; geo_dx / geo_dy: pixels east /
-# south of its place that a relocated scene's content was found; geo_z: peak height). NA where absent.
+# geo_status "in place", "relocated", "unverified", "not checked" (up to 0.2.1 also "no match, Tier 1 kept"); geo_dx /
+# geo_dy: pixels east / south of its place that the content was found and has been moved back; geo_z: height of the
+# match; from 0.3.0 on (geo_version 2) geo_x / geo_y: the offset left in the image, in parts of a pixel, and
+# geo_terrain: a missing terrain correction was added). NA where absent.
 geo_columns <- function(st) {
   g <- function(v, f) if (v %in% names(st)) f(st[[v]]) else f(rep(NA, nrow(st)))
-  data.frame(geo_status = g("geo_status", as.character), geo_dx = g("geo_dx", as.numeric),
-             geo_dy = g("geo_dy", as.numeric), geo_z = g("geo_z", as.numeric), stringsAsFactors = FALSE)
+  yes <- function(x) ifelse(is.na(x) | x == "", NA, toupper(as.character(x)) == "TRUE")
+  out <- data.frame(geo_status = g("geo_status", as.character), geo_dx = g("geo_dx", as.numeric),
+                    geo_dy = g("geo_dy", as.numeric), geo_z = g("geo_z", as.numeric), stringsAsFactors = FALSE)
+  if (snowman_checked(st)) {
+    out$geo_x <- g("geo_x", as.numeric); out$geo_y <- g("geo_y", as.numeric)
+    out$geo_terrain <- g("geo_terrain", yes); out$geo_version <- g("geo_version", as.numeric)
+  }
+  out
+}
+
+# Internal: does a scene table hold the geolocation check of snowman 0.3.0 or later, which replaces ruska's own?
+snowman_checked <- function(st) {
+  v <- suppressWarnings(as.numeric(st$geo_version))
+  any(!is.na(v) & v >= 2)
 }
 
 # Internal: refresh the geolocation columns of an up-to-date cube's scenes.csv from snowman's scene table; TRUE

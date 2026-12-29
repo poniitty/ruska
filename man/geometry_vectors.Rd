@@ -4,23 +4,41 @@
 \alias{geometry_vectors}
 \title{Systematic sub-pixel position offsets of the sensor classes}
 \usage{
-geometry_vectors(cube, min_px = 2000, min_scenes = 10)
+geometry_vectors(
+  cube,
+  min_px = 2000,
+  min_scenes = 10,
+  min_z = 12,
+  max_snow = 0.2
+)
 }
 \arguments{
 \item{cube}{A cube directory or object.}
 
-\item{min_px}{Least clear sampled pixels of a scene (default 2000).}
+\item{min_px}{Least clear sampled pixels of a scene (default 2000; ruska's own check).}
 
 \item{min_scenes}{Least scenes of a class (default 10).}
+
+\item{min_z}{Least height of the match of a scene (default 12; snowman's check).}
+
+\item{max_snow}{Largest share of snow in a scene (default 0.2; snowman's check).}
 }
 \value{
 A data frame (sensor, n, dx, dy, dx_se, dy_se, dx_raw, dy_raw; pixels, east and south), or NULL when
 geometry.csv has no shift estimates.
 }
 \description{
-From the per-scene shift estimates of \code{\link[=geometry_check]{geometry_check()}} (geometry.csv), the median remaining offset of each
+From the offset of each scene (geometry.csv, see \code{\link[=geometry_check]{geometry_check()}}), the median remaining offset of each
 sensor class (see the classes of \code{\link[=sensor_offsets]{sensor_offsets()}}) relative to the nominal-time OLI class: estimate minus
-the whole-pixel shift already applied, minus the OLI class's median, over accepted Tier 1 scenes with at least \code{min_px} clear sampled pixels.
+the whole-pixel shift already applied, minus the OLI class's median, over the accepted Tier 1 scenes in which it is
+known well. The offsets are measured by \code{snowman::locate_landsat()} (version 0.3.0 or later) on the fine pattern of the
+near infrared, for all Tier 1 TM scenes and the 40 clearest of each later sensor in the snow-free season; scenes with
+a match height of at least \code{min_z} and little snow are used. On real OLI scenes moved by known parts of a pixel this
+measurement was right to 0.010-0.015 pixels (0.3-0.5 m; RMSE), against 0.03-0.11 pixels for ruska's own
+(\code{\link[=geometry_check]{geometry_check()}}, used at sites without snowman's; scenes with at least \code{min_px} clear sampled pixels), which
+finds only 70-90 \% of a small shift at most sites. Measured on the red, green and shortwave-infrared bands and on
+NDVI, the offsets of a sensor were the same to about 1 m (11 test sites; evening passes of Landsat 8-9 in the high
+Arctic to 2-6 m, because their light comes from another side).
 Over the nine test sites these offsets are about 1-5 m, mostly stable over the eras of one sensor (so a
 property of the sensor's processing, not of time), with exceptions that the classes catch (late Landsat 7,
 early TM). Each median is shrunk towards 0 by max(0, 1 - se^2 / v^2) (se = 1.2533 MAD / sqrt(n) per axis),

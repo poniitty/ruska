@@ -1,4 +1,13 @@
-#' Check the geometry of every scene against a reference image
+#' The geometry of every scene
+#'
+#' **snowman checks and corrects the geolocation** of the Landsat scenes before the classification
+#' (`snowman::locate_landsat()`, version 0.3.0 or later). By default this function only takes its result over from
+#' the scene table: every scene that snowman has kept is used, and the offset of a few metres that is left in each
+#' image (`geo_x`, `geo_y`) goes into geometry.csv, where [geometry_vectors()] turns it into the offsets of the
+#' sensors that [sensor_offsets()] corrects for. No image is compared again.
+#'
+#' **ruska's own check** is described in the rest of this section. It runs where the scene table does not have that result
+#' (Landsat sites made with snowman 0.2.1 or earlier, and Sentinel-2), or with `source = "images"`.
 #'
 #' Landsat Collection 2 Tier 2 scenes are those that did not meet the geometric accuracy standard
 #' (often cloudy scenes without enough ground control). At Kilpisjarvi most Tier 2 TM scenes were not
@@ -26,11 +35,11 @@
 #' clear sampled pixels (`min_px`) cannot be tested; with `untested = "tier"` (default) untested Tier 2 scenes
 #' fail, others pass.
 #'
-#' snowman's `locate_landsat()` (run before the classification) checks every TM scene over a wide search
-#' (terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloads displaced scenes again at their true place and
-#' drops Tier 2 scenes that match nowhere; its status is in the cube's scene table (`geo_status`). The coarse
+#' snowman's `locate_landsat()` up to version 0.2.1 checked the TM scenes over a wide search
+#' (terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloaded displaced scenes again at their true place and
+#' dropped Tier 2 scenes that match nowhere; its status is in the cube's scene table (`geo_status`). The coarse
 #' errors are then gone, and this check is ruska's fine-tuning on the snow-free pixels it models: the
-#' zero-shift test, whole-pixel shifts up to `max_shift` (snowman counts offsets up to 3 pixels as in place) and
+#' zero-shift test, whole-pixel shifts up to `max_shift` (snowman counted offsets up to 3 pixels as in place) and
 #' the sub-pixel vectors of [geometry_vectors()]. A Tier 2 scene that snowman verified ("in place",
 #' "relocated") is not failed for being untested here (too few clear snow-free pixels); one it found no match
 #' for ("no match, Tier 1 kept") fails when untested, as unchecked Tier 2 scenes do.
@@ -67,7 +76,11 @@
 #'   are added to `shift_x` / `shift_y` in scenes.csv (columns east, rows south: the scene's content was that
 #'   far off), so a second run estimates only what is left.
 #' @param memmax Memory (GB) for rewriting the cube files.
-#' @return The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled
+#' @param source `"auto"` (default): snowman's result where the scene table has it, otherwise the check of the images
+#'   in the cube; `"images"`: always the check of the images. `tier2 = "drop"` works with both.
+#' @return The table written to geometry.csv (invisibly). From snowman's check: layer, date, sensor, tier, geo_status, ok,
+#'   reason, shift_est_x / shift_est_y (the offset left in the image, pixels), z (height of the match), the other
+#'   columns empty. From ruska's own check: layer, date, sensor, tier, n (clear sampled
 #'   pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason, shift_est_x /
 #'   shift_est_y (estimated shift, pixels), shift_gain (correlation gain at the best whole-pixel shift),
 #'   shift_x / shift_y (whole-pixel shift applied in this run).
@@ -81,14 +94,16 @@
 geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 20000, block_rows = 24, shift_px = 4,
                            ref_days = 15, untested = c("tier", "keep"), tier2 = c("test", "drop"),
                            max_shift = 3, min_shift = 0.75, min_gain = 0.01, min_shift_px = 2000,
-                           apply_shifts = TRUE, memmax = 1, highpass = 3) {
+                           apply_shifts = TRUE, memmax = 1, highpass = 3, source = c("auto", "images")) {
   untested <- match.arg(untested)
   tier2 <- match.arg(tier2)
+  source <- match.arg(source)
   if (!is.numeric(max_shift) || length(max_shift) != 1 || max_shift < 0 || max_shift > 5 ||
       max_shift != round(max_shift))
     stop("max_shift must be a whole number of pixels from 0 to 5", call. = FALSE)
   max_shift <- as.integer(max_shift)
-  cube <- open_cube(cube)
+  cube <- open_cube(open_cube(cube)$dir)                    # as it is on disk now
+  if (source == "auto" && snowman_checked(cube$scenes)) return(invisible(snowman_geometry(cube, tier2)))
   finish_pending_shifts(cube, memmax = memmax)
   cube <- open_cube(cube$dir)
   sc <- cube$scenes
@@ -228,8 +243,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
                     shift_est_x = round(est_x, 2), shift_est_y = round(est_y, 2), shift_gain = round(gain, 4),
                     shift_x = sx, shift_y = sy)
   utils::write.csv(out, file.path(cube$dir, "geometry.csv"), row.names = FALSE)
-  s <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
-  s_old <- s
+  s <- s_old <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
   s$geom_ok <- out$ok
   if (is.null(s$shift_x)) s$shift_x <- s$shift_y <- 0L
   if (apply_shifts && any(move)) {
@@ -245,16 +259,7 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
   } else if (any(move)) {
     message(sum(move), " scenes have a whole-pixel shift (geometry.csv shift_x / shift_y), not applied")
   }
-  # the scene table only when something changed: screen_cube() screens again when it is newer than the
-  # screening
-  same <- function(a, b) !is.null(a) && length(a) == length(b) && isTRUE(all(as.numeric(a) == as.numeric(b)))
-  if (!same(s_old$geom_ok, s$geom_ok) || !same(s_old$shift_x, s$shift_x) || !same(s_old$shift_y, s$shift_y)) {
-    utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
-    unlink(file.path(cube$dir, "shift_pending.rds"))
-    if (file.exists(file.path(cube$dir, "screen.rds")))
-      message("The cube's scenes changed after screening: screen_cube() screens again, and the later steps ",
-              "(cluster_pixels(), sensor_offsets(), cluster_priors(), ...) must be rerun")
-  }
+  write_geometry_scenes(cube, s, s_old)
   dropped <- tier2 == "drop" & t2
   message("Geometry check: ", sum(!out$ok), " of ", ns, " scenes fail (",
           if (any(dropped)) paste0(sum(dropped), " Tier 2 dropped, ") else "",
@@ -269,6 +274,49 @@ geometry_check <- function(cube, min_peak = 0.05, min_px = 300, sample_px = 2000
     message("By snowman's geolocation status (locate_landsat()):\n", paste(utils::capture.output(print(tg)), collapse = "\n"))
   }
   invisible(out)
+}
+
+# Internal: scenes.csv with the result of the geometry check, written only when something changed: screen_cube()
+# screens again when it is newer than the screening
+write_geometry_scenes <- function(cube, s, s_old) {
+  same <- function(a, b) !is.null(a) && length(a) == length(b) && isTRUE(all(as.numeric(a) == as.numeric(b)))
+  if (same(s_old$geom_ok, s$geom_ok) && same(s_old$shift_x, s$shift_x) && same(s_old$shift_y, s$shift_y)) return(invisible(FALSE))
+  utils::write.csv(s, file.path(cube$dir, "scenes.csv"), row.names = FALSE)
+  unlink(file.path(cube$dir, "shift_pending.rds"))
+  if (file.exists(file.path(cube$dir, "screen.rds")))
+    message("The cube's scenes changed after screening: screen_cube() screens again, and the later steps ",
+            "(cluster_pixels(), sensor_offsets(), cluster_priors(), ...) must be rerun")
+  invisible(TRUE)
+}
+
+# Internal: the geometry of the scenes from snowman's check (locate_landsat(), version 0.3.0 or later): geometry.csv and
+# geom_ok in scenes.csv. snowman has put displaced scenes in place in the images and has set aside the old Tier 2 scenes
+# without a place, so every scene of its table is used. What is left of the offset (geo_x, geo_y) is the
+# measurement that geometry_vectors() needs.
+snowman_geometry <- function(cube, tier2 = "test") {
+  sc <- cube$scenes
+  if (any(c(sc$shift_x, sc$shift_y) != 0, na.rm = TRUE))
+    stop("This cube holds whole-pixel shifts of ruska's own geometry check, and snowman has checked the images since: ",
+         "run build_cube(), which makes the cube again from the corrected images", call. = FALSE)
+  tier <- ifelse(grepl("_T2_", sc$file), "T2", ifelse(grepl("_T1_", sc$file), "T1", NA))
+  new <- is.na(sc$geo_version)
+  ok <- !(tier2 == "drop" & tier %in% "T2")
+  out <- data.frame(layer = sc$layer, date = sc$date, sensor = sc$sensor, tier = tier, geo_status = sc$geo_status, n = NA_integer_,
+                    r = NA_real_, r_hp = NA_real_, peak = NA_real_, ref = NA, ok = ok,
+                    reason = ifelse(!ok, "Tier 2", ifelse(new, "not checked by snowman yet",
+                                                          ifelse(sc$geo_status %in% "unverified", "place not verified", ""))),
+                    shift_est_x = sc$geo_x, shift_est_y = sc$geo_y, shift_gain = NA_real_, shift_x = 0, shift_y = 0,
+                    z = sc$geo_z, source = "snowman")
+  utils::write.csv(out, file.path(cube$dir, "geometry.csv"), row.names = FALSE)
+  s <- s_old <- utils::read.csv(file.path(cube$dir, "scenes.csv"), stringsAsFactors = FALSE)
+  s$geom_ok <- out$ok
+  s$shift_x <- s$shift_y <- 0L
+  write_geometry_scenes(cube, s, s_old)
+  if (any(new)) warning(sum(new), " scene(s) have been added since snowman checked the geolocation: run snowman::locate_landsat() ",
+                        "again before building the cube (they are used as they are)", call. = FALSE)
+  message("Geometry: ", nrow(out), " scenes, checked by snowman (", sum(sc$geo_status %in% "relocated"), " were displaced and are in ",
+          "place now, ", sum(sc$geo_status %in% "unverified"), " not verified)", if (any(!ok)) paste0("; ", sum(!ok), " Tier 2 dropped"))
+  out
 }
 
 # Internal: moves the given scenes' layers by whole pixels in every per-scene cube file. The scene's content
@@ -375,9 +423,17 @@ block_local_mean <- function(N, ncl, nrw, nb, h) {
 
 #' Systematic sub-pixel position offsets of the sensor classes
 #'
-#' From the per-scene shift estimates of [geometry_check()] (geometry.csv), the median remaining offset of each
+#' From the offset of each scene (geometry.csv, see [geometry_check()]), the median remaining offset of each
 #' sensor class (see the classes of [sensor_offsets()]) relative to the nominal-time OLI class: estimate minus
-#' the whole-pixel shift already applied, minus the OLI class's median, over accepted Tier 1 scenes with at least `min_px` clear sampled pixels.
+#' the whole-pixel shift already applied, minus the OLI class's median, over the accepted Tier 1 scenes in which it is
+#' known well. The offsets are measured by `snowman::locate_landsat()` (version 0.3.0 or later) on the fine pattern of the
+#' near infrared, for all Tier 1 TM scenes and the 40 clearest of each later sensor in the snow-free season; scenes with
+#' a match height of at least `min_z` and little snow are used. On real OLI scenes moved by known parts of a pixel this
+#' measurement was right to 0.010-0.015 pixels (0.3-0.5 m; RMSE), against 0.03-0.11 pixels for ruska's own
+#' ([geometry_check()], used at sites without snowman's; scenes with at least `min_px` clear sampled pixels), which
+#' finds only 70-90 % of a small shift at most sites. Measured on the red, green and shortwave-infrared bands and on
+#' NDVI, the offsets of a sensor were the same to about 1 m (11 test sites; evening passes of Landsat 8-9 in the high
+#' Arctic to 2-6 m, because their light comes from another side).
 #' Over the nine test sites these offsets are about 1-5 m, mostly stable over the eras of one sensor (so a
 #' property of the sensor's processing, not of time), with exceptions that the classes catch (late Landsat 7,
 #' early TM). Each median is shrunk towards 0 by max(0, 1 - se^2 / v^2) (se = 1.2533 MAD / sqrt(n) per axis),
@@ -390,12 +446,14 @@ block_local_mean <- function(N, ncl, nrw, nb, h) {
 #' [sensor_offsets()] `geometry`).
 #'
 #' @param cube A cube directory or object.
-#' @param min_px Least clear sampled pixels of a scene (default 2000).
+#' @param min_px Least clear sampled pixels of a scene (default 2000; ruska's own check).
 #' @param min_scenes Least scenes of a class (default 10).
+#' @param min_z Least height of the match of a scene (default 12; snowman's check).
+#' @param max_snow Largest share of snow in a scene (default 0.2; snowman's check).
 #' @return A data frame (sensor, n, dx, dy, dx_se, dy_se, dx_raw, dy_raw; pixels, east and south), or NULL when
 #'   geometry.csv has no shift estimates.
 #' @export
-geometry_vectors <- function(cube, min_px = 2000, min_scenes = 10) {
+geometry_vectors <- function(cube, min_px = 2000, min_scenes = 10, min_z = 12, max_snow = 0.2) {
   cube <- open_cube(cube)
   f <- file.path(cube$dir, "geometry.csv")
   if (!file.exists(f)) return(NULL)
@@ -407,8 +465,20 @@ geometry_vectors <- function(cube, min_px = 2000, min_scenes = 10) {
   for (nm in c("shift_x", "shift_y")) if (is.null(g[[nm]])) g[[nm]] <- 0
   g$shift_x[is.na(g$shift_x)] <- 0
   g$shift_y[is.na(g$shift_y)] <- 0
+  by_snowman <- any(g$source %in% "snowman")
+  sharp <- if (by_snowman) is.finite(g$z) & g$z >= min_z else is.finite(g$n) & g$n >= min_px
   use <- (is.null(g$tier) | g$tier %in% "T1") & g$ok %in% TRUE & is.finite(g$shift_est_x) & is.finite(g$shift_est_y) &
-    is.finite(g$n) & g$n >= min_px & !is.na(g$cls)
+    sharp & !is.na(g$cls)
+  # snowman measures whole scenes: those with little snow, as the pixels that the models use (under snow the pattern is
+  # mostly the shading of the terrain, which moves with the sun). At most `max_snow` snow, or the site's lowest share + 0.1
+  # (glaciers)
+  if (by_snowman && !is.null(sc$snow_fraction)) {
+    snow <- sc$snow_fraction[match(g$layer, sc$layer)]
+    if (any(use & is.finite(snow))) {
+      lim <- max(max_snow, stats::quantile(snow[use], 0.1, na.rm = TRUE, names = FALSE) + 0.1)
+      use <- use & (is.na(snow) | snow <= lim)
+    }
+  }
   g <- g[use, , drop = FALSE]
   if (!nrow(g)) return(NULL)
   g$rx <- g$shift_est_x - g$shift_x
@@ -432,6 +502,13 @@ geometry_vectors <- function(cube, min_px = 2000, min_scenes = 10) {
   rownames(out) <- NULL
   out[out$n < min_scenes | out$sensor == "OLI", c("dx", "dy")] <- 0
   out
+}
+
+# Internal: the offsets of geometry_vectors() in metres, for the summary tables
+sensor_positions <- function(geom, res) {
+  m <- function(v, r) round(geom[[v]] * r, 2)
+  data.frame(sensor = geom$sensor, n_scenes = geom$n, east_m = m("dx", res[1]), south_m = m("dy", res[2]),
+             east_se_m = m("dx_se", res[1]), south_se_m = m("dy_se", res[2]), stringsAsFactors = FALSE)
 }
 
 # Internal: the misregistration correction of the pixels of rows row..row+nrows-1 at the given scenes
