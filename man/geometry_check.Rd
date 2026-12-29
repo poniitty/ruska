@@ -2,7 +2,7 @@
 % Please edit documentation in R/geometry.R
 \name{geometry_check}
 \alias{geometry_check}
-\title{Check the geometry of every scene against a reference image}
+\title{The geometry of every scene}
 \usage{
 geometry_check(
   cube,
@@ -20,7 +20,8 @@ geometry_check(
   min_shift_px = 2000,
   apply_shifts = TRUE,
   memmax = 1,
-  highpass = 3
+  highpass = 3,
+  source = c("auto", "images")
 )
 }
 \arguments{
@@ -65,14 +66,29 @@ far off), so a second run estimates only what is left.}
 
 \item{highpass}{Half-width (pixels) of the local mean taken off before the peak test (default 3, a 7 x 7
 window); 0 tests the raw NDVI as before. The whole-pixel shift estimates use the raw NDVI.}
+
+\item{source}{\code{"auto"} (default): snowman's result where the scene table has it, otherwise the check of the images
+in the cube; \code{"images"}: always the check of the images. \code{tier2 = "drop"} works with both.}
 }
 \value{
-The table written to geometry.csv (invisibly): layer, date, sensor, tier, n (clear sampled
+The table written to geometry.csv (invisibly). From snowman's check: layer, date, sensor, tier, geo_status, ok,
+reason, shift_est_x / shift_est_y (the offset left in the image, pixels), z (height of the match), the other
+columns empty. From ruska's own check: layer, date, sensor, tier, n (clear sampled
 pixels), r (correlation with the reference), peak, ref (reference scene), ok, reason, shift_est_x /
 shift_est_y (estimated shift, pixels), shift_gain (correlation gain at the best whole-pixel shift),
 shift_x / shift_y (whole-pixel shift applied in this run).
 }
 \description{
+\strong{snowman checks and corrects the geolocation} of the Landsat scenes before the classification
+(\code{snowman::locate_landsat()}, version 0.3.0 or later). By default this function only takes its result over from
+the scene table: every scene that snowman has kept is used, and the offset of a few metres that is left in each
+image (\code{geo_x}, \code{geo_y}) goes into geometry.csv, where \code{\link[=geometry_vectors]{geometry_vectors()}} turns it into the offsets of the
+sensors that \code{\link[=sensor_offsets]{sensor_offsets()}} corrects for. No image is compared again.
+}
+\details{
+\strong{ruska's own check} is described in the rest of this section. It runs where the scene table does not have that result
+(Landsat sites made with snowman 0.2.1 or earlier, and Sentinel-2), or with \code{source = "images"}.
+
 Landsat Collection 2 Tier 2 scenes are those that did not meet the geometric accuracy standard
 (often cloudy scenes without enough ground control). At Kilpisjarvi most Tier 2 TM scenes were not
 slightly shifted but scrambled: the correlation of their NDVI pattern with the landscape's was about 0
@@ -80,8 +96,7 @@ slightly shifted but scrambled: the correlation of their NDVI pattern with the l
 so the screening keeps them, and every pixel gets a value near the landscape average: sparse pixels too
 green, lush ones too brown (a boulder field +0.27 NDVI in 1984-1999, a spurious browning trend of -0.018
 per decade, and the greenness gradient of the full-period trends).
-}
-\details{
+
 For every scene the NDVI of its clear pixels (SCL clear, away from cloud and snow) in a sample of the image
 (blocks of \code{block_rows} rows spread over it, about \code{sample_px} pixels) is correlated with a reference: the
 mean NDVI of up to 13 reference scenes within +-\code{ref_days} days of the same day of year (Tier 1 scenes of
@@ -100,11 +115,11 @@ correlation threshold also failed 69 Tier 1 scenes in May-June and September-Oct
 clear sampled pixels (\code{min_px}) cannot be tested; with \code{untested = "tier"} (default) untested Tier 2 scenes
 fail, others pass.
 
-snowman's \code{locate_landsat()} (run before the classification) checks every TM scene over a wide search
-(terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloads displaced scenes again at their true place and
-drops Tier 2 scenes that match nowhere; its status is in the cube's scene table (\code{geo_status}). The coarse
+snowman's \code{locate_landsat()} up to version 0.2.1 checked the TM scenes over a wide search
+(terrain shading, lakes, Tier 1 ETM+ / OLI scenes), downloaded displaced scenes again at their true place and
+dropped Tier 2 scenes that match nowhere; its status is in the cube's scene table (\code{geo_status}). The coarse
 errors are then gone, and this check is ruska's fine-tuning on the snow-free pixels it models: the
-zero-shift test, whole-pixel shifts up to \code{max_shift} (snowman counts offsets up to 3 pixels as in place) and
+zero-shift test, whole-pixel shifts up to \code{max_shift} (snowman counted offsets up to 3 pixels as in place) and
 the sub-pixel vectors of \code{\link[=geometry_vectors]{geometry_vectors()}}. A Tier 2 scene that snowman verified ("in place",
 "relocated") is not failed for being untested here (too few clear snow-free pixels); one it found no match
 for ("no match, Tier 1 kept") fails when untested, as unchecked Tier 2 scenes do.

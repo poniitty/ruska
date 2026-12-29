@@ -868,6 +868,11 @@ terms below are added where they apply. **A negative offset means the sensor rea
 from observations as `k x` the Laplacian of the baseline. `k_data` is the site's own estimate, `source`
 says where `k` came from.
 
+`sensor_positions.csv`: per sensor class, how many metres east (`east_m`) and south (`south_m`) of Landsat 8-9 its
+images lie, with standard errors, from `n_scenes` clear scenes with little snow (measured by
+`snowman::locate_landsat()`). The models correct every observation for it, in proportion to the slope of the
+greenness surface around the pixel. 0 where a class has fewer than 10 such scenes.
+
 ### 11.5 Other tables
 
 - `clusters.csv`: per cluster `share` of pixels, median `support` (kept obs per pixel-year), typical peak and timing, `mode`
@@ -914,7 +919,8 @@ ruska checks are:
 | Check | Status rule (from) |
 |---|---|
 | Scenes flagged as a whole | CHECK at >= 15 %, PROBLEM at >= 30 % (`site.csv`) |
-| Scenes rejected by the geometry check | CHECK at >= 15 %, PROBLEM at >= 30 % (`provenance/geometry.csv`) |
+| Geolocation of the scenes | CHECK where snowman could not verify the place of >= 15 % of the scenes (`provenance/geometry.csv`) |
+| Scenes rejected by the geometry check | instead of the one above, at sites that snowman 0.3.0 or later has not checked: CHECK at >= 15 %, PROBLEM at >= 30 % (`provenance/geometry.csv`) |
 | Landscape timing model converged | CHECK if the cluster priors did not converge (`site.csv`) |
 | Season-years with few observations | CHECK at >= 20 %, PROBLEM at >= 60 % of the years (`years.csv`) |
 | Yearly spring shifts determined, Yearly autumn shifts determined | CHECK at >= 25 % undetermined; springs PROBLEM at >= 50 % (`years.csv`). In the far north many autumns are undetermined |
@@ -932,7 +938,7 @@ The function returns the path of `report.md`, with the attributes `html` (path),
 above as a data frame) and `missing` (the parts left out).
 
 Files read (all optional): from ruska `summary/site.csv`, `years.csv`, `landscape_trends.csv`,
-`timing_support.csv`, `era_trends.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `warnings.txt`,
+`timing_support.csv`, `era_trends.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `sensor_positions.csv`, `warnings.txt`,
 `drop_area_relchange_<var>.csv`, `recovery_<var>.csv`, `treeline_tests_trend.csv`,
 `drivers/drivers_trend_*.csv`, `climate_landscape_<var>.csv`, `diagnostics/` (convergence, haze,
 relative change, trend diagnostics), `provenance/geometry.csv`, and the result rasters for the maps;
@@ -964,7 +970,9 @@ the cube folder is deleted:
 
 - `cube.rds`, `scenes.csv` (every scene with date, sensor, sun angles, geometry status and shifts);
 - `screen_scenes.csv` (per scene kept observations, flag shares), `screen.rds`, `codes.rds`;
-- `geometry.csv` (geolocation check of every scene);
+- `geometry.csv` (geolocation of every scene: snowman's status `geo_status`, the offset that is left in the
+  image, `shift_est_x` and `shift_est_y` in pixels east and south, and the height of its match `z`; at sites that
+  snowman 0.3.0 or later has not checked, the results of ruska's own check, `source` empty or absent);
 - `clusters.rds`, `priors.rds` (season axis, cluster shifts and levels), `sensors.rds`;
 - `smoothing.rds`, `diagnosis.rds`, `pixelfit.rds` (settings of the pixel fit), `modis_check.rds`.
 

@@ -111,9 +111,10 @@ message("Site ", site, ", ", cores, " cores, memmax ", memmax, ", job memory ",
         round(ruska:::job_memory_gb(), 1), " GB")
 
 # ---- 0. snowman (optional) --------------------------------------------------------------------------
-# Order matters: the static layers (Copernicus DEM, WorldCover) come first, then the TM geolocation
-# check, which downloads displaced scenes again and drops Tier 2 scenes that match nowhere, and only then
-# the per-scene predictors and the classification (so displaced scenes are classified at their true place).
+# Order matters: the static layers (Copernicus DEM, WorldCover) come first, then the geolocation check, which
+# downloads displaced scenes again and sets old Tier 2 scenes without a place aside (list and images in
+# imagery/geolocation_rejected/), and only then the per-scene predictors and the classification (so displaced
+# scenes are classified at their true place). kinos and ruska rely on this check (snowman 0.3.0 or later).
 if (run_snowman) {
   timed("snowman: download", { extract_landsat(
     aoi = aoi, site_name = site, aoi_size = 5, start_date = "1984-01-01", end_date = "2026-12-31",
@@ -127,7 +128,7 @@ if (run_snowman) {
     calc_static_predictors(image_df, site_name = site, base_landsat_dir = base_dir); NULL })
   timed("snowman: locate_landsat", {
     locate_landsat(image_df, site_name = site, base_landsat_dir = base_dir, workers = cores); NULL })
-  image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)   # after relocations / rejections
+  image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)   # without the scenes set aside
   timed("snowman: predictors", { calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir); NULL })
   timed("snowman: classify", { classify_landsat(image_df, site_name = site, base_landsat_dir = base_dir,
                                                 workers = cores - 1); NULL })
@@ -147,8 +148,8 @@ if (run_kinos_too) {
 }
 
 # ---- 1. cube, screening, clusters -------------------------------------------------------------------
-# build_cube() also runs the geometry check (Tier 2 scenes judged by a zero-shift test, whole-pixel
-# shifts) and rebuilds itself when snowman's files changed (e.g. after locate_landsat()).
+# build_cube() takes snowman's geolocation check over (its own check only runs where that is missing) and
+# rebuilds itself when snowman's files changed (e.g. after locate_landsat()).
 # screen_cube() masks water and shores, built-up land and fields (WorldCover, with a 1-px ring); on an
 # existing screening with an older mask it renews only the mask.
 timed("ruska: build_cube", { build_cube(site, base_dir, workers = cores, memmax = memmax, geometry = TRUE); NULL })

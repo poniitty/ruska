@@ -95,6 +95,7 @@ write_site_summary <- function(cube, rep) {
     write_summary_csv(cube, tab, "sensor_offsets.csv")
   }
   if (!is.null(so_full$sharp)) write_summary_csv(cube, so_full$sharp, "sensor_sharpness.csv")
+  if (!is.null(so_full$geom)) write_summary_csv(cube, sensor_positions(so_full$geom, cube$meta$res), "sensor_positions.csv")
   # landscape trends (rewritten from trends.rds, so that runs before this layout get them too)
   tf <- ruska_file(cube, "trends.rds")
   if (file.exists(tf)) {
@@ -151,6 +152,7 @@ write_readmes <- function(cube) {
     "timing_support.csv       determined landscape timing in the first / second half of the trend period",
     "sensor_offsets.csv       the sensor harmonisation used (offsets vs OLI, sources, prior version)",
     "sensor_sharpness.csv     the sharpness coefficients of the sensors",
+    "sensor_positions.csv     the position of the sensors' images relative to Landsat 8-9 (metres)",
     "clusters.csv, classes.csv, shifts.csv, colour_summary.csv, trend_sensitivity_*.csv",
     "warnings.txt             the report's plain-language warnings",
     "treeline.csv             the elevational treeline; treeline_profile_* / treeline_tests_*: greening across it",

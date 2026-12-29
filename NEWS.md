@@ -1,7 +1,23 @@
+# ruska 0.0.3 (2026-12-29)
+
+* **snowman checks the geolocation.** Where `snowman::locate_landsat()` of version 0.3.0 or later has checked the
+  scenes, `build_cube()` takes its result over from the scene table instead of comparing the images again. All
+  scenes that snowman has kept are used. ruska's own `geometry_check()` stays for sites made with older versions
+  of snowman and for Sentinel-2, and on request (`geometry_check(source = "images")`).
+* **The offsets of a few metres between the sensors** stay part of the sensor correction. `geometry_vectors()`
+  now takes them from snowman, which is more exact: it found known shifts of real scenes to 0.010-0.015 pixels
+  (0.3-0.5 m), ruska's own estimate to 0.03-0.11 pixels, and at most sites only 70-90 % of the shift. Scenes with
+  little snow are used, because under snow the pattern is mostly the shading of the terrain, which moves with the
+  sun. The new table `sensor_positions.csv` and the results report show the offsets in metres, and
+  `sensor_offsets()` warns when it has none to correct for.
+* **Existing sites**: run `snowman::locate_landsat()` and `snowman::classify_landsat()` again, then ruska from
+  `build_cube()` on. The cube is rebuilt by itself where images have changed, and also where it holds whole-pixel
+  shifts of ruska's own check, which snowman now makes in the images.
+
 # ruska 0.0.2 (2026-12-24)
 
 Results of a review of the methods and the code, together with snowman and kinos. The tests behind each
-change are in `CLAUDE.md` (last entry).
+change are in `CLAUDE.md` (entry of 2026-12-24).
 
 ## Changes that alter results: rerun existing Landsat sites
 

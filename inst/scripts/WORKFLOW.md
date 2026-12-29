@@ -69,11 +69,11 @@ arrives; the package then picks the tables up on reinstall.
 `inst/scripts/run_landsat_trends.R`, section by section.
 
 **B0. Imagery (snowman).** `extract_landsat()` (1984-2026, all months, LT04/LT05/LE07/LC08/LC09),
-`calc_static_predictors()` (COPDEM, Copernicus GLO-30, slope, ESA WorldCover), `locate_landsat()` (geolocation of the TM
-scenes: displaced ones downloaded again at their true place, Tier 2 scenes without a match dropped; status in
-lss_final.csv `geo_status`), `calc_predictors()` (median images), `classify_landsat()` (cloud, snow, water
-probabilities). ruska's `geometry_check()` then only fine-tunes (up to 3 px and the sub-pixel vectors, on
-snow-free NDVI).
+`calc_static_predictors()` (COPDEM, Copernicus GLO-30, slope, ESA WorldCover), `locate_landsat()` (geolocation, version
+0.3.0 or later: displaced scenes downloaded again at their true place, old Tier 2 scenes without a place set
+aside; status in lss_final.csv `geo_status`, the offset left in each image `geo_x`, `geo_y`), `calc_predictors()`
+(median images), `classify_landsat()` (cloud, snow, water probabilities). ruska takes this check over; its own
+(`geometry_check()`) only runs where it is missing.
 
 **B1. Cube and screening.** `build_cube()` (Landsat bands under Sentinel-2 names and scale, QA as
 SCL-like classes), `screen_cube()` (robust seasonal baseline per pixel, transient contamination tests in
@@ -125,7 +125,7 @@ block CV, importance, response shapes; `response = "typical"` for typical values
 | `cube/` | per-scene stacks, screening layers and caches, baselines, priors, sensor corrections, pixel fits | working data: removable, rebuildable from snowman's files |
 | `results/` | `trend_<index>.tif`, `trends.rds`, `relchange_<index>.tif` (periods, changes, breaks, episodes), `relchange_<index>_years.tif` (per year, ~90 % of relchange), `cluster.tif`, `class.tif`, `water.tif`; Sentinel-2: `metrics_*`, `uncertainty_*`, `support`, `drops`, `snow`, `colour`, `typical_features` | yes (per-year relchange optional) |
 | `results/sensitivity/` | side runs with a suffix (`_y99`, `_global`, era trends) | removable |
-| `summary/` | `site.csv` / `site.json`, `years.csv`, `landscape_trends.csv`, `timing_support.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `clusters.csv`, `classes.csv`, `shifts.csv`, `trend_sensitivity_*.csv`, `warnings.txt`; `diagnostics/`, `figures/`, `provenance/` (scene tables, priors, sensor corrections as used, ~1 MB) | yes |
+| `summary/` | `site.csv` / `site.json`, `years.csv`, `landscape_trends.csv`, `timing_support.csv`, `sensor_offsets.csv`, `sensor_sharpness.csv`, `sensor_positions.csv`, `clusters.csv`, `classes.csv`, `shifts.csv`, `trend_sensitivity_*.csv`, `warnings.txt`; `diagnostics/`, `figures/`, `provenance/` (scene tables, priors, sensor corrections as used, ~1 MB) | yes |
 
 `site_report()` writes the summary (every CSV with a `site` column); `collect_summaries()` binds the tables of many
 sites. `clean_ruska(cube, "archive")` removes `cube/` and `results/sensitivity/` and keeps the rest

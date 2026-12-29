@@ -30,7 +30,7 @@
 #' @param sample Number of pixels sampled (regular grid) for the landscape medians (default 1e5).
 #' @param summary Write the summary folder (default TRUE): `site.csv` / `site.json` (key facts, versions),
 #'   `years.csv`, `clusters.csv`, `classes.csv`, `shifts.csv`, `warnings.txt`, the sensor correction used
-#'   (`sensor_offsets.csv`, `sensor_sharpness.csv`), the landscape trends (`landscape_trends.csv`,
+#'   (`sensor_offsets.csv`, `sensor_sharpness.csv`, `sensor_positions.csv`), the landscape trends (`landscape_trends.csv`,
 #'   `timing_support.csv`), diagnostics (convergence, haze, MODIS) and `provenance/` (scene tables,
 #'   screening, clusters, priors and sensor corrections as used, ~1 MB). Every CSV has a `site` column, so
 #'   [collect_summaries()] binds them over sites.

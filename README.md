@@ -418,14 +418,18 @@ site_report(cube)                                       # warnings, summary tabl
 report_results(file.path(base_dir, site))               # one report of the kinos and ruska results
 ```
 
-Before the cube, snowman's `locate_landsat()` checks every TM scene against the terrain, lakes and other
-sensors' scenes: displaced scenes are downloaded again at their true place, and Tier 2 scenes that match
-nowhere are dropped (run it after `calc_static_predictors()` and before the classification).
-`build_cube()` then fine-tunes: `geometry_check()` compares each scene's clear NDVI with nearby OLI
-Tier 1 scenes, drops scenes whose pattern does not match the landscape (Tier 2 scenes are kept when they
-pass), and moves passing scenes by whole pixels where they are off by one or more. A scrambled Tier 2 TM
-scene reads every pixel at about the landscape mean; at Kilpisjärvi such scenes alone made bare rock
+Before the cube, snowman's `locate_landsat()` (version 0.3.0 or later) finds the place of every Landsat scene
+that can be displaced: such scenes are downloaded again at their true place, and old Tier 2 scenes whose
+place cannot be found are set aside (run it after `calc_static_predictors()` and before the classification).
+`build_cube()` takes the result over and compares no images itself; its own check (`geometry_check()`) only
+runs at sites made with older versions of snowman, and for Sentinel-2. This matters: a scrambled Tier 2 TM
+scene reads every pixel at about the landscape mean, and at Kilpisjärvi such scenes alone made bare rock
 brown by -0.018 NDVI per decade.
+
+The sensors also differ in position by a few metres. snowman measures this offset in each scene, without
+moving the image, and `sensor_offsets()` turns it into one offset per sensor relative to Landsat 8-9
+(`geometry_vectors()`). The models correct every observation for it, which matters at sharp edges such as
+snowbeds, shores and the treeline.
 
 ### What the trend model does
 

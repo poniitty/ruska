@@ -74,8 +74,8 @@
 #'   centre), and early TM (class TM0, before 1999) takes the TM offset plus the 1999-2001 value with an extra
 #'   uncertainty; "none": no period terms (TM0 then takes TM's offset with the same extra uncertainty).
 #' @param geometry Correct the sensors' systematic sub-pixel position offsets (default TRUE; needs geometry.csv
-#'   from [geometry_check()] with shift estimates): per sensor class the median remaining shift of its Tier 1
-#'   scenes against the OLI reference ([geometry_vectors()]); the models then add the expected
+#'   from [geometry_check()], whose offsets are measured by `snowman::locate_landsat()`): per sensor class the median
+#'   remaining shift of its Tier 1 scenes against the OLI reference ([geometry_vectors()]); the models then add the expected
 #'   misregistration error -(gradient of the pixel's stage-1 baseline) . shift to each observation's correction,
 #'   which matters at sharp edges (snowbeds, shores, treeline). No resampling.
 #' @param sharpness Estimate and correct the sensors' sharpness differences (default TRUE; [sensor_sharpness()]):
@@ -167,6 +167,13 @@ sensor_offsets <- function(cube, vars = NULL, reference = "OLI", n_rows = 40, pr
   so <- early_tm_offsets(so, per)
   so$scene_year <- sc_year
   so$geom <- if (isTRUE(geometry)) geometry_vectors(cube) else NULL
+  if (isTRUE(geometry) && is.null(so$geom)) {
+    txt <- paste0("The offsets of a few metres between the sensors are not corrected: ", if (snowman_checked(cube$scenes))
+      "no clear, snow-free Tier 1 scene in which snowman could measure one well" else
+        "they are not measured yet. Run snowman::locate_landsat() (version 0.3.0 or later), build_cube() and this step again")
+    # (an area of less than 2000 pixels is too small to measure them)
+    if (cube$meta$nrow * cube$meta$ncol >= 2000) warning(txt, call. = FALSE) else message(txt)
+  }
   # sensor-specific terrain terms (cillum, cdark) are kept as estimates but not applied unless asked: at Pizol
   # they made ETMd and OLI disagree on the north-south contrast in the same years (z 1.7 -> 3.4), and in the
   # terrain simulator (no sensor-specific terrain effect) the pairs gave ETMd / TM cdark +0.03 / +0.04: the terms
