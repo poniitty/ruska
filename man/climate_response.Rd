@@ -22,7 +22,8 @@ climate_response(
   max_vif = 10,
   rows_per_block = 40,
   seed = 1,
-  suffix = ""
+  suffix = "",
+  perm_block = 4
 )
 }
 \arguments{
@@ -65,6 +66,11 @@ variables) cannot be selected.}
 \item{seed}{Random seed (sample and permutations).}
 
 \item{suffix}{Appended to the output names.}
+
+\item{perm_block}{Years are permuted in blocks of this many consecutive years (default 4; 1: single years).
+Good and bad years come in runs in the greenness and in the weather, so single years are not
+exchangeable: with a lag-1 autocorrelation of 0.5 in both and no climate signal, single-year
+permutations gave p <= 0.06 in 15 \% of simulated cases, blocks of 4 in 6 \%.}
 }
 \value{
 A list (also \code{results/climate.rds}): \code{landscape} (per response and candidate model: terms,
@@ -93,8 +99,8 @@ anomalies averaged over a sample of pixels) are regressed on the landscape's cli
 linear trend, for every candidate model (\code{\link[=default_climate_models]{default_climate_models()}}). Models are compared by
 cross-validation over blocks of \code{cv_block} consecutive years, as skill over a trend-only model; the
 model with the fewest terms within one standard error of the best skill is selected (with 25-40
-years the best skill alone picks chance terms). A permutation test (climate years shuffled, the
-whole selection repeated) gives the chance of the best skill without any climate signal.
+years the best skill alone picks chance terms). A permutation test (climate years shuffled in blocks of
+\code{perm_block} years, the whole selection repeated) gives the chance of the best skill without any climate signal.
 \code{max_vif} flags candidates whose terms are collinear.
 \item \strong{Pixel sensitivities.} Every pixel gets a weighted regression of its yearly values on the
 climate variables of the selected model and a linear trend: weights 1 / (standard error^2 + residual

@@ -331,7 +331,6 @@ rr_kn <- function(cx, metric, series = NULL, section = NULL) {
   as.numeric(k$value[which(ok)[1]])
 }
 
-rr_pm <- function(est, se, d = 2) paste0(rr_fmt(est, d), " (", rr_fmt(se, 2), ")")
 
 rr_status <- function(x) c(ok = "OK", check = "**CHECK**", fail = "**PROBLEM**", info = "–")[x]
 

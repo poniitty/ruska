@@ -172,23 +172,8 @@ pen_groups <- function(pen, vars) {
   list(pens = pens, upen = upen, group = group)
 }
 
-# Internal: X'WX of every pixel for a banded basis (cubic B-splines overlap with 3 neighbours), as
-# rows of length k^2
-wcross_banded <- function(W, X, band = 3) {
-  k <- ncol(X)
-  pr <- expand.grid(i = seq_len(k), d = 0:band)
-  pr$j <- pr$i + pr$d
-  pr <- pr[pr$j <= k, ]
-  Zs <- Matrix::Matrix(X[, pr$i, drop = FALSE] * X[, pr$j, drop = FALSE], sparse = TRUE)
-  Gb <- as.matrix(W %*% Zs)
-  G <- matrix(0, nrow(W), k * k)
-  G[, (pr$j - 1) * k + pr$i] <- Gb
-  G[, (pr$i - 1) * k + pr$j] <- Gb
-  G
-}
-
 # Internal: band storage [n, k, bw + 1] (element [, i, d + 1] = A[i, i - d]) of the banded systems of
-# the season-year curves: X'WX (from wcross_banded's products) plus the penalty
+# the season-year curves: X'WX plus the penalty
 band_system <- function(W, X, pen, bw = 3, ridge = NULL) {
   k <- ncol(X)
   n <- nrow(W)

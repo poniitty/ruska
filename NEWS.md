@@ -1,3 +1,15 @@
+# ruska 0.0.5 (2026-12-30)
+
+* `climate_response()` permutes the climate years in blocks of consecutive years (`perm_block`, default 4) for its
+  permutation p. Greenness and weather both come in runs of years, so single years are not exchangeable: without any
+  climate signal and with a lag-1 autocorrelation of 0.5 in both, single-year permutations gave p <= 0.06 in 15 % of
+  simulated cases, blocks of four in 6 %. The p values of earlier runs are somewhat too small where the years are
+  autocorrelated (NDVI levels at Kilpisjarvi: 0.35).
+* `read_kinos()` reads a melt-out of 366 or more (kinos' code for snow that survived the summer) as no melt-out. It
+  was taken as a melt-out in early autumn of the next season.
+* `snow_land()` is no longer exported (an internal helper that a misplaced tag had exported).
+* Two unused internal functions removed.
+
 # ruska 0.0.4 (2026-12-29)
 
 * `report_results()` shows the tables and the figure of kinos' `snow_drivers()`: which properties of the landscape go with

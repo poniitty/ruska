@@ -5,7 +5,8 @@
 #' Reads what kinos wrote for the same site: the daily weather of the landscape (ERA5-Land cells,
 #' `kinos/weather/cells.csv` and `daily.csv.gz`) and the yearly snow maps (`kinos/results/maps/
 #' <metric>_annual.tif`: snow disappearance `sdd`, and where present onset `onset` and duration `scd`,
-#' in days of kinos' hydrological year). The weather of the landscape is the weighted mean of its cells
+#' in days of kinos' hydrological year; a melt-out of 366 or more, kinos' code for snow that survived the
+#' summer, is read as no melt-out). The weather of the landscape is the weighted mean of its cells
 #' (kinos' weights) at their weighted mean elevation; air temperature at a pixel is taken from it with
 #' kinos' lapse rate (`weather$lapse_rate` in `kinos.rds`, -6.5 degC per km by default). Snow days are
 #' converted to dates, so they can be placed in ruska's season-years whatever kinos' hydrological year.
@@ -84,6 +85,9 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
     r <- on_grid(r, tmpl, method = "near")
     yrs <- as.integer(names(r))
     v <- terra::values(r)
+    # kinos writes 367 where the snow survived the summer (its yearly maps smooth that value, so a cell at
+    # the edge of perennial snow can hold 366.x): no melt-out date, not a melt-out in early autumn
+    if (m == "sdd") v[!is.na(v) & v >= 366] <- NA
     start <- as.numeric(as.Date(sprintf("%d-%02d-01", yrs - (hydro_start_month > 1L), hydro_start_month)))
     snow[[m]] <- sweep(v, 2, start - 1, "+")
     colnames(snow[[m]]) <- yrs
@@ -111,7 +115,6 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
             class = "ruska_kinos")
 }
 
-#' @export
 # Internal: land pixels for snow gap filling (not water, shore, built-up land or fields)
 snow_land <- function(cube, tmpl) {
   m <- read_water_mask(cube, 1, terra::nrow(tmpl))

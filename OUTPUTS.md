@@ -620,7 +620,8 @@ ground. Read snow sensitivities there with care.
   - landscape trends `trend_obs`, `trend_climate`, `trend_unexplained` (+ `_se`);
   - `coefs`, `n_years`;
   - `selected`;
-  - `perm_p`: chance of that skill without any climate signal.
+  - `perm_p`: chance of that skill without any climate signal (climate years permuted in blocks of four
+    consecutive years, since good and bad years come in runs; single-year permutations in runs before 0.0.5).
 
   **Check `perm_p` before interpreting a response.**
 - `summary/climate_terms_<index>.csv`: per response and term, pixel median and 10-90 % range of the
