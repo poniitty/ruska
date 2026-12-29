@@ -1,7 +1,8 @@
 # False-positive rate of the permutation p of climate_response() when greenness and weather come in
 # runs of years (review of 2026-12-30). No climate signal: y and six weather series are independent
 # AR(1) series around a common trend; the package's own candidate models, blocked cross-validation
-# and selection are used. Result (150 series per case, 49 permutations, share with p <= 0.06):
+# and selection are used. Result of the review's run of this design (150 series per case, 49 permutations,
+# share with p <= 0.06; the shares vary by about 0.02 between runs):
 #   single-year permutations: 0.073 (no autocorrelation), 0.087 (0.35 / 0.3), 0.153 (0.5 / 0.5)
 #   blocks of four years:     0.060 (0.5 / 0.5)
 # About 4 minutes on one core.
