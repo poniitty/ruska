@@ -49,7 +49,7 @@ cube <- build_cube(site, base_dir, classification = "auto", workers = workers, m
 screen_cube(cube, workers = workers, memmax = memmax)
 terrain_layers(cube)                                   # slope / aspect from predictors/COPDEM.tif
 cluster_pixels(cube, n_clusters = n_clusters)          # greenness-curve clusters (features = "shape" for
-                                                       # shape + terrain clusters; see CLAUDE.md)
+                                                       # shape + terrain clusters; see dev/history.md)
 
 # ---- 2. Sensor harmonisation ------------------------------------------------------------------------
 # One model for all sensor differences relative to OLI (R/sensors.R, R/sensorpairfit.R, R/shade.R):

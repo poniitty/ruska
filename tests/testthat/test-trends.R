@@ -45,7 +45,7 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   ok <- px$type %in% c("heath", "meadow", "birch_forest") & !is.na(v[, "spring_shift_trend"])
   expect_gt(sum(ok), 100)
   # the trend model itself is biased by ~1.9 d / decade here (no sensor differences, no correction: +1.9);
-  # see CLAUDE.md
+  # see dev/history.md
   expect_lt(abs(mean(v[ok, "spring_shift_trend"]) - mean(real_sp[ok])), 2.5)
   expect_lt(abs(mean(v[ok, "autumn_shift_trend"]) - mean(real_au[ok])), 2)
   expect_gt(mean(v[ok, "amplitude_rel_trend"]), 0.02)
@@ -74,8 +74,16 @@ test_that("fit_trends() recovers simulated timing and greenness trends on a spar
   expect_true(all(c("offset", "se", "z") %in% names(dg$ndvi$residual)))
   expect_true(file.exists(ruska_file(cube, "trend_diagnostics.json")))
   expect_true(nzchar(paste(readLines(ruska_file(cube, "trend_diagnostics.json")), collapse = "")))
-  # a shorter trend period: finite estimates, wider standard errors
-  suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 6, year_range = c(2011, 2020)))
+  # a shorter trend period: finite estimates, wider standard errors. One of the pilot rows has no observation at all, like
+  # a row of sea or the edge of the images
+  local({
+    block_data <- ruska:::pm_block_data
+    testthat::local_mocked_bindings(pm_block_data = function(cube, row, nrows, ...) {
+      d <- block_data(cube, row, nrows, ...)
+      if (nrows == 1 && row == 10) list(cols = integer(0), npix = d$npix, cl = d$cl, bv = d$bv, static = d$static) else d
+    }, .package = "ruska")
+    suppressMessages(fit_trends(cube, vars = "ndvi", n_draws = 6, year_range = c(2011, 2020)))
+  })
   v2 <- terra::values(terra::rast(ruska_file(cube, "trend_ndvi.tif")))
   expect_gt(mean(is.finite(v2[ok, "peak_trend"])), 0.9)
   expect_gt(stats::median(v2[ok, "peak_trend_se"], na.rm = TRUE), stats::median(v[ok, "peak_trend_se"]))

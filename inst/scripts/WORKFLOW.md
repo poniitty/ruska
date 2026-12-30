@@ -142,7 +142,7 @@ Sizes (Kilpisjarvi Landsat subset, 150 x 150 px, 1076 scenes; x20 at 20 km): cub
 - Shade surface: NDVI only; NIRv and NDMI have no surface yet (their dark-pixel pattern is smaller in the
   cells: see `global_model_cv.csv`, dark_bias columns).
 - Cast shadows (horizon) are not in the surface; the new pair set stores horizon angles for this.
-- Test landscapes (9 sites, full B2-B5 with this correction; CLAUDE.md "Step 5"): runs end to end; the shade
+- Test landscapes (9 sites, full B2-B5 with this correction; dev/history.md "Step 5"): runs end to end; the shade
   surface removes most of the earlier pole-slope greening pattern at steep sites; Kilpisjarvi is now robust to
   dropping the TM era. Svalbard (no local pairs) is under-corrected by the prior (residual ETM - OLI -0.056 in its
   shared year; trend 0.038 / decade): high-Arctic sparse landscapes need the polar pair sample in the prior, and

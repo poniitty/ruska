@@ -385,11 +385,10 @@ sim_terrain_setup <- function(terrain, tmpl, satid, date) {
   } else if (inherits(tt$dem, "SpatRaster")) {
     dem <- terra::resample(terra::project(tt$dem, terra::crs(tmpl)), big, method = "bilinear")
   } else {
+    # around the site the heights of its edges go on (a buffer at the mean height stood as a wall next to low edges)
     m <- as.matrix(tt$dem)
-    dem0 <- terra::rast(tmpl); terra::values(dem0) <- as.vector(t(m))
-    dem <- terra::extend(dem0, b)
-    v <- terra::values(dem)[, 1]; v[is.na(v)] <- mean(m)             # flat buffer
-    terra::values(dem) <- v
+    inside <- function(n) pmin(pmax(seq_len(n + 2 * b) - b, 1), n)
+    dem <- terra::rast(big); terra::values(dem) <- as.vector(t(m[inside(nr), inside(nc)]))
   }
   sl <- terra::terrain(dem, "slope", unit = "radians"); as <- terra::terrain(dem, "aspect", unit = "radians")
   inner <- terra::crop(c(dem, sl, as), tmpl)

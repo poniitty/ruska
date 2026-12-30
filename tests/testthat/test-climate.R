@@ -63,6 +63,15 @@ test_that("climate_response() and recovery() run on a synthetic site with kinos 
   cf <- climate_features(cube, kn, cells = 1:50)
   expect_equal(dim(cf$X), c(50, length(years), 11))
   expect_true(all(is.finite(cf$X[, , "t_summer"])))
+  # weather without humidity, as from daily rasters: everything else works without it
+  wf <- file.path(b, "synthetic_ls", "kinos", "weather", "daily.csv.gz")
+  save_w <- function(w) { con <- gzfile(wf, "w"); on.exit(close(con)); utils::write.csv(w, con, row.names = FALSE) }
+  w <- utils::read.csv(gzfile(wf)); dry <- w; dry$Td <- NA; dry$VPD <- NA
+  save_w(dry)
+  expect_message(kd <- read_kinos(cube), "no complete series of Td, VPD")
+  X <- climate_features(cube, kd, cells = 1:50)$X
+  expect_true(all(is.na(X[, , "vpd_summer"]))); expect_equal(X[, , "t_summer"], cf$X[, , "t_summer"])
+  save_w(w)
   cr <- suppressMessages(climate_response(cube, kinos = kn, responses = c("spring_shift", "mean"), n_perm = 19,
                                           min_years = 6))
   L <- cr$landscape

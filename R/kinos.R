@@ -59,6 +59,11 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
   w <- cells$weight[match(d$cell_id, cells$cell_id)]
   w[is.na(w)] <- 0
   vars <- intersect(c("T", "P", "SW", "Td", "VPD"), names(d))
+  # variables without values, or with values for a part of the days only, are left out: weather from daily rasters has no
+  # humidity, for example
+  lack <- vars[vapply(vars, function(v) mean(!is.finite(d[[v]])) > 0.05, logical(1))]
+  if (length(lack)) message("The weather of kinos has no complete series of ", paste(lack, collapse = ", "), ": left out")
+  vars <- setdiff(vars, lack)
   key <- as.integer(d$date)
   sw <- tapply(w, key, sum)
   daily <- data.frame(date = as.Date(as.integer(names(sw)), origin = "1970-01-01"))
