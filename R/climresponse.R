@@ -39,8 +39,8 @@ default_climate_models <- function() {
 #'    linear trend, for every candidate model ([default_climate_models()]). Models are compared by
 #'    cross-validation over blocks of `cv_block` consecutive years, as skill over a trend-only model; the
 #'    model with the fewest terms within one standard error of the best skill is selected (with 25-40
-#'    years the best skill alone picks chance terms). A permutation test (climate years shuffled, the
-#'    whole selection repeated) gives the chance of the best skill without any climate signal.
+#'    years the best skill alone picks chance terms). A permutation test (climate years shuffled in blocks of
+#'    `perm_block` years, the whole selection repeated) gives the chance of the best skill without any climate signal.
 #'    `max_vif` flags candidates whose terms are collinear.
 #' 2. **Pixel sensitivities.** Every pixel gets a weighted regression of its yearly values on the
 #'    climate variables of the selected model and a linear trend: weights 1 / (standard error^2 + residual
@@ -83,6 +83,10 @@ default_climate_models <- function() {
 #' @param sample Pixels sampled for the landscape models.
 #' @param cv_block Length of the blocks of consecutive years left out in cross-validation.
 #' @param n_perm Permutations of the climate years.
+#' @param perm_block Years are permuted in blocks of this many consecutive years (default 4; 1: single years).
+#'   Good and bad years come in runs in the greenness and in the weather, so single years are not
+#'   exchangeable: with a lag-1 autocorrelation of 0.5 in both and no climate signal, single-year
+#'   permutations gave p <= 0.06 in 15 % of simulated cases, blocks of 4 in 6 %.
 #' @param max_vif Candidates whose terms have a larger variance inflation factor (collinear climate
 #'   variables) cannot be selected.
 #' @param rows_per_block Rows of the cube per block of pixel fits.
@@ -112,7 +116,7 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
                              models = default_climate_models(), kinos = NULL, year_range = NULL,
                              min_support = 2, min_years = 8, min_share = 0.2, min_pixel_share = 0.75, min_land_years = 10,
                              sample = 20000, cv_block = 3,
-                             n_perm = 99, max_vif = 10, rows_per_block = 40, seed = 1, suffix = "") {
+                             n_perm = 99, max_vif = 10, rows_per_block = 40, seed = 1, suffix = "", perm_block = 4) {
   cube <- open_cube(cube)
   if (is.null(kinos)) kinos <- read_kinos(cube)
   responses <- intersect(responses, names(models))
@@ -208,7 +212,7 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
     cands <- candidate_sets(models[[resp]])
     res <- landscape_select(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block, max_vif)
     perm <- perm_skill(y_land[keep], Xl[keep, , drop = FALSE], t10[keep], years[keep], cands, cv_block,
-                       n_perm, seed)
+                       n_perm, seed, perm_block)
     res$table <- cbind(response = resp, period_start = min(years[keep]), period_end = max(years[keep]),
                        res$table, n_years = sum(keep),
                        perm_p = (1 + sum(perm >= max(res$skill))) / (1 + length(perm)))
@@ -391,15 +395,30 @@ landscape_select <- function(y, X, t, years, cands, block, max_vif = 10) {
   list(table = tab, skill = tab$cv_skill)
 }
 
-# Internal: cross-validated skill of the best candidate with climate years permuted (selection repeated)
-perm_skill <- function(y, X, t, years, cands, block, n_perm, seed) {
+# Internal: cross-validated skill of the best candidate with climate years permuted (selection repeated).
+# The years are permuted in blocks of perm_block consecutive years (perm_rows()): greenness and weather both
+# come in runs of years, and single years shuffled freely are then not exchangeable (simulated, 37 years, no
+# climate signal, lag-1 autocorrelation 0.5 in both: p <= 0.06 in 15 % of the cases with single years, in
+# 6 % with blocks of 4; with 0.35 and 0.3: 9 %; without autocorrelation 7 %).
+perm_skill <- function(y, X, t, years, cands, block, n_perm, seed, perm_block = 4) {
   if (n_perm < 1) return(numeric(0))
   set.seed(seed + 1)
   m0 <- cv_mse(y, X[, 0, drop = FALSE], t, years, block)
   vapply(seq_len(n_perm), function(i) {
-    Xp <- X[sample(nrow(X)), , drop = FALSE]
+    Xp <- X[perm_rows(nrow(X), perm_block), , drop = FALSE]
     max(vapply(cands, function(v) 1 - cv_mse(y, Xp[, v, drop = FALSE], t, years, block) / m0, 0))
   }, 0)
+}
+
+# Internal: a permutation of n consecutive years that keeps runs of `block` years together: the series is
+# turned round by a random number of years (so the blocks start anywhere) and its blocks are shuffled;
+# block <= 1: single years
+perm_rows <- function(n, block = 4) {
+  if (n < 2) return(seq_len(n))
+  if (is.null(block) || block <= 1 || n < 3 * block) return(sample.int(n))
+  i <- ((seq_len(n) + sample.int(n, 1) - 2) %% n) + 1
+  st <- seq(1, n, by = block)
+  i[unlist(lapply(st[sample.int(length(st))], function(a) a:min(a + block - 1, n)))]
 }
 
 # Internal: weighted regression of every pixel's yearly values on climate and a trend.

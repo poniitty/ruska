@@ -2535,3 +2535,28 @@ illumination and acquisition geometry, identified from overlap periods). A separ
   - Where nearly the whole cluster was hit (< 10 px or < 5 % without an event) nothing tells the course without the event:
     NA (simulated drought in heath and meadow: spurious -0.015 / -0.045 with the landscape's course instead). For the same
     reason no "anomaly" source: at Kilpisjarvi 71 % of the pixels have such a year, 92-99 % in three clusters.
+- Second review of snowman, kinos and ruska together (2026-12-30, branch `review-2026-12-30` in all three; the
+  maintainer asked for methods, logic, maths, code, harmonisation, speed, outputs, parsimony, tests and ideas;
+  report: Claude Doc "Review of snowman, kinos and ruska (30 Dec 2026)"). Test suites on R 4.5.3 / terra from
+  conda-forge with NOT_CRAN: snowman 52 tests, kinos 54, ruska all files, no failures before the changes.
+  - kinos (0.0.0.9006): `assess_reliability()` compared plain yearly means over the pixel-years that the images
+    bracket; those are other pixels every year, so a simulated model without skill between years reached r 0.94
+    (reconstruction) / 0.85 (images alone). Now anomalies from each pixel's own normal (`metric_skill()`): r 0.
+    The model r values of the kinos draft (0.91-0.99; images alone 0.97 / 0.86, onset 0.20 / 0.55) are to be
+    made again. `ols_trend()` takes the lag-1 autocorrelation as ruska's `pooled_ac1()` does (bias undone, one
+    value per landscape; coverage at rho 0.35 and 43 years 91 -> 93 %), Sen interval and MK z widened alike.
+    `climate_controls()` gives `r2_adj`.
+  - ruska (0.0.5): `climate_response(perm_block = 4)`: block permutation of the climate years (`perm_rows()`);
+    simulated false positives at p <= 0.06 without signal: single years 7 % (no autocorrelation), 9 % (0.35 /
+    0.3), 15 % (0.5 / 0.5); blocks of four 6 % at 0.5 / 0.5. `read_kinos()` reads melt-out >= 366 (kinos: snow
+    survived) as NA. `snow_land()` was exported by a stray tag. `wcross_banded()`, `rr_pm()` removed (unused).
+  - Not changed, for the maintainer to decide (see the report): year labels differ in the southern hemisphere
+    (kinos hydrological year named by its end, ruska season-year by date minus start day: Kosciuszko winter 2019
+    is kinos 2020, the summer after it ruska 2019; `snow_scd_change()` picks kinos layers by ruska's years); one
+    pass for fit_pixels() + fit_trends(); `cluster_priors(max_pixels)` 2e4 at large sites; sensor-offset errors
+    of TM and ETM+ are correlated (TM is tied through ETM+) but drawn independently in the trend SEs, and the
+    level-shape, haze, timing and shade terms are not propagated; trends are linear by construction (report a
+    curvature diagnostic); the term families of the sensor correction should be judged by their effect on a
+    landscape trend, not on pair RMSE; roxygen2 8.x rewrites NAMESPACE and DESCRIPTION differently from 7.3.1
+    (the S3method lines were dropped with `load_source`): the help pages of this branch were made with it and
+    NAMESPACE / DESCRIPTION restored by hand.

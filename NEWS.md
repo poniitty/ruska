@@ -1,4 +1,4 @@
-# ruska 0.0.5 (2026-12-29)
+# ruska 0.0.6 (2026-12-30)
 
 * **`event_trends()` counts the whole effect of a browning event.** Up to now a pixel counted as recovered once three
   quarters of its loss were back, and the rest went to the background trend. In a long record this rest is most of the
@@ -15,6 +15,18 @@
     inform a pixel's slope, and `n_lasting` / `share_px_lasting` are replaced by `legacy` / `share_px_legacy`.
   - Bad years of the whole landscape (`source = "anomaly"`) have no undisturbed pixels to compare with. The call now gives
     a message and no result. In `run_full_site.R` it had overwritten the result for the local events; it is no longer made.
+
+# ruska 0.0.5 (2026-12-30)
+
+* `climate_response()` permutes the climate years in blocks of consecutive years (`perm_block`, default 4) for its
+  permutation p. Greenness and weather both come in runs of years, so single years are not exchangeable: without any
+  climate signal and with a lag-1 autocorrelation of 0.5 in both, single-year permutations gave p <= 0.06 in 15 % of
+  simulated cases, blocks of four in 6 %. The p values of earlier runs are somewhat too small where the years are
+  autocorrelated (NDVI levels at Kilpisjarvi: 0.35).
+* `read_kinos()` reads a melt-out of 366 or more (kinos' code for snow that survived the summer) as no melt-out. It
+  was taken as a melt-out in early autumn of the next season.
+* `snow_land()` is no longer exported (an internal helper that a misplaced tag had exported).
+* Two unused internal functions removed.
 
 # ruska 0.0.4 (2026-12-29)
 
