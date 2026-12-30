@@ -126,6 +126,21 @@ test_that("non-timing indices take the timing variable's information for their c
   expect_equal(ruska:::timing_info_var(pri, "ndvi"), "ndvi")
 })
 
+test_that("offsets that rest on another sensor's offset share its error", {
+  cc <- data.frame(sensor = c("ETM", "ETMd", "TM", "TM0"), offset_parent = c(NA, NA, NA, "TM"),
+                   offset_extra_sd = c(NA, NA, NA, 0.004))
+  h <- rbind(c(-0.2, 0.1, -0.15, -0.05), c(-0.1, 0.05, -0.2, 0))
+  sd <- c(0.008, 0.02, 0.010, 0.0108)
+  p <- ruska:::independent_offset_errors(h, sd, cc)
+  # the same variance as with the errors' joint covariance: TM = ETM+ and a part of its own, early TM = TM and its own
+  L <- rbind(ETM = c(0.008, 0, 0, 0), ETMd = c(0, 0.02, 0, 0), TM = c(0.008, 0, 0.006, 0), TM0 = c(0.008, 0, 0.006, 0.004))
+  expect_equal(as.numeric(p$h^2 %*% p$sd^2), diag(h %*% L %*% t(L) %*% t(h)))
+  expect_gt(as.numeric(p$h[1, ]^2 %*% p$sd^2), as.numeric(h[1, ]^2 %*% sd^2))
+  # without ETM+ (or with a single sensor) nothing is shared
+  one <- ruska:::independent_offset_errors(h[, 3, drop = FALSE], sd[3], cc[3, ])
+  expect_equal(one, list(h = h[, 3, drop = FALSE], sd = sd[3]))
+})
+
 test_that("detrended priors remove each cluster's linear timing trend", {
   yrs <- 2001:2010
   D <- array(0, c(2, length(yrs), 2))

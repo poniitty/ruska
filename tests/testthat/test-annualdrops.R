@@ -69,6 +69,38 @@ test_that("annual_drops() maps a planted defoliation and little else", {
   expect_equal(et$trend_all[1], et$trend_background[1] + et$event_effect[1], tolerance = 1e-3)
   # pixels outside the patch: hardly any effect
   expect_lt(abs(mean(e[other, "event_effect"], na.rm = TRUE)), 0.005)
+  # a drop that stays, in a landscape that rises: the drop's part of the slope is the event's, the shared rise
+  # the background's
+  put <- function(name, change) {
+    f <- ruska_file(cube, name)
+    r <- terra::rast(f)
+    r <- terra::setValues(r, change(terra::values(r)))
+    tmp <- tempfile(fileext = ".tif")
+    terra::writeRaster(r, tmp, datatype = "FLT4S")
+    file.copy(tmp, f, overwrite = TRUE)
+  }
+  y <- 2007:2018
+  put("metrics_ndvi.tif", function(v) {
+    k <- paste0(y, "_mean")
+    v[, k] <- rep(0.5 + 0.12 * (y >= 2012), each = nrow(v))
+    v[ev, k] <- v[ev, k] - rep(0.15 * (y >= 2010), each = length(ev))
+    v
+  })
+  put("drops_relchange_ndvi.tif", function(v) {
+    v[] <- 0
+    v[ev, c("2010", "2011")] <- -0.15
+    v
+  })
+  et <- suppressMessages(event_trends(cube, year_range = range(y)))
+  e <- terra::values(terra::rast(ruska_file(cube, "event_trends_ndvi.tif")))
+  full <- ev[e[ev, "n_years"] == length(y)]
+  expect_gt(length(full), 0)
+  slope <- function(v) rep(10 * stats::coef(stats::lm(v ~ y))[[2]], length(full))
+  expect_equal(e[full, "event_effect"], slope(-0.15 * (y >= 2010)), tolerance = 1e-4)
+  expect_equal(e[full, "trend_background"], slope(0.12 * (y >= 2012)), tolerance = 1e-4)
+  expect_equal(e[full, "legacy"], rep(-0.15, length(full)), tolerance = 1e-4)
+  expect_equal(et$event_effect[1], slope(-0.15 * (y >= 2010))[1] * mean(is.finite(e[ev, "trend_all"])) * length(ev) / et$n_px[1],
+               tolerance = 0.02)
 })
 
 # yearly values with a drop of `delta` in year t0 that recovers with completeness C and time scale tr (years)
@@ -112,22 +144,45 @@ test_that("drops are found whether the pixel recovers or not", {
   expect_equal(st$a, 0.5)
 })
 
-test_that("event_trends() keeps one slope around an event that is not regained", {
+test_that("the effect of events is found whether the loss is regained or not", {
+  set.seed(6)
+  yrs <- 1987:2026
+  n <- 4000
+  # pixels relative to their cluster: own level, own slope (sd 0.004 per decade) and scatter with lag-1 correlation 0.3
+  noise <- matrix(stats::rnorm(n * length(yrs), 0, 0.015 * sqrt(1 - 0.3^2)), n)
+  for (t in 2:length(yrs)) noise[, t] <- noise[, t] + 0.3 * noise[, t - 1]
+  N <- stats::rnorm(n, 0, 0.05) + outer(stats::rnorm(n, 0, 4e-4), yrs - 2006) + noise
+  N[matrix(stats::runif(length(N)), n) < 0.2] <- NA
+  f <- ols_rows(N, is.finite(N), yrs)
+  ac <- pooled_ac1(N - f$a - outer(f$b, yrs))
+  expect_equal(ac, 0.3, tolerance = 0.2)
+  cs <- cluster_scatter(rbind(c(0, 0, 0, 0), c(sum(f$b^2), sum(f$se^2), sum(f$s2), n)), ac)
+  expect_equal(10 * sqrt(cs$t2[2]), 0.004, tolerance = 0.2)
+  expect_equal(cs$t2[1], cs$t2[2])                         # a cluster without pixels takes the value of all
+  for (left in c(0, 0.3, 1)) for (first in c(1998, 2006, 2018)) {
+    d <- 0.07 * ifelse(yrs < first, 0, ifelse(yrs < first + 2, 1, left))
+    X <- N - rep(d, each = n)
+    ev <- is.finite(X) & rep(yrs %in% c(first, first + 1), each = n)
+    ev[is.na(ev)] <- FALSE
+    x <- event_course(X, ev, yrs, 5, rep(cs$s2[2], n), rep(cs$t2[2], n))
+    i <- which(x$hit & x$n0 >= 3 & rowSums(ev) == 2)
+    fa <- ols_rows(X, is.finite(X), yrs)
+    h <- ifelse(is.finite(X), fa$h, 0)
+    eff <- rowSums(h * x$since * ifelse(is.finite(X), X - x$own, 0))
+    true <- -rowSums(h * rep(d, each = n))
+    w <- x$weights(h * x$since)
+    z <- (eff - true) / sqrt(x$s2 * rowSums(w$g^2) + w$left)
+    expect_lt(abs(10 * mean((eff - true)[i])), 3e-4)
+    expect_gt(mean(abs(z[i]) < 1.96), 0.9)
+    expect_lt(mean(abs(z[i]) < 1.96), 0.99)
+  }
+})
+
+test_that("ols_rows() fits one slope with a level per stage", {
   yrs <- 1991:2020
-  y <- rbind(passing = 0.01 * (yrs - 1991) / 10, lasting = 0.01 * (yrs - 1991) / 10)
-  D <- matrix(0, 2, 30)
-  D[1, 15:16] <- c(-0.1, -0.05)
-  y[1, 15:16] <- y[1, 15:16] + D[1, 15:16]
-  D[2, 15:19] <- -0.1
-  y[2, 15:30] <- y[2, 15:30] - 0.1
-  r <- event_exclusion(y, D < 0, D)
-  expect_equal(which(r$ex[1, ]), 15:16)
-  expect_true(all(r$stage[1, ] == 0))
-  expect_equal(which(r$ex[2, ]), 15:20)
-  expect_equal(which(r$stage[2, ] == 1), 21:30)
-  f <- ols_rows(y, !r$ex, yrs, r$stage)
-  expect_equal(10 * f$b, c(0.01, 0.01), tolerance = 1e-8)          # the background slope, without the step
-  expect_lt(10 * ols_rows(y, !is.na(y), yrs)$b[2], -0.03)          # the full trend with it
+  y <- rbind(0.01 * (yrs - 1991) / 10, 0.01 * (yrs - 1991) / 10 - 0.1 * (yrs > 2005))
+  f <- ols_rows(y, matrix(TRUE, 2, 30), yrs, rbind(rep(0L, 30), (yrs > 2005) * 1L))
+  expect_equal(10 * f$b, c(0.01, 0.01), tolerance = 1e-8)
   # one stage: ordinary least squares
   set.seed(1)
   z <- matrix(stats::rnorm(60), 2)

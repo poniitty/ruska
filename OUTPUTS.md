@@ -440,31 +440,33 @@ units), `median_z`. Figures: `summary/figures/drop_area_*.png`, `drop_maps_*.png
 ### 6.2b Trends with and without the events: `event_trends_<index>.tif`, `summary/event_trends_<index>.csv`
 
 `event_trends()`: the slope of the pixel's yearly season mean (default) over the trend period (equal
-weight per season-year), split into a background trend and the events' effect. Event years are the drop
-years of `drops_<source>_<index>.tif` (default relchange: local events; with source "anomaly" also
-landscape-wide ones; the file name does not say which, the CSV's `source` column does) and the following
-years until 75 % of the drop is regained (at most 5 years from the event's first year). An event that is not
-regained by then is a lasting one: the later years count again, on a level of their own, and the step
-belongs to the event's effect. Background = the pixel's own line over the other
-years relative to its cluster's year values, plus the cluster's slope. Vegetated pixels only (`class.tif`
-2-4); static, masked and pixels with fewer than 8 usable years are NA.
+weight per season-year), split into a background trend and the events' effect. Events are the drops of
+`drops_relchange_<index>.tif` (relative to the landscape; bad years of the whole landscape are no events here).
+All years from a pixel's first drop on are compared with its course without the event: the year values of the
+cluster's pixels without events, plus the pixel's own level (from the years before) and slope relative to them,
+the slope drawn towards the cluster's by the weight of its evidence. The effect is what the departures from this
+course add to the slope: the drop, the regrowth and the loss that stays. No rule decides when a pixel
+has recovered, so a later change with another cause counts for the event too. Vegetated pixels only
+(`class.tif` 2-4); static and masked pixels and those with fewer than 8 usable years are NA, and so are
+pixels with an event that have fewer than 3 years before it, or whose cluster has hardly any pixels without one.
 
 | Layer | Meaning |
 |---|---|
 | `trend_all`, `trend_all_se` | Least-squares trend of the yearly values, per decade |
 | `trend_background`, `trend_background_se` | Trend without the events (equal to `trend_all` where there were none) |
 | `event_effect`, `event_effect_se` | `trend_all - trend_background`; negative: the events pulled the trend down |
-| `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; drop + recovery years replaced |
+| `n_years`, `n_event_years`, `n_excluded` | Years used; drop years; years with data from the first drop on |
 | `first_event` | Season-year of the first drop |
-| `n_lasting` | Events whose drop was not regained (each with a step in the background fit) |
+| `legacy`, `legacy_se` | Mean departure from the course without the event in the years after the last drop (index units); negative: part of the loss has stayed |
 
-CSV rows: `landscape` (from the mean series of all fitted pixels, a pixel's missing years taken from its own
-line; SEs from the series' year-to-year scatter), `pixels`
+CSV rows: `landscape` (from the mean series of all fitted pixels, years without data filled alike in the
+observed and the background series; SEs of the trends from the series' year-to-year scatter, SE of the effect
+from the scatter that the event pixels share before their events), `pixels`
 (means of the pixel values) and per `cluster`; columns `trend_all`, `trend_background`, `event_effect`,
-`event_share` (effect / trend), `share_px_with_events`, `share_px_lasting`, `share_px_effect_sig` (|effect| > 2 SE),
-`period_start` / `period_end`, `source`. Synthetic check: the effect is found where planted but about 20 %
-too small (events missed by the drop maps and events at the end of the period, where the background is
-extrapolated).
+`event_share` (effect / trend), `share_px_with_events`, `share_px_legacy` (legacy below -2 SE), `legacy` (mean of
+the pixels with an event), `share_px_effect_sig` (|effect| > 2 SE), `period_start` / `period_end`. Checks: events
+planted in real pixel series were found without bias and the SEs held; on six synthetic sites 91-101 % of the true
+effect was found. Events that the drop maps missed stay in the background.
 
 ### 6.3 Recovery: `recovery_<index>.tif`, `recovery_<index>.csv.gz`, `summary/recovery_<index>.csv`
 
@@ -600,7 +602,7 @@ Per response `<r>` and each feature `<f>` of the selected model:
 | `<r>_<f>_std` | Effect of a one-standard-deviation year of that feature |
 | `<r>_trend_obs` | Observed trend of the response, per decade |
 | `<r>_trend_climate` | Climate-expected part: sensitivity x the trend of each feature |
-| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error, and the part of the climate signal lost through errors in the weather and melt-out data): not the same as non-climatic |
+| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error, and the part of the climate signal lost through errors in the weather and melt-out data): not the same as non-climatic. The SE allows for runs of good and bad years |
 | `<r>_climate_sd` | SD of the climate-driven part of the yearly values |
 | `<r>_resid_sd` | Residual SD beyond measurement error (erratic variation) |
 | `<r>_climate_share` | Climate share of the year-to-year variance |
@@ -693,7 +695,7 @@ responses, with the response's own years) where kinos' `results/maps/scd_annual.
 
 | Layer | Unit | Meaning |
 |---|---|---|
-| `snow_scd_change` | days / decade | Least-squares trend of kinos' yearly snow-cover duration over the years (hydrological year Y = the winter before season-year Y). Every pixel kinos mapped has a value: a year without snow counts as few snow days, not as missing |
+| `snow_scd_change` | days / decade | Least-squares trend of kinos' yearly snow-cover duration over the years (each season-year with the hydrological year in which its growing season starts, so the snow before it). Every pixel kinos mapped has a value: a year without snow counts as few snow days, not as missing |
 | `snow_change_imputed` | 0/1 | 1 = filled from the terrain and the nearby open ground (kinos leaves forests out) |
 
 ### 9.4 `treeline.tif`
@@ -792,6 +794,7 @@ One row per season-year (landscape medians over a pixel sample):
 
 | Column | Meaning |
 |---|---|
+| `season_year`, `kinos_year` | The season-year, and kinos' number (`hyear`) of the hydrological year with the snow before that season. Join the yearly tables of the two packages by `kinos_year`: the numbers are the same in the north; south of the equator kinos' is one higher (it names a year by its end, ruska a season by its start) |
 | `scenes`, `scenes_used`, `scenes_in_window`, `whole_scene_flags`, `cloud_fraction` | Data |
 | `spring_shift`, `autumn_shift` | Landscape shifts (days, positive = later) from the cluster priors |
 | `spring_info`, `autumn_info` | Timing information relative to a well-observed year (upper quartile of the years with data); below 0.2 the shift is not determined |

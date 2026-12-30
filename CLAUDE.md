@@ -2507,6 +2507,34 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     sensor_offsets() warns when it has no offsets (a message where the site has < 2000 px). Whole chain on the real
     Kilpisjarvi 10 km subset from the scene table of snowman 0.3.0 (cube, screening, offsets, priors on 3300 px, trends on
     2000 px, report): no errors, priors converged in 13 passes.
+- Event effects on trends, redefined (2026-12-29, branch `event-legacy`; found while testing Section 7.6 of the methods
+  description). The rule "event years = drop years + years until 75 % is regained (at most 5), later years on a level of their
+  own only if not regained" booked the legacy of partly regained events to the background. It also mixed units: the
+  drop's depth came from the relative-change maps (Kilpisjarvi 2004: -0.16, middle of the season) and was compared with
+  the yearly season mean (-0.063), so 40 % regained could pass. Outbreak pixels of 2004-05 without other events (2076 px),
+  net of their clusters and relative to 1999-2003: -0.063 in 2004-05, -0.012 in 2006-10, -0.021 in 2011-15, -0.015 since.
+  - Now (`event_course()`): all years from the first drop on belong to the event. Course without it = cluster's year values
+    (pixels without any event) + own level (undisturbed years before, >= 3) + own slope (these years, and the years > 5
+    after the last drop on a level of their own) x w, w = t^2 / (t^2 + se^2), t = spread of the true own slopes in the cluster
+    (moments; pixels without events). Effect = sum over the years since of h_t (y_t - course_t), h = weights of the OLS slope;
+    background = trend - effect; `legacy` = mean departure after the last drop. Errors: `weights()` propagates the scatter of
+    the cluster's undisturbed pixels (`cluster_scatter()`, widened for the lag-1 correlation, 0.22 here) through values, level
+    and slope, plus the part of the own slope drawn away.
+  - Planted events in 3000 of the 15 013 real Kilpisjarvi series without events (first year 1999 / 2004 / 2013 / 2021; back within
+    1-3 years, a quarter, half or all of the loss staying): bias <= 0.0002 per decade, RMSE 0.0016-0.0027, 1.96 SE hold 89-97 %.
+    0.0.4 on the same events (drop map depth 2.5 x the yearly one): bias +0.0058 with a quarter staying (true -0.0043),
+    +0.0104 with half (true -0.0104), +0.0034 with all; with the depth in the yearly unit +0.0050 / +0.0054 / +0.0002. Using only the
+    years before for the own slope: RMSE 0.0029-0.0034; later years only where their level is significantly low: bias 0.0009.
+    Landscape effect, 80 draws of 400 px in one cluster: rms z 1.18, 88 % within 1.96 SE (error from the scatter that the
+    event pixels share before their events).
+  - Six synthetic sites (24 x 24, 2003-2020, no drought, 40 % of the birch defoliated on day 170; truth = difference to the
+    same site with severity 0): 2016 with 60 % regained 93 / 98 / 101 % of the effect (old 77 / 92 / 104), 2010 with nothing
+    regained 91 / 100 / 93 % (old 67 / 109 / 56); others |z| > 2 in 0-0.4 %; landscape within 0.0011 (SE 0.0003-0.002).
+  - Kilpisjarvi NDVI mean 1984-2026: +0.0043 = +0.0056 - 0.0013 (+- 0.0002). First hit in 2004-05: 15 % of the pixels, 70 % of the
+    effect, legacy -0.020 / -0.012 (2004 / 2005); first hit in 2013 -0.012, 2021 -0.003.
+  - Where nearly the whole cluster was hit (< 10 px or < 5 % without an event) nothing tells the course without the event:
+    NA (simulated drought in heath and meadow: spurious -0.015 / -0.045 with the landscape's course instead). For the same
+    reason no "anomaly" source: at Kilpisjarvi 71 % of the pixels have such a year, 92-99 % in three clusters.
 - Second review of snowman, kinos and ruska together (2026-12-30, branch `review-2026-12-30` in all three; the
   maintainer asked for methods, logic, maths, code, harmonisation, speed, outputs, parsimony, tests and ideas;
   report: Claude Doc "Review of snowman, kinos and ruska (30 Dec 2026)"). Test suites on R 4.5.3 / terra from
@@ -2532,3 +2560,20 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     landscape trend, not on pair RMSE; roxygen2 8.x rewrites NAMESPACE and DESCRIPTION differently from 7.3.1
     (the S3method lines were dropped with `load_source`): the help pages of this branch were made with it and
     NAMESPACE / DESCRIPTION restored by hand.
+- Follow-up of the second review (2026-12-30, branch `event-legacy`, version 0.0.6; its changes checked on real runs):
+  - `read_kinos()`: with melt-out >= 366 read as NA, a cell with snow in every summer had no value left and was
+    filled as a forest gap (100 of 100 cells of a glacier drawn into the Kilpisjarvi maps, melt-out day 130-242). A gap is
+    now a cell that kinos has no value for (`mapped`).
+  - `climate_response()`: `widen_trend_se()` widens the SE of the unexplained trend by `ac_inflation()` of the pooled
+    residual autocorrelation (bias undone), landscape line alike. Kilpisjarvi: 0.13 spring, 0 autumn, 0.48 peak, 0.37
+    season mean; pixels with |z| > 2 there 6.8 -> 1.5 % (season mean), 9.9 -> 0.3 % (peak). Simulated 95 % intervals (38
+    years, 200 landscapes, rho 0 / 0.37 / 0.5): pixels 94 / 87 / 79 % -> 94 / 95 / 94 %, landscape 96 / 87 / 73 % ->
+    96 / 91 / 91 %.
+  - `perm_block` checked with another simulation (300 series, 37 years, rho 0.5 in both): p <= 0.05 in 16 % with single
+    years, 6 % with blocks of four; at Kilpisjarvi the p values do not change (0.002 / 0.002, 0.024 / 0.014, 0.66 / 0.64,
+    0.026 / 0.018).
+  - `independent_offset_errors()`: TM = ETM+ plus a part of its own, early TM = TM plus its own. Landscape SE of the season-
+    mean NDVI trend 0.00430 -> 0.00431 Kilpisjarvi, 0.00349 -> 0.00341 Pizol, 0.00773 -> 0.00846 Svalbard, 0.00619 -> 0.00626
+    Kilimanjaro.
+  - `kinos_year_shift()`: 0 in the north, 1 where the growing season starts after kinos' year has begun; `kinos_year` in
+    years.csv joins the yearly tables of the two packages.

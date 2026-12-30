@@ -1,50 +1,62 @@
 #' How much of a trend comes from browning events
 #'
-#' Splits each pixel's trend into a background trend and the part that its browning events (significant
-#' drops and the years until it recovered) add to it. The full trend is the least-squares slope of the
-#' pixel's yearly metric ([fit_pixels()], e.g. the season mean NDVI) over the trend period
-#' ([trend_period()]), every season-year with equal weight. The background trend replaces the event years
-#' by what the pixel would have done without the event: its own line over the other years, relative to its
-#' cluster's year-to-year values (the cluster's pixels without events in that year: the shared weather),
-#' plus the cluster's slope over all years. (Simply dropping the event years changes the slope by the
-#' weather of the dropped years; on a synthetic site with defoliation in the last 5 of 18 years that put the
-#' background at +0.028 instead of +0.011 / decade.) The event effect is the difference (negative: the events pull the trend
-#' down). A drop year comes from [annual_drops()] (by default its "relchange" maps: drops relative to the
-#' rest of the landscape, i.e. local events; use `source = "anomaly"` for drops of the pixel against its
-#' own typical year, which also catches landscape-wide events). After a drop, the following years stay
-#' left out until the metric has regained `recovered` (default 75 %) of the drop, for at most
-#' `max_after` years from the event's first year: an event's effect on a trend includes the slow regrowth.
-#' A drop that has not been regained by then is a lasting one (`n_lasting`): the later years count for the
-#' background trend again, but on a level of their own (one slope before and after the event, with a step
-#' between), and the step belongs to the event's effect.
+#' Splits each pixel's trend into a background trend and the part that its browning events add to it. The full
+#' trend is the least-squares slope of the pixel's yearly metric ([fit_pixels()], e.g. the season mean NDVI) over
+#' the trend period ([trend_period()]), every season-year with equal weight. The background trend is the slope of
+#' the same series with all years from the pixel's first event on replaced by its course without the event. The
+#' event effect is the difference (negative: the events pull the trend down): the drop itself, the regrowth
+#' and whatever is left of the loss.
 #'
-#' The landscape values come from the landscape-mean series of all fitted pixels (years a pixel lacks
-#' filled by its own line), once as observed and once with every left-out pixel-year replaced by that
-#' pixel's background value: their
-#' slopes are the landscape trend and its background, their difference the event effect, each with an
-#' SE from the scatter of the series about its line (years as units, so landscape-wide year anomalies
-#' are in it; widened for their lag-1 autocorrelation). These yearly-metric slopes are close to, but not the same as, [fit_trends()]' trends
-#' (no typical-curve model, no priors); compare the two only through the event share.
+#' **Events** are the drop years of the relative-change maps of [annual_drops()], i.e. drops relative to the rest of
+#' the landscape. A bad year of the whole landscape is no event: no undisturbed pixel would tell the course
+#' without it, and it belongs to the scatter of the years. For the same reason pixels with an event get no
+#' result where nearly their whole cluster was hit (fewer than 10 pixels, or 5 %, without an event).
 #'
-#' @param cube A `ruska_cube` (see [open_cube()]) or its directory; [fit_pixels()] and [annual_drops()] (with
-#'   the same `var` and `source`) must have run.
+#' **The course without the event** is the course of the cluster (the year values of its pixels without events:
+#' the shared weather and change) plus the pixel's own level and slope relative to it. The level comes from the
+#' undisturbed years before the first event (at least `min_before`), the slope from these and from the
+#' years more than `max_after` after the last drop, on a level of their own (after the regrowth). A pixel has few
+#' such years, so the own slope is drawn towards the cluster's by the weight of its evidence, t^2 / (t^2 + se^2):
+#' se is its standard error, t the spread of the true own slopes in the cluster (from the pixels without events).
+#'
+#' No rule decides when a pixel has recovered: every departure after the first drop counts for the event,
+#' in either direction, also one with another cause. (Counting a pixel as recovered once three quarters of the
+#' drop were back, as ruska did up to 0.0.4, booked the rest of the loss to the background. In a long record this rest is most
+#' of the effect: an event in the middle hardly bends a linear trend, but a lasting step there does.)
+#'
+#' The standard errors combine the scatter of the years around the expected course (that of the cluster's
+#' pixels without events, widened for the lag-1 correlation of the years) with the spread of the own slopes. Events
+#' planted in the real series of 3000 Kilpisjarvi pixels (nine kinds: early, late, passing, staying) were
+#' found without bias (at most 0.0002 NDVI per decade, error per pixel 0.002-0.003), and 1.96 standard errors held
+#' the truth in 89-97 % of the pixels.
+#'
+#' The landscape values come from the landscape-mean series of all fitted pixels, once as observed and once with
+#' the years since the events replaced. Years a pixel lacks are filled alike in both (by its own line or, where
+#' it had an event, by its course without the event, after the last drop at the level found since). The errors of
+#' the two trends come from the scatter of the series about its line (years as units, so landscape-wide year
+#' anomalies are in it; widened for their lag-1 correlation), the error of the effect from the year-to-year
+#' scatter that the event pixels share before their events. These yearly-metric slopes are close to, but not the
+#' same as, [fit_trends()]' trends (no typical-curve model, no priors); compare the two only through the event
+#' share.
+#'
+#' @param cube A `ruska_cube` (see [open_cube()]) or its directory; [fit_pixels()], [relative_change()] and
+#'   [annual_drops()] (with the same `var`) must have run.
 #' @param var Index (default "ndvi").
 #' @param metric Yearly metric of [fit_pixels()] (default "mean"; "peak" works too).
-#' @param source Which drop maps define the events: "relchange" (default) or "anomaly" (see [annual_drops()]).
-#' @param max_after Years after an event's first drop year that can be left out as recovery (default 5; 0:
-#'   only the drop years, and no lasting events).
-#' @param recovered Share of the drop that must be regained before a year counts as background again
-#'   (default 0.75).
+#' @param max_after Years after an event's last drop in which regrowth can bend the pixel's course: they do not
+#'   inform its own slope (default 5).
 #' @param min_support Kept observations a season-year needs in the window to count (default 2).
-#' @param min_years Fewest years of a pixel's background fit (default 8).
+#' @param min_years Fewest years of a pixel's trend (default 8).
+#' @param min_before Fewest undisturbed years before a pixel's first event (default 3).
 #' @param year_range Optional c(first, last) season-year; default the period of [trend_period()].
 #' @param rows_per_block Rows processed at a time (default 40).
-#' @return Invisibly, the landscape table. Writes `results/event_trends_<var>.tif` (layers `trend_all`,
-#'   `trend_background`, `event_effect` with their `_se`, `n_years`, `n_event_years` (drop years),
-#'   `n_excluded` (drop and recovery years), `first_event`, `n_lasting` (events not regained); per decade,
-#'   index units) and
-#'   `summary/event_trends_<var>.csv` (landscape and per cluster: trends, event effect, event share, share
-#'   of pixels with events, period).
+#' @param source Only "relchange"; "anomaly" (up to ruska 0.0.4) gives a message and no result.
+#' @return Invisibly, the table. Writes `results/event_trends_<var>.tif` and `summary/event_trends_<var>.csv`
+#'   (landscape and per cluster: trends, event effect, event share, share of pixels with events, period). Layers
+#'   (per decade, index units): `trend_all`, `trend_background`, `event_effect` with their `_se`; `n_years`,
+#'   `n_event_years` (drop years), `n_excluded` (years with data from the first drop on), `first_event`;
+#'   `legacy`, `legacy_se`: the mean departure from the course without the event in the years after the last
+#'   drop (index units; negative: not all of the loss has been regained).
 #' @examples
 #' \dontrun{
 #' # after fit_pixels() and annual_drops()
@@ -52,10 +64,13 @@
 #' et[et$level == "landscape", c("trend_all", "trend_background", "event_effect", "event_share")]
 #' }
 #' @export
-event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relchange", "anomaly"), max_after = 5, recovered = 0.75,
-                         min_support = 2, min_years = 8, year_range = NULL, rows_per_block = 40) {
+event_trends <- function(cube, var = "ndvi", metric = "mean", max_after = 5, min_support = 2, min_years = 8,
+                         min_before = 3, year_range = NULL, rows_per_block = 40, source = "relchange") {
+  if (!identical(source, "relchange")) {
+    message("No event trends for source = \"", source, "\": bad years of the whole landscape leave no undisturbed pixels to compare with")
+    return(invisible(NULL))
+  }
   cube <- open_cube(cube)
-  source <- match.arg(source)
   mf <- ruska_file(cube, paste0("metrics_", var, ".tif"))
   df <- ruska_file(cube, paste0("drops_", source, "_", var, ".tif"))
   sf <- ruska_file(cube, "support.tif")
@@ -81,7 +96,7 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
   veg <- if (file.exists(cf)) terra::values(terra::rast(cf)[[1]])[, 1] %in% 2:4 else !is.na(cl)
   nr <- terra::nrow(mr); nc <- terra::ncol(mr)
   lay <- c("trend_all", "trend_all_se", "trend_background", "trend_background_se", "event_effect",
-           "event_effect_se", "n_years", "n_event_years", "n_excluded", "first_event", "n_lasting")
+           "event_effect_se", "n_years", "n_event_years", "n_excluded", "first_event", "legacy", "legacy_se")
   out <- matrix(NA_real_, nr * nc, length(lay), dimnames = list(NULL, lay))
   ny <- length(yrs)
   read_block <- function(r0, nrb) {
@@ -92,12 +107,10 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     }
     D <- matrix(NA_real_, nrow(Y), ny)
     D[, match(dyrs, yrs)] <- terra::values(dr[[as.character(dyrs)]], row = r0, nrows = nrb, mat = TRUE)
-    ev <- !is.na(D) & D < 0
-    c(list(Y = Y, ev = ev), event_exclusion(Y, ev, D, max_after, recovered))
+    list(Y = Y, ev = !is.na(D) & D < 0)
   }
-  # pass 1: the cluster's year values without its event years (the shared weather of each year), so that a
-  # pixel's left-out years are replaced by its background line plus that year's cluster anomaly, not
-  # simply dropped (dropping the last years of a period changes the slope by the years' weather alone)
+  # pass 1: the cluster's year values (the shared weather and change) from its pixels without any event: one with
+  # a loss that stays would lower the expected course of the others
   ncl <- max(cl, na.rm = TRUE)
   csum <- matrix(0, ncl + 1, ny); ccnt <- matrix(0, ncl + 1, ny)
   starts <- seq(1, nr, by = rows_per_block)
@@ -105,8 +118,6 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     nrb <- min(rows_per_block, nr - r0 + 1)
     cells <- (r0 - 1) * nc + seq_len(nrb * nc)
     bl <- read_block(r0, nrb)
-    # pixels with any event stay out of the cluster's year values altogether (a lasting deficit after
-    # the recovery years would otherwise lower the counterfactual of the others)
     use <- is.finite(bl$Y) & rowSums(bl$ev) == 0 & veg[cells]
     k <- cl[cells]; k[is.na(k)] <- 0L
     pm <- rowSums(ifelse(use, bl$Y, 0)) / pmax(rowSums(use), 1)       # each pixel's own mean: no composition effect
@@ -121,48 +132,85 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
   land_y <- colSums(csum) / colSums(ccnt)
   for (i in seq_len(ncl + 1)) cyear[i, is.na(cyear[i, ])] <- land_y[is.na(cyear[i, ])]
   cyear[is.na(cyear)] <- 0
-  sum_all <- sum_bg <- numeric(ny); cnt <- 0
+  # pass 2: how the pixels without events depart from their cluster: scatter of the years, spread of the slopes
+  dep <- matrix(0, ncl + 1, 4); npx <- numeric(ncl + 1); res <- list()
+  keep <- max(1, ceiling(nr * nc / 20000))
   for (r0 in starts) {
     nrb <- min(rows_per_block, nr - r0 + 1)
     cells <- (r0 - 1) * nc + seq_len(nrb * nc)
-    bl <- read_block(r0, nrb); Y <- bl$Y; ev <- bl$ev; ex <- bl$ex; stage <- bl$stage
+    bl <- read_block(r0, nrb)
+    k <- cl[cells]; k[is.na(k)] <- 0L
+    N <- bl$Y - cyear[k + 1L, , drop = FALSE]
+    f <- ols_rows(N, is.finite(N), yrs)
+    fit <- veg[cells] & f$n >= min_years & is.finite(f$b)
+    npx <- npx + tabulate(k[fit] + 1L, ncl + 1)
+    i <- which(fit & rowSums(bl$ev) == 0)
+    if (!length(i)) next
+    g <- rowsum(cbind(f$b[i]^2, f$se[i]^2, f$s2[i], 1), k[i])
+    dep[as.integer(rownames(g)) + 1L, ] <- dep[as.integer(rownames(g)) + 1L, ] + g
+    i <- i[cells[i] %% keep == 0]
+    e <- matrix(NA_real_, length(i), diff(range(yrs)) + 1)
+    e[, yrs - min(yrs) + 1] <- N[i, , drop = FALSE] - f$a[i] - outer(f$b[i], yrs)
+    res[[length(res) + 1]] <- e
+  }
+  cs <- cluster_scatter(dep, if (length(res)) pooled_ac1(do.call(rbind, res)) else 0)
+  control <- dep[, 4] >= pmax(10, 0.05 * npx)           # enough pixels without an event to tell the cluster's course
+  # pass 3: the pixels
+  sum_all <- sum_bg <- numeric(ny); cnt <- 0
+  H <- (yrs - mean(yrs)) / sum((yrs - mean(yrs))^2)      # the landscape series has a value in every year
+  shared <- list(w = numeric(ny), r = numeric(ny), n = numeric(ny))
+  for (r0 in starts) {
+    nrb <- min(rows_per_block, nr - r0 + 1)
+    cells <- (r0 - 1) * nc + seq_len(nrb * nc)
+    bl <- read_block(r0, nrb); Y <- bl$Y; ev <- bl$ev
     k <- cl[cells]; k[is.na(k)] <- 0L
     C <- cyear[k + 1L, , drop = FALSE]
-    m_all <- is.finite(Y)
-    m_bg <- m_all & !ex
-    fa <- ols_rows(Y, m_all, yrs)
-    # background: the pixel relative to its cluster's year anomalies over its non-event years (with a level
-    # of their own after an event that was not regained), plus the cluster's own slope over all years
-    fb <- ols_rows(Y - C, m_bg, yrs, stage)
-    b_bg <- fb$b + ols_rows(C, m_all, yrs)$b
-    ok <- fa$n >= min_years & fb$n >= min_years & veg[cells]
-    ca <- fa$h - fb$h
-    eff <- fa$b - b_bg
-    none <- rowSums((ex | stage > 0) & m_all) == 0      # no event years: background = observed trend
-    b_bg[none] <- fa$b[none]; eff[none] <- 0
-    eff_se <- sqrt(fb$s2 * rowSums(ca^2, na.rm = TRUE))
-    eff_se[none] <- 0
-    o <- cbind(10 * fa$b, 10 * fa$se, 10 * b_bg, 10 * ifelse(none, fa$se, fb$se), 10 * eff, 10 * eff_se, fa$n, rowSums(ev & m_all),
-               rowSums(ex & m_all), ifelse(rowSums(ev) > 0, yrs[max.col(ev, ties.method = "first")], NA),
-               stage[, ny])
-    o[!ok, 1:6] <- NA
-    o[!ok & fa$n == 0, 7:11] <- NA
+    has <- is.finite(Y)
+    fa <- ols_rows(Y, has, yrs)
+    x <- event_course(Y - C, ev, yrs, max_after, cs$s2[k + 1L], cs$t2[k + 1L])
+    hit <- x$hit
+    ok <- fa$n >= min_years & (!hit | (x$n0 >= min_before & control[k + 1L])) & veg[cells]
+    # effect: what the years since the first drop, against the course without the event, add to the slope
+    h <- ifelse(has, fa$h, 0)
+    dev <- ifelse(has, Y - C - x$own, 0)
+    eff <- rowSums(h * x$since * dev)
+    we <- x$weights(h * x$since)
+    eff_se <- sqrt(x$s2 * rowSums(we$g^2) + we$left)
+    bg_se <- ifelse(hit, sqrt(x$s2 * rowSums((h - we$g)^2) + we$left + ols_rows(C, has, yrs)$se^2), fa$se)
+    # what is left of the loss after the last drop
+    late <- has & x$late
+    nl <- rowSums(late)
+    leg <- ifelse(nl > 0, rowSums(late * dev) / pmax(nl, 1), NA)
+    wl <- x$weights(late / pmax(nl, 1))
+    leg_se <- ifelse(nl > 0, sqrt(x$s2 * rowSums(wl$g^2) + wl$left), NA)
+    o <- cbind(10 * fa$b, 10 * fa$se, 10 * (fa$b - eff), 10 * bg_se, 10 * eff, 10 * eff_se, fa$n, rowSums(ev),
+               rowSums(x$since & has), ifelse(hit, yrs[x$first], NA), leg, leg_se)
+    o[!ok, c(1:6, 11:12)] <- NA
+    o[!ok & fa$n == 0, 7:10] <- NA
     out[cells, ] <- o
-    # landscape series over all fitted pixels: missing years filled by the pixel's own line (as observed:
-    # its full-trend line; background: its background line plus the cluster's year values), left-out
-    # years on the background line, so that the set of pixels is the same in every year
-    full <- ok
-    if (any(full)) {
-      Ya <- Y[full, , drop = FALSE]
-      la <- fa$a[full] + outer(fa$b[full], yrs)
-      Ya[!m_all[full, , drop = FALSE]] <- la[!m_all[full, , drop = FALSE]]
+    # landscape series over all fitted pixels, once as observed and once with the years since the events on the
+    # course without them. The set of pixels must be the same in every year, so years without data are filled
+    # alike in both: by the pixel's own line or, where it had an event, by its course without the event (after
+    # the last drop at the level found since)
+    if (any(ok)) {
+      P <- (C + x$own)[ok, , drop = FALSE]
+      Ya <- Y[ok, , drop = FALSE]
+      fill <- fa$a[ok] + outer(fa$b[ok], yrs)
+      E <- hit[ok]
+      fill[E, ] <- (P + x$late[ok, , drop = FALSE] * ifelse(is.na(leg), 0, leg)[ok])[E, ]
+      Ya[!has[ok, ]] <- fill[!has[ok, ]]
       Yb <- Ya
-      lb <- fb$a[full] + outer(fb$b[full], yrs) + C[full, , drop = FALSE]
-      nb <- (!m_bg[full, , drop = FALSE] | stage[full, , drop = FALSE] > 0) & !none[full]
-      Yb[nb] <- lb[nb]
+      Yb[x$since[ok, ]] <- P[x$since[ok, ]]
       sum_all <- sum_all + colSums(Ya)
       sum_bg <- sum_bg + colSums(Yb)
-      cnt <- cnt + sum(full)
+      cnt <- cnt + sum(ok)
+      i <- which(ok & hit)
+      if (length(i)) {
+        g <- x$weights(matrix(H, nrow(Y), ny, byrow = TRUE) * x$since * has)$g
+        shared$w <- shared$w + colSums(g[i, , drop = FALSE])
+        shared$r <- shared$r + colSums((dev * x$und)[i, , drop = FALSE])
+        shared$n <- shared$n + colSums(x$und[i, , drop = FALSE])
+      }
     }
   }
   r <- terra::rast(mr, nlyrs = length(lay))
@@ -171,15 +219,23 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
   f <- out_path(cube, paste0("event_trends_", var, ".tif"))
   terra::writeRaster(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = result_gdal())
   # tables: landscape (series) and per cluster (pixel means)
-  land <- if (cnt > 0) landscape_event_trend(sum_all / cnt, sum_bg / cnt, yrs) else NULL
+  lost <- sum(npx[!control] - dep[!control, 4]) / max(sum(npx), 1)
+  if (lost > 0.01) {
+    message(sprintf("%.0f %% of the pixels left out: nearly all pixels of their cluster had an event, so none shows its course without it",
+                    100 * lost))
+  }
+  shared$w <- shared$w / max(cnt, 1)
+  land <- if (cnt > 0) landscape_event_trend(sum_all / cnt, sum_bg / cnt, yrs, shared) else NULL
   okp <- is.finite(out[, "trend_all"])
+  low <- function(i) mean((out[i, "legacy"] < -2 * out[i, "legacy_se"]) %in% TRUE)
+  left <- function(i) if (any(is.finite(out[i, "legacy"]))) mean(out[i, "legacy"], na.rm = TRUE) else NA
   summ <- function(i, level, id) {
     data.frame(level = level, cluster = id, n_px = sum(i),
                trend_all = mean(out[i, "trend_all"]), trend_background = mean(out[i, "trend_background"]),
                event_effect = mean(out[i, "event_effect"]),
                event_share = mean(out[i, "event_effect"]) / mean(out[i, "trend_all"]),
                share_px_with_events = mean(out[i, "n_event_years"] > 0),
-               share_px_lasting = mean(out[i, "n_lasting"] > 0),
+               share_px_legacy = low(i), legacy = left(i),
                share_px_effect_sig = mean(out[i, "n_excluded"] > 0 &
                                          abs(out[i, "event_effect"]) > 2 * out[i, "event_effect_se"], na.rm = TRUE))
   }
@@ -189,7 +245,7 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
     tab <- rbind(data.frame(level = "landscape", cluster = NA, n_px = cnt, trend_all = land$all, trend_background = land$bg,
                             event_effect = land$eff, event_share = land$eff / land$all,
                             share_px_with_events = mean(out[okp, "n_event_years"] > 0),
-                            share_px_lasting = mean(out[okp, "n_lasting"] > 0), share_px_effect_sig = NA),
+                            share_px_legacy = low(okp), legacy = left(okp), share_px_effect_sig = NA),
                  tab)
     tab$trend_all_se <- c(land$all_se, rep(NA, nrow(tab) - 1))
     tab$trend_background_se <- c(land$bg_se, rep(NA, nrow(tab) - 1))
@@ -208,50 +264,47 @@ event_trends <- function(cube, var = "ndvi", metric = "mean", source = c("relcha
   invisible(tab)
 }
 
-# Internal: years left out of the background fit (ex): drop years, and after each event the following years
-# until the metric has regained `recovered` of the drop below the pre-event level (median of up to 3 earlier
-# non-event years), at most max_after years from the event's first year. An event not regained by then is a
-# lasting one: the years after it get the next stage number (0 before any such event), on which they have a
-# level of their own in the background fit.
-event_exclusion <- function(Y, ev, D, max_after = 5, recovered = 0.75) {
-  ex <- ev
-  stage <- matrix(0L, nrow(Y), ncol(Y))
-  if (max_after <= 0) return(list(ex = ex, stage = stage))
-  ny <- ncol(Y)
-  for (i in which(rowSums(ev) > 0)) {
-    y <- Y[i, ]
-    dy <- which(ev[i, ])
-    first <- dy[1]
-    for (q in seq_along(dy)) {
-      t <- dy[q]
-      if (q > 1 && t - dy[q - 1] > 1 && !all(ex[i, (dy[q - 1] + 1):(t - 1)])) first <- t      # a new event
-      if (q < length(dy) && dy[q + 1] == t + 1) next                                       # still down
-      prev <- which(seq_len(ny) < first & !ev[i, ] & is.finite(y))
-      prev <- utils::tail(prev, 3)
-      if (!length(prev)) next
-      pre <- stats::median(y[prev])
-      thr <- pre + (1 - recovered) * D[i, t]           # D < 0
-      k <- t + 1
-      back <- FALSE
-      while (k <= ny && k - first <= max_after) {
-        if (ev[i, k]) break                          # a new drop starts its own run
-        if (is.finite(y[k]) && y[k] >= thr) {
-          back <- TRUE
-          break
-        }
-        ex[i, k] <- TRUE
-        k <- k + 1
-      }
-      # not regained within max_after years: the rest of the record is the pixel's new level, unless it lies
-      # back above the threshold as a whole
-      if (!back && k <= ny && !ev[i, k]) {
-        rest <- y[k:ny]
-        rest <- rest[is.finite(rest) & !ev[i, k:ny]]
-        if (length(rest) && stats::median(rest) < thr) stage[i, k:ny] <- stage[i, k:ny] + 1L
-      }
-    }
+# Internal: per pixel (row) the course without its events, relative to its cluster. N: yearly values minus the
+# cluster's year values; ev: drop years; s2, t2: variance of the years around a line and of the true own slopes in
+# the pixel's cluster (cluster_scatter()). Returns hit (has an event), first (column of the first drop), since / late
+# (years from the first drop on / after the last one), und (undisturbed years with data) and their number n0, own
+# (the pixel's own level and slope relative to the cluster, for every year), s2, and weights(a): for a sum over the
+# years of a x (value - course), the weights g of the years' scatter in it (through the values, the level and the
+# slope) and the variance `left` from the part of the own slope that was drawn away.
+event_course <- function(N, ev, yrs, max_after, s2, t2) {
+  Tm <- matrix(yrs, nrow(N), length(yrs), byrow = TRUE)
+  has <- is.finite(N)
+  hit <- rowSums(ev) > 0
+  first <- max.col(ev, ties.method = "first"); last <- max.col(ev, ties.method = "last")
+  since <- hit & Tm >= yrs[first]
+  late <- hit & Tm > yrs[last]
+  und <- has & !since
+  far <- has & hit & Tm > yrs[last] + max_after
+  f <- ols_rows(N, und | far, yrs, far * 1L)
+  kk <- ifelse((und | far) & is.finite(f$h), f$h, 0)
+  w <- t2 / (t2 + s2 * rowSums(kk^2))
+  w[!is.finite(w) | !is.finite(f$b)] <- 0
+  n0 <- rowSums(und)
+  dt <- Tm - rowSums(Tm * und) / pmax(n0, 1)
+  own <- rowSums(ifelse(und, N, 0)) / pmax(n0, 1) + ifelse(w > 0, w * f$b, 0) * dt
+  weights <- function(a) {
+    q <- rowSums(a * dt)
+    list(g = a - und * (rowSums(a) / pmax(n0, 1)) - kk * (q * w), left = (q * (1 - w))^2 * t2)
   }
-  list(ex = ex, stage = stage)
+  list(hit = hit, first = first, since = since, late = late, und = und, n0 = n0, own = own, s2 = s2, weights = weights)
+}
+
+# Internal: per cluster the variance of a pixel's years around its line relative to the cluster (s2) and of the
+# pixels' true own slopes (t2, by moments), from the sums over the pixels without events (columns: squared slope,
+# its squared standard error, residual variance, number of pixels). Both allow for the lag-1 correlation ac of the
+# years; clusters with fewer than `min_px` pixels take the values of all pixels.
+cluster_scatter <- function(sums, ac = 0, min_px = 100) {
+  f2 <- ac_inflation(ac)^2
+  v <- function(x) if (x[4] > 0) c(f2 * x[3], max(0, x[1] - f2 * x[2])) / x[4] else c(0, 0)
+  out <- t(apply(sums, 1, v))
+  few <- sums[, 4] < min_px
+  out[few, ] <- rep(v(colSums(sums)), each = sum(few))
+  list(s2 = out[, 1], t2 = out[, 2])
 }
 
 # Internal: per row the least-squares line of y on years over the cells where m is TRUE: intercept a (of the
@@ -288,16 +341,26 @@ ols_rows <- function(Y, m, years, stage = NULL) {
   list(a = a, b = b, se = sqrt(s2 / sxx), s2 = s2, n = n, h = h)
 }
 
-# Internal: landscape trend, background trend and event effect from the landscape-mean series (years as
-# units; standard errors widened for the autocorrelation of the residuals), per decade
-landscape_event_trend <- function(y_all, y_bg, years) {
+# Internal: landscape trend, background trend and event effect from the landscape-mean series, per decade. The
+# errors of the two trends come from the scatter of the series (years as units; widened for the autocorrelation
+# of the residuals). The error of the effect comes from the scatter that the event pixels share: `shared` has per
+# year the sum of their departures from the expected course before their events (r) with the number of pixels (n),
+# and the weight of a shared departure in the landscape's effect (w).
+landscape_event_trend <- function(y_all, y_bg, years, shared) {
+  span <- function(v) {
+    e <- rep(NA_real_, diff(range(years)) + 1)
+    e[years - min(years) + 1] <- v
+    matrix(e, 1)
+  }
   f <- function(y) {
     m <- stats::lm(y ~ years)
     s <- summary(m)$coefficients
-    e <- rep(NA_real_, diff(range(years)) + 1)
-    e[years - min(years) + 1] <- stats::residuals(m)
-    c(10 * s[2, 1], 10 * s[2, 2] * ac_inflation(pooled_ac1(matrix(e, 1))))
+    c(10 * s[2, 1], 10 * s[2, 2] * ac_inflation(pooled_ac1(span(stats::residuals(m)))))
   }
-  a <- f(y_all); b <- f(y_bg); e <- f(y_all - y_bg)
-  list(all = a[1], all_se = a[2], bg = b[1], bg_se = b[2], eff = e[1], eff_se = e[2])
+  a <- f(y_all); b <- f(y_bg)
+  few <- shared$n < max(1, min(10, max(shared$n) / 2))
+  v <- ifelse(few, NA, shared$r / pmax(shared$n, 1))
+  se <- if (all(shared$w == 0)) 0 else if (sum(!few) < 4) NA else
+    10 * sqrt(sum(v^2, na.rm = TRUE) / (sum(!few) - 2) * sum(shared$w^2)) * ac_inflation(pooled_ac1(span(v)))
+  list(all = a[1], all_se = a[2], bg = b[1], bg_se = b[2], eff = a[1] - b[1], eff_se = se)
 }

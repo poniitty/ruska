@@ -57,6 +57,8 @@ default_climate_models <- function() {
 #'    It is therefore not the same as "non-climatic": errors in the climate variables (melt-out dates,
 #'    reanalysis weather) also pull the sensitivities, and with them the climate-expected part, towards
 #'    zero, and the sensitivity to a warm year need not equal the response to decades of warming.
+#'    The standard error of the unexplained trend allows for runs of good and bad years that the weather does not
+#'    explain (lag-1 autocorrelation of the residuals).
 #' 4. **Stability.** Per pixel the standard deviation of the climate-driven part, the residual standard
 #'    deviation beyond measurement error (erratic variation), the climate share of the year-to-year variance
 #'    and the lag-1 autocorrelation of the residuals (slow return to the typical state).
@@ -259,7 +261,7 @@ climate_response <- function(cube, var = "ndvi", responses = c("spring_shift", "
   rf <- result_where(suffix)
   lay <- list(); clus <- list(); pix <- list(); terms_tab <- list()
   for (resp in responses) {
-    F <- combine_fits(out[[resp]])
+    F <- widen_trend_se(combine_fits(out[[resp]]))
     terms <- colnames(F$beta)
     clv <- cl[F$cells]
     sh <- eb_shrink(cbind(F$beta, trend_unexplained = F$c), cbind(F$se, trend_unexplained = F$c_se), clv)
@@ -371,13 +373,16 @@ landscape_select <- function(y, X, t, years, cands, block, max_vif = 10) {
     m <- mean(E[, nm], na.rm = TRUE)
     fit <- stats::lm(y ~ t + X[, v, drop = FALSE])
     co <- summary(fit)$coefficients
+    # the years left unexplained come in runs: the error of the trend term allows for it (widen_trend_se())
+    e <- rep(NA_real_, diff(range(years)) + 1); e[years - min(years) + 1] <- stats::residuals(fit)
+    wide <- ac_inflation(pooled_ac1(matrix(e, 1)))
     b <- co[-(1:2), 1]; se <- co[-(1:2), 2]
     # trend split: the trend term is the unexplained part, the rest climate-expected
     b_obs <- stats::coef(stats::lm(y ~ t))[2]
     vif <- if (length(v) > 1) max(diag(solve(stats::cor(X[, v, drop = FALSE])))) else 1
     data.frame(model = nm, terms = paste(v, collapse = " + "), cv_skill = 1 - m / m0, max_vif = vif,
                r2 = summary(fit)$r.squared, trend_obs = b_obs, trend_unexplained = co[2, 1],
-               trend_unexplained_se = co[2, 2], trend_climate = b_obs - co[2, 1],
+               trend_unexplained_se = co[2, 2] * wide, trend_climate = b_obs - co[2, 1],
                coefs = paste(sprintf("%s %.3g (%.2g)", v, b, se), collapse = "; "), stringsAsFactors = FALSE)
   }))
   # candidates with collinear terms (variance inflation above max_vif) cannot be selected;
@@ -494,6 +499,20 @@ pixel_climate_fit <- function(Y, S, X, t, min_years, iter = 2) {
        resid_sd = ifelse(good, resid_sd, NA),
        climate_share = ifelse(good, climate_sd^2 / (climate_sd^2 + s2), NA),
        ac1 = ifelse(good, ac1, NA), n = nobs, xsd = xsd)
+}
+
+# Internal: standard errors of the trend that the weather leaves unexplained. Good and bad years come in runs that
+# the weather does not explain either (Kilpisjarvi, NDVI season mean: autocorrelation of the residuals 0.37), and
+# errors for independent years are then too small. One value for the landscape's pixels, which share their years:
+# the mean of their lag-1 autocorrelations with its small-sample bias undone, as in pooled_ac1().
+widen_trend_se <- function(F, max_rho = 0.7) {
+  ok <- is.finite(F$ac1) & is.finite(F$c_se) & F$n > 0
+  F$rho <- 0
+  if (!any(ok)) return(F)
+  r <- stats::weighted.mean(F$ac1[ok], F$n[ok])
+  F$rho <- min(max(r + (2 + 4 * r) / mean(F$n[ok]), 0), max_rho)
+  F$c_se <- F$c_se * ac_inflation(F$rho)
+  F
 }
 
 # Internal: bind the block fits

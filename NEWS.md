@@ -1,3 +1,31 @@
+# ruska 0.0.6 (2026-12-30)
+
+* **`event_trends()` counts the whole effect of a browning event.** Up to now a pixel counted as recovered once three
+  quarters of its loss were back, and the rest went to the background trend. In a long record this rest is most of the
+  effect: an event in the middle hardly bends a linear trend, but a lasting step there does. Now all years from the first
+  drop on are compared with the course that the pixel would have had without the event: that of its cluster's
+  undisturbed pixels, plus its own level and slope from before. The drop, the regrowth and the loss that stays all
+  count for the event; the new layer `legacy` shows what has stayed.
+  - Kilpisjarvi, NDVI 1984-2026: the events lower the landscape's trend from +0.0056 to +0.0043 per decade (-0.0013 +- 0.0002;
+    before: -0.0002 +- 0.0006), mostly through the birch hit in 2004-05.
+  - Checked with known events: planted in 3000 real pixel series of nine kinds they are found without bias (at most
+    0.0002 per decade; before up to 0.010), and the standard errors hold. On six synthetic sites 91-101 % of the effect is
+    found (before 56-109 %).
+  - The function is simpler: the argument `recovered` is gone, `max_after` only says which years after a drop do not
+    inform a pixel's slope, and `n_lasting` / `share_px_lasting` are replaced by `legacy` / `share_px_legacy`.
+  - Bad years of the whole landscape (`source = "anomaly"`) have no undisturbed pixels to compare with. The call now gives
+    a message and no result. In `run_full_site.R` it had overwritten the result for the local events; it is no longer made.
+* `climate_response()`: the standard error of the trend that the weather does not explain allows for runs of good and
+  bad years, as the errors of all other trends do. In simulated pixels with the autocorrelation of Kilpisjarvi's
+  season-mean NDVI (0.37) its 95 % intervals held the truth in 87 %, now in 95 %. At Kilpisjarvi the share of pixels with
+  a significant unexplained trend falls from 6.8 to 1.5 % (season mean) and from 9.9 to 0.3 % (peak).
+* `read_kinos()`: ground whose snow survives every summer stays without a melt-out date. With the change in 0.0.5 it was
+  taken for a forest that kinos leaves out, and got melt-out dates from the ground around it.
+* `fit_trends()`: the offset of Landsat 5 rests on that of Landsat 7, so the two share an error. The standard errors of
+  the landscape's level trends take this into account (Svalbard +9 %, three other sites within 2 %).
+* `snow_scd_change()` matches kinos' years with the season-years by date. South of the equator it had used the winter of
+  the year before. The yearly table `years.csv` has a new column `kinos_year` for joining it with kinos' yearly tables.
+
 # ruska 0.0.5 (2026-12-30)
 
 * `climate_response()` permutes the climate years in blocks of consecutive years (`perm_block`, default 4) for its

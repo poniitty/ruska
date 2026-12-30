@@ -117,6 +117,8 @@ but also slow vegetation change that lags climate by decades, and any error of t
 It is therefore not the same as "non-climatic": errors in the climate variables (melt-out dates,
 reanalysis weather) also pull the sensitivities, and with them the climate-expected part, towards
 zero, and the sensitivity to a warm year need not equal the response to decades of warming.
+The standard error of the unexplained trend allows for runs of good and bad years that the weather does not
+explain (lag-1 autocorrelation of the residuals).
 \item \strong{Stability.} Per pixel the standard deviation of the climate-driven part, the residual standard
 deviation beyond measurement error (erratic variation), the climate share of the year-to-year variance
 and the lag-1 autocorrelation of the residuals (slow return to the typical state).

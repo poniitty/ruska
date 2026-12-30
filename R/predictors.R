@@ -230,16 +230,34 @@ kinos_snow_mean <- function(cube, site_dir, tmpl) {
     if (!any(k)) k <- rep(TRUE, terra::nlyr(r))
     r <- on_grid(terra::mean(r[[which(k)]], na.rm = TRUE), tmpl, method = "bilinear")
     if (m == "sdd") {
-      ks <- file.path(site_dir, "kinos", "kinos.rds")
-      hs <- 9L
-      if (file.exists(ks)) { x <- tryCatch(readRDS(ks)$detected$season$hydro_start_month, error = function(e) NULL); if (length(x) && !is.na(x)) hs <- x }
-      start_doy <- as.integer(format(as.Date(sprintf("2001-%02d-01", hs)), "%j"))
+      start_doy <- as.integer(format(as.Date(sprintf("2001-%02d-01", kinos_start_month(site_dir))), "%j"))
       r <- ((r + start_doy - 2) %% 365) + 1
     }
     names(r) <- paste0("snow_", m)
     return(r)
   }
   NULL
+}
+
+# Internal: first month of kinos' hydrological year (September where kinos.rds does not say)
+kinos_start_month <- function(site_dir) {
+  f <- file.path(site_dir, "kinos", "kinos.rds")
+  x <- if (length(f) && file.exists(f)) tryCatch(readRDS(f)$detected$season$hydro_start_month, error = function(e) NULL)
+  if (length(x) && !is.na(x)) as.integer(x) else 9L
+}
+
+# Internal: the number of the hydrological year in which a season-year's growing season starts, minus the season-year's
+# own number. kinos names a hydrological year by the year it ends in, ruska a season-year by the year it starts in:
+# 0 in the north, 1 where the growing season starts after kinos' year has begun (the southern spring). 0 without a
+# season axis (cube not screened yet).
+kinos_year_shift <- function(cube, site_dir) {
+  pf <- file.path(cube$dir, "priors.rds")
+  ax <- if (file.exists(pf)) readRDS(pf)$axis
+  if (is.null(ax$window) && file.exists(file.path(cube$dir, "screen_scenes.csv"))) ax <- season_axis(cube)
+  if (length(ax$window) != 2 || !all(is.finite(c(ax$start_doy, ax$window)))) return(0L)
+  start_month <- kinos_start_month(site_dir)
+  d <- as.Date("2001-01-01") + ax$start_doy + ax$window[1] - 2
+  as.integer(format(d, "%Y")) - 2001L + as.integer(start_month > 1 && as.integer(format(d, "%m")) >= start_month)
 }
 
 # Internal: terrain covariates for gap filling of snow (cells x 6): elevation, slope, northness, eastness,
@@ -476,8 +494,9 @@ season_window_doys <- function(cube) {
 #'
 #' The least-squares trend (days per decade) of kinos' snow-cover duration (`scd`, the expected number of
 #' snow-covered days in a hydrological year; `kinos/results/maps/scd_annual.tif`) over the given years, so
-#' that it describes the same period as a greenness trend. kinos names a hydrological year by the year it
-#' ends in, so hydrological year Y holds the snow before season-year Y's growing season. Computed from the
+#' that it describes the same period as a greenness trend. Each season-year is matched with the hydrological year in
+#' which its growing season starts, i.e. with the snow before it (the two have the same number in the north;
+#' south of the equator kinos' number, the year it ends in, is one higher). Computed from the
 #' yearly maps rather than taken from kinos' trend maps: those cover fixed periods, and kinos leaves the
 #' melt-out trend out where the snow does not form or melt every year, whereas a year without snow is simply
 #' few snow days here, so every pixel kinos mapped has a change. Pixels kinos did not map (forests; water,
@@ -502,11 +521,12 @@ snow_scd_change <- function(cube, years, min_cover = 0.8) {
   f <- file.path(site_dir, "kinos", "results", "maps", "scd_annual.tif")
   if (!file.exists(f) || length(years) != 2 || any(!is.finite(years))) return(NULL)
   want <- seq(as.integer(years[1]), as.integer(years[2]))
+  shift <- kinos_year_shift(cube, site_dir)                     # kinos' year number minus ruska's
   out_f <- out_path_peek(cube, sprintf("snow_scd_change_%d_%d.tif", years[1], years[2]))
   srcs <- c(f, site_dem(cube), ruska_file(cube, "water.tif"))
   srcs <- srcs[!is.na(srcs) & file.exists(srcs)]
   r <- terra::rast(f)
-  use <- intersect(want, suppressWarnings(as.integer(names(r))))
+  use <- intersect(want, suppressWarnings(as.integer(names(r))) - shift)
   if (length(use) < max(5, min_cover * length(want))) {
     message(sprintf("kinos snow maps cover %d of the %d years %d-%d: no snow-cover change", length(use),
                     length(want), years[1], years[2]))
@@ -518,7 +538,7 @@ snow_scd_change <- function(cube, years, min_cover = 0.8) {
     return(out)
   }
   tmpl <- terra::rast(file.path(cube$dir, "SCL.tif"), lyrs = 1)
-  M <- terra::values(on_grid(r[[as.character(use)]], tmpl, method = "bilinear"))
+  M <- terra::values(on_grid(r[[as.character(use + shift)]], tmpl, method = "bilinear"))
   # least-squares slope per pixel over its own years (days per decade)
   ok <- is.finite(M)
   M[!ok] <- 0

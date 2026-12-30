@@ -564,13 +564,15 @@ pixels), the mid-2000s geometrid outbreak in mountain birch; 2005 207 ha, of whi
 alarms, stay below 1 % in every year.
 
 **Events versus smooth trends.** `event_trends(cube)` splits each pixel's trend of the yearly season mean
-into a background trend and the effect of its browning events: the drop years of the maps above and the
-recovery years after them (until 75 % of the drop is regained, at most 5 years) are replaced by the
-pixel's own line relative to its cluster's year values, and the difference of the two slopes is the
-events' effect, with an SE. A drop that is not regained by then is a lasting one: the later years count
-again, on a level of their own, and the step belongs to the events' effect (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the
-landscape's trend, background, effect and event share). With `source = "relchange"` (default) the events
-are local ones; `"anomaly"` adds landscape-wide drops.
+into a background trend and the effect of its browning events, i.e. of the drops in the relative-change maps
+above. All years from the first drop on are compared with the pixel's course without the event: its
+cluster's year values plus its own level and slope relative to them, the slope drawn towards the cluster's as
+far as the pixel's undisturbed years are few. What these years add to the slope is the events' effect, with
+an SE: the drop, the regrowth, and the loss that stays (`legacy`). Bad years of the whole landscape are no
+events here (`results/event_trends_<index>.tif`; `summary/event_trends_<index>.csv` with the landscape's
+trend, background, effect and event share). Kilpisjärvi subset, NDVI 1984-2026: +0.0043 per decade =
+background +0.0056, events -0.0013 ± 0.0002; about 70 % of this comes from the pixels hit by the outbreak of
+2004-05, which are still 0.01-0.02 below their course without it.
 
 ### Where greening happens
 

@@ -78,6 +78,7 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
 
   tmpl <- cube_template(cube)
   snow <- list(); snow_years <- NULL
+  mapped <- list()                                               # pixels that kinos has values for
   for (m in c("sdd", "onset")) {
     f <- file.path(kinos_dir, "results", "maps", paste0(m, "_annual.tif"))
     if (!file.exists(f)) next
@@ -85,6 +86,7 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
     r <- on_grid(r, tmpl, method = "near")
     yrs <- as.integer(names(r))
     v <- terra::values(r)
+    mapped[[m]] <- rowSums(!is.na(v)) > 0
     # kinos writes 367 where the snow survived the summer (its yearly maps smooth that value, so a cell at
     # the edge of perennial snow can hold 366.x): no melt-out date, not a melt-out in early autumn
     if (m == "sdd") v[!is.na(v) & v >= 366] <- NA
@@ -97,13 +99,15 @@ read_kinos <- function(cube, kinos_dir = NULL, hydro_start_month = NULL, lapse_r
   dem <- site_dem(cube)
   demr <- if (!is.null(dem)) on_grid(terra::rast(dem)[[1]], tmpl, method = "bilinear") else NULL
   elev <- if (!is.null(demr)) as.numeric(terra::values(demr)) else rep(z_ref, terra::ncell(tmpl))
-  # kinos leaves forests (and built-up land) out of its snow maps: fill those land pixels (fill_snow_gaps())
+  # kinos leaves forests (and built-up land) out of its snow maps: fill those land pixels (fill_snow_gaps()). Ground whose
+  # snow survives every summer is no such gap: kinos has values there, and it stays without a melt-out date
   imputed <- rep(FALSE, terra::ncell(tmpl))
   if (fill_gaps && length(snow) && !is.null(demr)) {
     land <- snow_land(cube, tmpl)
     topo <- topo_covariates(demr)
     for (m in names(snow)) {
-      f <- fill_snow_gaps(snow[[m]], topo, terra::nrow(tmpl), terra::ncol(tmpl), land)
+      undated <- mapped[[m]] & rowSums(is.finite(snow[[m]])) == 0
+      f <- fill_snow_gaps(snow[[m]], topo, terra::nrow(tmpl), terra::ncol(tmpl), land & !undated)
       snow[[m]] <- f$values
       imputed <- imputed | f$imputed
     }

@@ -21,8 +21,9 @@ Also written to \verb{results/snow_scd_change_<first>_<last>.tif}.
 \description{
 The least-squares trend (days per decade) of kinos' snow-cover duration (\code{scd}, the expected number of
 snow-covered days in a hydrological year; \code{kinos/results/maps/scd_annual.tif}) over the given years, so
-that it describes the same period as a greenness trend. kinos names a hydrological year by the year it
-ends in, so hydrological year Y holds the snow before season-year Y's growing season. Computed from the
+that it describes the same period as a greenness trend. Each season-year is matched with the hydrological year in
+which its growing season starts, i.e. with the snow before it (the two have the same number in the north;
+south of the equator kinos' number, the year it ends in, is one higher). Computed from the
 yearly maps rather than taken from kinos' trend maps: those cover fixed periods, and kinos leaves the
 melt-out trend out where the snow does not form or melt every year, whereas a year without snow is simply
 few snow days here, so every pixel kinos mapped has a change. Pixels kinos did not map (forests; water,

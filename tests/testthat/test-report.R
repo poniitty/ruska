@@ -13,6 +13,7 @@ test_that("the site report summarises the season-years and writes its plots", {
   expect_equal(r$years$season_year, 2021:2022)
   expect_true(all(c("scenes_in_window", "support_median", "spring_shift", "autumn_shift", "peak_anomaly",
                     "drop_share") %in% names(r$years)))
+  expect_equal(r$years$kinos_year, r$years$season_year)       # northern site, no kinos: years from September
   expect_true(sum(r$clusters$share) > 0.9 && sum(r$clusters$share) <= 1.001)
   expect_true(all(file.exists(r$plots)))
   expect_true(r$screening[["pass_masks"]] > 0 && r$screening[["pass_masks"]] < 1)

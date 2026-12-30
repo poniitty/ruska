@@ -87,6 +87,8 @@ site_report <- function(cube, dir = ruska_dirs(cube)$figures, var = "ndvi", scre
                           (!is.na(s_blue) & !is.na(ssc$mean_tblue) & ssc$mean_tblue > s_blue))
   fy <- factor(sy, levels = yrs)
   years <- data.frame(season_year = yrs,
+                      # kinos' number of the hydrological year with the snow before this season, to join the two tables
+                      kinos_year = yrs + kinos_year_shift(cube, file.path(cube$meta$base_dir, cube$meta$site_name)),
                       scenes = as.vector(table(fy)),
                       scenes_used = as.vector(tapply(ssc$n_kept > 0 & !whole, fy, sum)),
                       scenes_in_window = as.vector(tapply(ssc$n_kept > 0 & !whole & inwin, fy, sum)),
