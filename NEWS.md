@@ -17,8 +17,8 @@
     a message and no result. In `run_full_site.R` it had overwritten the result for the local events; it is no longer made.
 * `climate_response()`: the standard error of the trend that the weather does not explain allows for runs of good and
   bad years, as the errors of all other trends do. In simulated pixels with the autocorrelation of Kilpisjarvi's
-  season-mean NDVI (0.37) its 95 % intervals held the truth in 87 %, now in 95 %. At Kilpisjarvi these errors grow by 48 %
-  (season mean) and 69 % (peak); fewer pixels have a significant unexplained trend.
+  season-mean NDVI (0.37) its 95 % intervals held the truth in 87 %, now in 95 %. At Kilpisjarvi the share of pixels with
+  a significant unexplained trend falls from 6.8 to 1.5 % (season mean) and from 9.9 to 0.3 % (peak).
 * `read_kinos()`: ground whose snow survives every summer stays without a melt-out date. With the change in 0.0.5 it was
   taken for a forest that kinos leaves out, and got melt-out dates from the ground around it.
 * `fit_trends()`: the offset of Landsat 5 rests on that of Landsat 7, so the two share an error. The standard errors of

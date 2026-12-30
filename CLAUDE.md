@@ -2566,9 +2566,11 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     now a cell that kinos has no value for (`mapped`).
   - `climate_response()`: `widen_trend_se()` widens the SE of the unexplained trend by `ac_inflation()` of the pooled
     residual autocorrelation (bias undone), landscape line alike. Kilpisjarvi: 0.13 spring, 0 autumn, 0.48 peak, 0.37
-    season mean. Simulated 95 % intervals (38 years, 200 landscapes, rho 0 / 0.37 / 0.5): pixels 94 / 87 / 79 % ->
-    94 / 95 / 94 %, landscape 96 / 87 / 73 % -> 96 / 91 / 91 %.
-  - `perm_block`: p at Kilpisjarvi the same with single years and blocks of four (0.002 / 0.002, 0.024 / 0.014, 0.66 / 0.64,
+    season mean; pixels with |z| > 2 there 6.8 -> 1.5 % (season mean), 9.9 -> 0.3 % (peak). Simulated 95 % intervals (38
+    years, 200 landscapes, rho 0 / 0.37 / 0.5): pixels 94 / 87 / 79 % -> 94 / 95 / 94 %, landscape 96 / 87 / 73 % ->
+    96 / 91 / 91 %.
+  - `perm_block` checked with another simulation (300 series, 37 years, rho 0.5 in both): p <= 0.05 in 16 % with single
+    years, 6 % with blocks of four; at Kilpisjarvi the p values do not change (0.002 / 0.002, 0.024 / 0.014, 0.66 / 0.64,
     0.026 / 0.018).
   - `independent_offset_errors()`: TM = ETM+ plus a part of its own, early TM = TM plus its own. Landscape SE of the season-
     mean NDVI trend 0.00430 -> 0.00431 Kilpisjarvi, 0.00349 -> 0.00341 Pizol, 0.00773 -> 0.00846 Svalbard, 0.00619 -> 0.00626
