@@ -110,3 +110,17 @@ test_that("climate_response() and recovery() run on a synthetic site with kinos 
   expect_true(all(gap$trough_year > 2008 & gap$resistance > 0))
   expect_gt(nrow(rec2), 10)
 })
+
+test_that("climate years are permuted in blocks of consecutive years", {
+  set.seed(4)
+  runs <- function(i) mean(abs(diff(i)) == 1 | abs(diff(i)) == length(i) - 1)   # neighbours that stay neighbours
+  i4 <- perm_rows(37, 4); i1 <- perm_rows(37, 1)
+  expect_setequal(i4, 1:37); expect_setequal(i1, 1:37)
+  expect_gt(runs(i4), 0.6); expect_lt(runs(i1), 0.3)
+  expect_false(identical(i4, 1:37))
+  expect_setequal(perm_rows(9, 4), 1:9)                      # too short for blocks: single years
+  expect_equal(perm_rows(1, 4), 1L)
+  # the blocks do not always start in the same years
+  starts <- unique(vapply(1:20, function(k) { i <- perm_rows(40, 4); min(which(abs(diff(i)) > 1 & abs(diff(i)) < 39)) }, 0))
+  expect_gt(length(starts), 1)
+})

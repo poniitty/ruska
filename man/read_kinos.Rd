@@ -39,7 +39,8 @@ and \code{dir}.
 \description{
 Reads what kinos wrote for the same site: the daily weather of the landscape (ERA5-Land cells,
 \code{kinos/weather/cells.csv} and \code{daily.csv.gz}) and the yearly snow maps (\verb{kinos/results/maps/ <metric>_annual.tif}: snow disappearance \code{sdd}, and where present onset \code{onset} and duration \code{scd},
-in days of kinos' hydrological year). The weather of the landscape is the weighted mean of its cells
+in days of kinos' hydrological year; a melt-out of 366 or more, kinos' code for snow that survived the
+summer, is read as no melt-out). The weather of the landscape is the weighted mean of its cells
 (kinos' weights) at their weighted mean elevation; air temperature at a pixel is taken from it with
 kinos' lapse rate (\code{weather$lapse_rate} in \code{kinos.rds}, -6.5 degC per km by default). Snow days are
 converted to dates, so they can be placed in ruska's season-years whatever kinos' hydrological year.
