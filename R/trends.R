@@ -623,17 +623,31 @@ sensor_trend_sensitivity <- function(cube, priors, vars, t0, inyr = NULL, sensor
       m2 <- if (any(j)) stats::weighted.mean(sh$x2[j], nk[j]) else 0
       sqrt(cc$offset_sd[i]^2 + (m1 * cc$shape1_sd[i])^2 + (m2 * cc$shape2_sd[i])^2)
     }, numeric(1))
-    # a class whose offset is its parent's plus its own part (early TM: TM + period prior) shares the parent's
-    # error: h_parent e_parent + h_child (e_parent + e_child) = (h_parent + h_child) e_parent + h_child e_child
-    if (!is.null(cc$offset_parent)) for (i in which(!is.na(cc$offset_parent))) {
-      ip <- match(cc$offset_parent[i], cc$sensor)
-      if (is.na(ip)) next
-      h[, ip] <- h[, ip] + h[, i]
-      sd[i] <- if (is.finite(cc$offset_extra_sd[i])) cc$offset_extra_sd[i] else 0
-    }
-    out[[v]] <- list(h = h, sd = sd, sensors = cc$sensor)
+    out[[v]] <- c(independent_offset_errors(h, sd, cc), list(sensors = cc$sensor))
   }
   out
+}
+
+# Internal: the offset errors of sensor_trend_sensitivity() as independent parts. The offsets of a chain of sensors
+# share errors: a child's offset is its parent's plus a difference of its own, so that h_parent e_parent + h_child
+# (e_parent + e_child) = (h_parent + h_child) e_parent + h_child e_child. The chain is early TM - TM (its offset
+# plus the period prior) - ETM+ - OLI: Landsat 5 never flew with OLI, so its offset to OLI is that of ETM+ plus the
+# difference TM - ETM+ (pairs, shared years and the global prior alike). TM and ETM+ both leave the record as OLI
+# takes over, so their errors mostly add up; drawn independently they gave landscape errors up to 9 % too small at
+# four test sites. h: cluster x sensor; sd: per sensor; cc: the sensors' rows of the coefficient table.
+independent_offset_errors <- function(h, sd, cc) {
+  if (!is.null(cc$offset_parent)) for (i in which(!is.na(cc$offset_parent))) {
+    ip <- match(cc$offset_parent[i], cc$sensor)
+    if (is.na(ip)) next
+    h[, ip] <- h[, ip] + h[, i]
+    sd[i] <- if (is.finite(cc$offset_extra_sd[i])) cc$offset_extra_sd[i] else 0
+  }
+  i5 <- match("TM", cc$sensor); i7 <- match("ETM", cc$sensor)
+  if (!is.na(i5) && !is.na(i7) && is.finite(sd[i5]) && is.finite(sd[i7])) {
+    h[, i7] <- h[, i7] + h[, i5]
+    sd[i5] <- sqrt(max(sd[i5]^2 - sd[i7]^2, 0))
+  }
+  list(h = h, sd = sd)
 }
 
 # Internal: the variable whose timing information (priors$info, priors$determined) describes variable v:

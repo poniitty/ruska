@@ -2560,3 +2560,18 @@ illumination and acquisition geometry, identified from overlap periods). A separ
     landscape trend, not on pair RMSE; roxygen2 8.x rewrites NAMESPACE and DESCRIPTION differently from 7.3.1
     (the S3method lines were dropped with `load_source`): the help pages of this branch were made with it and
     NAMESPACE / DESCRIPTION restored by hand.
+- Follow-up of the second review (2026-12-30, branch `event-legacy`, version 0.0.6; its changes checked on real runs):
+  - `read_kinos()`: with melt-out >= 366 read as NA, a cell with snow in every summer had no value left and was
+    filled as a forest gap (100 of 100 cells of a glacier drawn into the Kilpisjarvi maps, melt-out day 130-242). A gap is
+    now a cell that kinos has no value for (`mapped`).
+  - `climate_response()`: `widen_trend_se()` widens the SE of the unexplained trend by `ac_inflation()` of the pooled
+    residual autocorrelation (bias undone), landscape line alike. Kilpisjarvi: 0.13 spring, 0 autumn, 0.48 peak, 0.37
+    season mean. Simulated 95 % intervals (38 years, 200 landscapes, rho 0 / 0.37 / 0.5): pixels 94 / 87 / 79 % ->
+    94 / 95 / 94 %, landscape 96 / 87 / 73 % -> 96 / 91 / 91 %.
+  - `perm_block`: p at Kilpisjarvi the same with single years and blocks of four (0.002 / 0.002, 0.024 / 0.014, 0.66 / 0.64,
+    0.026 / 0.018).
+  - `independent_offset_errors()`: TM = ETM+ plus a part of its own, early TM = TM plus its own. Landscape SE of the season-
+    mean NDVI trend 0.00430 -> 0.00431 Kilpisjarvi, 0.00349 -> 0.00341 Pizol, 0.00773 -> 0.00846 Svalbard, 0.00619 -> 0.00626
+    Kilimanjaro.
+  - `kinos_year_shift()`: 0 in the north, 1 where the growing season starts after kinos' year has begun; `kinos_year` in
+    years.csv joins the yearly tables of the two packages.

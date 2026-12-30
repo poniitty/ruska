@@ -602,7 +602,7 @@ Per response `<r>` and each feature `<f>` of the selected model:
 | `<r>_<f>_std` | Effect of a one-standard-deviation year of that feature |
 | `<r>_trend_obs` | Observed trend of the response, per decade |
 | `<r>_trend_climate` | Climate-expected part: sensitivity x the trend of each feature |
-| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error, and the part of the climate signal lost through errors in the weather and melt-out data): not the same as non-climatic |
+| `<r>_trend_unexplained`, `_se` | The rest (`obs = climate + unexplained`): not explained by year-to-year climate sensitivity (grazing, people, disturbance, slow lagged vegetation change, sensor-correction error, and the part of the climate signal lost through errors in the weather and melt-out data): not the same as non-climatic. The SE allows for runs of good and bad years |
 | `<r>_climate_sd` | SD of the climate-driven part of the yearly values |
 | `<r>_resid_sd` | Residual SD beyond measurement error (erratic variation) |
 | `<r>_climate_share` | Climate share of the year-to-year variance |
@@ -695,7 +695,7 @@ responses, with the response's own years) where kinos' `results/maps/scd_annual.
 
 | Layer | Unit | Meaning |
 |---|---|---|
-| `snow_scd_change` | days / decade | Least-squares trend of kinos' yearly snow-cover duration over the years (hydrological year Y = the winter before season-year Y). Every pixel kinos mapped has a value: a year without snow counts as few snow days, not as missing |
+| `snow_scd_change` | days / decade | Least-squares trend of kinos' yearly snow-cover duration over the years (each season-year with the hydrological year in which its growing season starts, so the snow before it). Every pixel kinos mapped has a value: a year without snow counts as few snow days, not as missing |
 | `snow_change_imputed` | 0/1 | 1 = filled from the terrain and the nearby open ground (kinos leaves forests out) |
 
 ### 9.4 `treeline.tif`
@@ -794,6 +794,7 @@ One row per season-year (landscape medians over a pixel sample):
 
 | Column | Meaning |
 |---|---|
+| `season_year`, `kinos_year` | The season-year, and kinos' number (`hyear`) of the hydrological year with the snow before that season. Join the yearly tables of the two packages by `kinos_year`: the numbers are the same in the north; south of the equator kinos' is one higher (it names a year by its end, ruska a season by its start) |
 | `scenes`, `scenes_used`, `scenes_in_window`, `whole_scene_flags`, `cloud_fraction` | Data |
 | `spring_shift`, `autumn_shift` | Landscape shifts (days, positive = later) from the cluster priors |
 | `spring_info`, `autumn_info` | Timing information relative to a well-observed year (upper quartile of the years with data); below 0.2 the shift is not determined |

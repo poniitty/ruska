@@ -15,6 +15,16 @@
     inform a pixel's slope, and `n_lasting` / `share_px_lasting` are replaced by `legacy` / `share_px_legacy`.
   - Bad years of the whole landscape (`source = "anomaly"`) have no undisturbed pixels to compare with. The call now gives
     a message and no result. In `run_full_site.R` it had overwritten the result for the local events; it is no longer made.
+* `climate_response()`: the standard error of the trend that the weather does not explain allows for runs of good and
+  bad years, as the errors of all other trends do. In simulated pixels with the autocorrelation of Kilpisjarvi's
+  season-mean NDVI (0.37) its 95 % intervals held the truth in 87 %, now in 95 %. At Kilpisjarvi these errors grow by 48 %
+  (season mean) and 69 % (peak); fewer pixels have a significant unexplained trend.
+* `read_kinos()`: ground whose snow survives every summer stays without a melt-out date. With the change in 0.0.5 it was
+  taken for a forest that kinos leaves out, and got melt-out dates from the ground around it.
+* `fit_trends()`: the offset of Landsat 5 rests on that of Landsat 7, so the two share an error. The standard errors of
+  the landscape's level trends take this into account (Svalbard +9 %, three other sites within 2 %).
+* `snow_scd_change()` matches kinos' years with the season-years by date. South of the equator it had used the winter of
+  the year before. The yearly table `years.csv` has a new column `kinos_year` for joining it with kinos' yearly tables.
 
 # ruska 0.0.5 (2026-12-30)
 

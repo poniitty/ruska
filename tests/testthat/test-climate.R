@@ -124,3 +124,24 @@ test_that("climate years are permuted in blocks of consecutive years", {
   starts <- unique(vapply(1:20, function(k) { i <- perm_rows(40, 4); min(which(abs(diff(i)) > 1 & abs(diff(i)) < 39)) }, 0))
   expect_gt(length(starts), 1)
 })
+
+test_that("the unexplained trend's error allows for runs of good and bad years", {
+  F <- list(ac1 = c(0.35, 0.25, NA), c_se = c(0.01, 0.02, NA), n = c(35, 35, 0))
+  rho <- 0.3 + (2 + 4 * 0.3) / 35                              # small-sample bias undone
+  G <- widen_trend_se(F)
+  expect_equal(G$rho, rho)
+  expect_equal(G$c_se, F$c_se * sqrt((1 + rho) / (1 - rho)))
+  F$ac1 <- c(-0.3, -0.2, NA)                                   # never narrower than for independent years
+  expect_equal(widen_trend_se(F)$c_se, F$c_se)
+  # simulated: 95 % intervals of a trend that is 0, years with autocorrelation 0.5
+  set.seed(6)
+  ny <- 38; t10 <- (seq_len(ny) - mean(seq_len(ny))) / 10
+  hit <- t(vapply(1:60, function(k) {
+    X <- array(rep(stats::rnorm(ny), each = 25), c(25, ny, 1), dimnames = list(NULL, NULL, "t_summer"))
+    Y <- 0.5 * X[, , 1] + t(replicate(25, as.numeric(stats::arima.sim(list(ar = 0.5), ny))))
+    f <- pixel_climate_fit(Y, matrix(0.1, 25, ny), X, t10, 8); g <- widen_trend_se(f)
+    c(mean(abs(f$c) < 1.96 * f$c_se), mean(abs(g$c) < 1.96 * g$c_se))
+  }, numeric(2)))
+  expect_lt(mean(hit[, 1]), 0.85)
+  expect_gt(mean(hit[, 2]), 0.89)
+})
