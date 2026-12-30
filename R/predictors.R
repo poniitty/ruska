@@ -242,7 +242,7 @@ kinos_snow_mean <- function(cube, site_dir, tmpl) {
 # Internal: first month of kinos' hydrological year (September where kinos.rds does not say)
 kinos_start_month <- function(site_dir) {
   f <- file.path(site_dir, "kinos", "kinos.rds")
-  x <- if (file.exists(f)) tryCatch(readRDS(f)$detected$season$hydro_start_month, error = function(e) NULL)
+  x <- if (length(f) && file.exists(f)) tryCatch(readRDS(f)$detected$season$hydro_start_month, error = function(e) NULL)
   if (length(x) && !is.na(x)) as.integer(x) else 9L
 }
 

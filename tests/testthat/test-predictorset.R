@@ -90,6 +90,7 @@ test_that("kinos' years are matched with the season-years by date", {
     kinos_year_shift(cube, site)
   }
   expect_equal(kinos_year_shift(cube, site), 0L)               # nothing known yet
+  expect_equal(kinos_start_month(file.path(NULL, "site")), 9L)  # a cube that does not know its site folder
   expect_equal(put(26, c(126, 250), 9), 0L)                     # Kilpisjarvi: growing season from late May, year from September
   expect_equal(put(200, c(80, 290), 3), 1L)                     # southern mountains: season-year from July, spring in October
   expect_equal(put(330, c(5, 360), 1), 0L)                      # calendar years
