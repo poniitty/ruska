@@ -409,6 +409,9 @@ pilot_rows <- function(cube, n) {
   unique(round(seq(1, cube$meta$nrow, length.out = nr + 2)[-c(1, nr + 2)]))
 }
 
+# Internal: columns of the pilot output of trend_block()
+pilot_columns <- function() c("b_sp", "b_au", "b_amp", "b_lev", "v_sp", "v_au", "v_amp", "v_lev", "s2", "ok_t", "ok_l")
+
 # Internal: one EM step for the prior of the pixels' trend coefficients. pm: pilot output (posterior means
 # b_*, effective posterior variances v_* = sigma^2 x inverse, sigma^2 s2, usable flags ok_t / ok_l). Under
 # the model's convention the effective prior variance of a pixel is s2 / prec, so the EM estimate of the
@@ -702,7 +705,12 @@ trend_block <- function(cube, row, nrows, vars, ss, priors, settings, pen, trend
   npix <- d$npix
   nl <- length(trend_layer_names())
   out <- lapply(stats::setNames(vars, vars), function(v) matrix(NA_real_, npix, nl))
-  if (!length(d$cols)) return(out)
+  if (!length(d$cols)) {
+    # rows without any usable observation (water, no data): no trends, and no pixels for the pilot fits
+    if (isTRUE(settings$pilot)) return(lapply(out, function(x) matrix(NA_real_, 0, length(pilot_columns()),
+                                                                      dimnames = list(NULL, pilot_columns()))))
+    return(out)
+  }
   cols <- d$cols
   sy <- axis$season_year[cols]
   jy <- lapply(years, function(y) which(sy == y))

@@ -130,6 +130,8 @@ if (run_snowman) {
     locate_landsat(image_df, site_name = site, base_landsat_dir = base_dir, workers = cores); NULL })
   image_df <- search_image_df(site_name = site, base_landsat_dir = base_dir)   # without the scenes set aside
   timed("snowman: predictors", { calc_predictors(image_df, site_name = site, base_landsat_dir = base_dir); NULL })
+  # after new classifier models (classify_landsat() warns when a site holds classifications of others): add force = TRUE
+  # once, and delete the rows of this step and of all steps after it from timing.csv
   timed("snowman: classify", { classify_landsat(image_df, site_name = site, base_landsat_dir = base_dir,
                                                 workers = cores - 1); NULL })
 }

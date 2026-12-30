@@ -1,3 +1,17 @@
+# ruska 0.0.7 (2026-12-30)
+
+* **A test of the whole workflow** (`tests/testthat/test-three-packages.R`): it makes a small synthetic area with known snow and
+  seasons and runs `inst/scripts/run_full_site.R` on it, from snowman's classification through kinos to the joint report. All
+  steps have to finish, and the snow, the melt-out dates with their trend and the early and late springs have to be the simulated ones.
+  It needs snowman 0.4.0 and kinos 0.0.0.9008 or later and takes about seven minutes on two cores.
+* `fit_trends()` stopped with "number of columns of matrices must match" when one of the rows used to estimate the prior widths had
+  no usable observation, such as a row of open water.
+* `climate_response()` works with weather without humidity, as kinos has it from daily rasters. It stopped with "need at
+  least two non-NA values to interpolate".
+* `simulate_landsat_site()`: around an elevation matrix the heights of its edges go on. The surroundings had been filled with the mean
+  height, which stood as a wall next to low edges and shaded them.
+* The notes on the development are now in `dev/history.md`. `CLAUDE.md` holds only what has to be known to work on the package.
+
 # ruska 0.0.6 (2026-12-30)
 
 * **`event_trends()` counts the whole effect of a browning event.** Up to now a pixel counted as recovered once three
@@ -66,7 +80,7 @@
 # ruska 0.0.2 (2026-12-24)
 
 Results of a review of the methods and the code, together with snowman and kinos. The tests behind each
-change are in `CLAUDE.md` (entry of 2026-12-24).
+change are in `dev/history.md` (entry of 2026-12-24).
 
 ## Changes that alter results: rerun existing Landsat sites
 
